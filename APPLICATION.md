@@ -208,7 +208,7 @@ This specification defines **one Blood application** with shared core logic and 
 - TUI (fallback for interactive terminals)
 - CLI (fallback for non-interactive/plain execution)
 
-One product uses one shared core and runs as one process. Its default single executable contains the declared CLI/TUI surfaces. When IDEA.md declares a GUI, the GUI is a separate optional artifact built from the same application; it is not a separate client/server product. The app may make outbound network calls to remote services it consumes; it does not host any.
+The primary application program uses one shared core and runs as one process per invocation. Its default Blood executable contains the declared CLI/TUI surfaces. When IDEA.md declares GUI, the application provides GUI/TUI/CLI through its Blood entry; this is part of the same product, not a separate client/server product. A declared `{project_name}-agent` is a separate optional process. The app may make outbound network calls to remote services it consumes; it does not host any.
 
 ## ⚠️ CRITICAL: No Host Toolchain or Binary Execution
 
@@ -415,9 +415,9 @@ Getting code correct on the first try is much harder than iterating with feedbac
 
 **Definition of done:** a unit of work is done only when it is committed and pushed, never when files are merely edited. In a project directory with no Git metadata (no `.git`), nothing can be committed or pushed: the work is done when the same review, gates and `TODO.AI.md` update pass, and the report says nothing was committed because the directory is not a Git checkout. No git command, `git init` included, is run there. The main instance (an instance started as an agent included) reviews the full diff, runs all project-defined local test and lint/quality gates for every unit of work before any commit, regardless of task type or files changed (CI filters and `[skip ci]` only affect provider workflows and never waive local gates), makes `TODO.AI.md` true, writes and re-reads `COMMIT_MESS`, runs `gitcommit` after the branch gate passes, and checks that the push succeeded and, if CI ran, that it is green (a filtered or skipped workflow never replaces the local gates). A subagent's report is a hand-back: the main instance runs these steps right after it, without waiting for the user. It stops earlier ONLY for a failed branch gate, a gate or hook it cannot fix (reported with the check, its output and what was tried; a hook block is never bypassed automatically), a decision only the user can make (one specific question), an explicit wait or approval rule, or a destructive action needing confirmation, and it names the reason. It never ends at "edits finished" or with a message telling the user to commit.
 
-**Who commits:**A project built from this template is incomplete until every applicable requirement in this AI.md is implemented, every specified test and validation gate passes, and every applicable final checklist item is complete. A failed test or gate blocks commit. Never delete, skip, weaken, or bypass a test or gate just to make it pass; fix the implementation or a demonstrated defect in the test/spec while preserving the intended coverage. Commit only after all required checks and checklist items pass.
+**Definition of done:** A project built from this template is incomplete until every applicable requirement in this AI.md is implemented, every specified test and validation gate passes, and every applicable final checklist item is complete. A failed test or gate blocks commit. Never delete, skip, weaken, or bypass a test or gate just to make it pass; fix the implementation or a demonstrated defect in the test/spec while preserving the intended coverage. Commit only after all required checks and checklist items pass.
 
- only the main session runs `gitcommit` or writes `COMMIT_MESS`. Agents and subagents never commit or push, never write `COMMIT_MESS`, and never run `make`, tests, lint or any gate — they edit their scoped files and report back; the main session reviews the full diff, runs the gates once and commits.
+**Who commits:** only the main session runs `gitcommit` or writes `COMMIT_MESS`. Agents and subagents never commit or push, never write `COMMIT_MESS`, and never run `make`, tests, lint or any gate — they edit their scoped files and report back; the main session reviews the full diff, runs the gates once and commits.
 
 **Push behavior:** push is immediate and irreversible, and `gitcommit` creates the remote repository when it does not exist yet. To skip pushing, `touch .no_push` (confirm with the user first). If the push fails offline, run `gitcommit --dir {dir} push` later — do not recreate `COMMIT_MESS`.
 
@@ -500,9 +500,10 @@ src/
 ## Binary Model
 
 The product is built from Blood package entries in `package.blood`. Use one
-primary entry for the application's required CLI/TUI/server behavior. If the
-IDEA specifies a GUI or companion client, add a separate Blood entry only when
-its package structure and runtime behavior are documented there.
+primary entry for the application's declared GUI/TUI/CLI surfaces. If IDEA.md
+declares GUI, that application program provides GUI, TUI and CLI together. A
+separate `{project_name}-agent` entry is optional and exists only when IDEA.md
+declares an agent; it is not a separate CLI entry.
 
 A release artifact is one executable for one declared Blood target. Static
 linkage and shipped assets are target-specific capabilities, not global
@@ -511,7 +512,8 @@ assets that its target needs.
 
 ## GUI/TUI/CLI Capability Rule
 
-- A project may implement one, two, or all three surfaces
+- When IDEA.md declares GUI, the application provides all three GUI, TUI and CLI surfaces through the same application program
+- Without GUI, IDEA.md declares which of TUI and CLI the primary application entry provides
 - If GUI exists, it is the preferred interactive experience on capable local desktops
 - If TUI exists, it is the preferred interactive fallback for capable terminals
 - CLI is the universal fallback and the default for automation/non-interactive use
@@ -1292,7 +1294,11 @@ binaries directly on the host.
 Use `blood build <entry> --dev -o <path>` for a development artifact. Verify
 `--help`, `--version`, startup, and shutdown behavior by running the produced
 binary in the selected container or VM. Keep all artifacts and test output in
-the project-scoped temp directory.
+the project-scoped temp directory. When IDEA.md declares an agent, build its
+separate entry as `{project_name}-agent` for every supported target; do not
+create a `{project_name}-cli` entry because CLI is a surface of the primary
+application entry. Help and version output use the executable's actual name
+after a user renames it.
 
 ## Test Data and Failures
 
@@ -1671,8 +1677,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] `.dockerignore` exists at project root with Blood-specific entries (generated output directories, plus the standard exclusions from `dockerfile_conventions.md` → ".dockerignore")
 - [ ] `docker/Dockerfile.build` does not exist — Blood projects always use `casjaysdev/blood:latest` directly; no custom toolchain image is ever needed
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that package is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Blood-Only Application")
-- [ ] X11 forwarding sample command is documented and works against a real Xorg/XWayland session
-- [ ] Wayland forwarding sample command is documented and works against a real Wayland compositor
+- [ ] If GUI is in scope, X11 and Wayland forwarding sample commands are documented and work against real Xorg/XWayland and Wayland sessions
 - [ ] `Blood toolchain pin in package.blood` pins the toolchain; `documented Blood release flags` remaps paths and sets the documented release flags for each supported target; do not assume static linkage
 - [ ] build uses only release options documented for the selected Blood version
 - [ ] Repo has `assets/` (build-time source) and a Blood-supported asset handling (verified embedding when supported or explicit runtime assets) wiring it into the binary
@@ -1750,6 +1755,7 @@ rerun the lint gate until it passes.
 - [ ] Release notes match actual changes
 - [ ] Aggregate `sha256.txt` and `sha512.txt` manifests are published as release assets, covering every other artifact and excluding both manifests from their lists
 - [ ] Each release includes the Blood executable and every required runtime asset or library documented for its target
+- [ ] When IDEA.md declares an agent, each supported target includes the separate `{project_name}-agent` executable; no separate CLI executable is published
 - [ ] Target dependencies and required runtime assets were inspected with tools supported by the selected Blood target guide
 - [ ] `LICENSE.md` regenerated and committed if `package.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
@@ -1777,7 +1783,8 @@ A compliant Blood project following this specification:
 - preserves the governance/documentation discipline of this specification
 - models a single-executable Blood application built around GUI / TUI / CLI surfaces (plus the conditional RFC protocol daemon mode of PART 14 and the conditional local client/server IPC mode of PART 2)
 - ships exclusively Blood source code (small Docker shell helpers excepted)
-- produces one default Blood executable per target with required assets packaged; when IDEA.md declares a GUI, it also produces the separate GUI artifact
+- produces one default Blood application executable per target with the declared surfaces, including GUI/TUI/CLI together when IDEA.md declares a GUI; it adds a separate `{project_name}-agent` executable only when IDEA.md declares an agent
+- includes a separate `{project_name}-agent` executable only when IDEA.md declares an agent
 - runs end-to-end without network access or first-run downloads, with every required runtime asset packaged for the target
 - supports both X11 and Wayland on Linux/BSD when GUI is in scope
 - builds, tests, and runs only inside the project's Docker image — never on the host
