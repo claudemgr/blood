@@ -1714,6 +1714,11 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] No build/test/run instructions tell the user to invoke blood on the host
 - [ ] If IDEA.md declares an RFC protocol daemon: the PART 14 daemon checklist passes
 - [ ] If IDEA.md declares a local client/server (IPC) split: sockets live in `$XDG_RUNTIME_DIR/{project_name}/` with `0700`/`0600` modes, the main-socket registry model is implemented, and no TCP listener exists (PART 2 → "Local Client/Server (IPC) Mode")
+- [ ] Keep project work inside `{project_dir}`; paths outside it are not governed by this template, and must not be inspected or changed as a workaround
+- [ ] Research uncertain or changing facts using current authoritative documentation, standards/RFCs, release notes, security advisories/CVEs, or other relevant sources before deciding
+- [ ] Declared RFC protocol daemons use the conventional service log filenames and applicable RFC/ecosystem formats; configurable format selection is provided where multiple formats exist, and routine protocol failures do not create per-request webhooks or operator alerts
+- [ ] Default executable identity is `{project_name}`; an explicit IDEA.md rename is reflected consistently in the executable and its help/version identity, and any separately declared `{project_name}-agent` keeps its documented role name
+- [ ] Report completion only after all applicable AI.md requirements and IDEA.md features are implemented, all required tests and validation gates pass, and the change is committed; never skip or weaken a gate to make it pass
 
 ## Quality Checklist
 
@@ -1737,7 +1742,7 @@ rerun the lint gate until it passes.
 - [ ] `blood pkg lock` completes and the resulting `package.lock` is committed (Docker-wrapped)
 - [ ] `manual license inventory review` output matches the generated region of `LICENSE.md` (Docker-wrapped diff check)
 - [ ] If GUI is in scope: smoke test exercised under both X11 and Wayland forwarding
-- [ ] New behavior includes tests where practical
+- [ ] Tests cover every new or changed observable behavior required by the spec; no test or gate is skipped or weakened to make it pass
 
 ## Security Checklist
 
@@ -1764,7 +1769,9 @@ rerun the lint gate until it passes.
 - [ ] Publish an SBOM only when CI is configured with a verified external generator; do not claim an SBOM otherwise
 - [ ] Packaging metadata matches the GUI/TUI/CLI surfaces declared in IDEA.md
 
-## Red Flags (Stop and Ask Human)
+## Review Gates
+
+These are constraints to check against AI.md, IDEA.md, project data and current authoritative sources, not automatic stop-and-ask triggers. Resolve them using the documented authority and type rules; ask only when a project-specific behavior choice remains undefined after that review. Irreversible changes require the confirmation defined by the applicable safety rules.
 
 - required project variables cannot be proven
 - migration would discard meaningful project-specific content
