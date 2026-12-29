@@ -393,10 +393,10 @@ Project root is `{project_dir}`: the Git top-level from `git rev-parse --show-to
 
 This specification defines **one Blood application** with a single set of shared core business logic and multiple presentation/operation layers:
 
-- A required **client** executable `{project_name}-cli` with CLI and any IDEA-declared TUI surfaces, plus a GUI build of that client when IDEA.md declares GUI; the GUI build provides GUI, TUI and CLI surfaces (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
-- A required **full server** executable `{project_name}` — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service". A separate `{project_name}-agent` executable exists only when IDEA.md declares the agent component.
+- Native **CLI/TUI** surfaces in the default single executable and a separate optional **GUI** artifact when IDEA.md declares GUI (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
+- A **full server** — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service" — that both artifacts can run.
 
-One product uses one shared core with separate server and client processes. Every HYBRID release contains the `{project_name}` server and required `{project_name}-cli` client. When IDEA.md declares GUI, publish a GUI build of the client with the declared GUI/TUI/CLI surfaces. Publish `{project_name}-agent` only when IDEA.md declares an agent. These are distinct artifacts from the same product and use the same CI pipeline.
+One product uses one shared core and runs as one process; the only second program is the optional agent, `{project_name}-agent`, built when IDEA.md declares `Component: agent` (PART 4 → "Agent"). The default single executable contains the CLI/TUI surfaces declared in IDEA.md and the full server. When IDEA.md declares a GUI, the optional GUI artifact is a separate build of the same product and also contains the full server; it is not a split client/server product. Both artifacts use the same CI pipeline.
 
 ### CRITICAL: No Host Toolchain or Binary Execution
 
@@ -457,7 +457,7 @@ separate file and update the product's packaging and runtime requirements.
 
 ## Full Web Application Architecture
 
-A HYBRID project's server persona is a FULL web application — frontend AND backend together in the same `{project_name}` server binary, sharing the same server process, config, and auth. It is never "an API" in isolation.
+A HYBRID project's server persona is a FULL web application — frontend AND backend together, in the same binary, sharing the same process, config, and auth. It is never "an API" in isolation.
 
 | Client type | Access path |
 |---|---|
@@ -1328,10 +1328,10 @@ This is the most important reconciliation in the HYBRID specification: the proje
 
 ## Product Model
 
-`{project_name}` is the server executable and `{project_name}-cli` is the required client executable. The client provides CLI and any declared TUI surfaces. When IDEA.md declares GUI, a separate GUI artifact belongs to the client build family and provides GUI, TUI and CLI; it does not run the server:
+`{project_name}` ships with a default Blood executable that contains the declared CLI/TUI surfaces and can run the full server. When IDEA.md declares a GUI, a separate GUI artifact built from the same code can run the same full server:
 
-1. **A native client** — `{project_name}-cli` provides CLI and any declared TUI surfaces, plus the GUI in the separate optional GUI client artifact when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
-2. **A full server** — `{project_name}` serves the frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the server config, auth, and database. Never call this persona "an API server" or an "API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
+1. **A native application** — the declared CLI/TUI presentation layers in the default single executable, plus the GUI in the separate optional GUI artifact when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
+2. **A full server** — frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the same config, auth, database, and business logic as the native application. Both artifacts can run this server. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
 
 Both personas may make outbound network calls to remote services they consume (as an application would); the server persona additionally *hosts* — it accepts inbound connections and serves both browsers and API clients.
 
@@ -1343,10 +1343,10 @@ Both personas may make outbound network calls to remote services they consume (a
 
 ## How the Two Personas Coexist
 
-They use the same compiled `internal`/`src` package tree as one product, but the server and client are separate processes. `{project_name}` runs the server, `{project_name}-cli` runs the required client, and `{project_name}-agent` runs the optional agent only when IDEA.md declares it. Runtime mode selection (fully specified in PART 4) applies to the client surfaces:
+They use the same compiled `internal`/`src` package tree — not separate client and server products. The default executable contains CLI/TUI plus the full server; the optional GUI artifact contains the GUI plus that same server. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
-- **Interactive client start** → `{project_name}-cli` auto-detects GUI, TUI or CLI according to IDEA.md and PART 4; the GUI client artifact contains all three surfaces when GUI is declared.
-- **Server start** → `{project_name}` holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running server. The server has only `user` and `system` deployment modes; an agent is a separate executable.
+- **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
+- **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
 
 PART 4 owns the authoritative detection priority, override rules (flag > config > env > auto-detect) and exact flag/subcommand names. The web UI is not a separate program or mode to start: it is part of whichever instance holds `{internal_name}_server.sock`, and every surface, the web UI included, reaches the other instances through the sockets.
 
@@ -1410,13 +1410,12 @@ src/
 
 ## Binary Model
 
-The product is built from Blood package entries in `package.blood`. Define a
-required server entry that outputs `{project_name}` and a required client
-entry that outputs `{project_name}-cli`. The client provides CLI and any
-IDEA-declared TUI surfaces. When GUI is declared, define a GUI client build
-that outputs `{project_name}-gui` and provides GUI, TUI and CLI surfaces.
-Define a separate `{project_name}-agent` entry only when IDEA.md declares an
-agent.
+The product is built from Blood package entries in `package.blood`. Use one
+primary entry for the application's required CLI/TUI/server behavior. If
+IDEA.md specifies a GUI, add a separate Blood entry only when its package
+structure and runtime behavior are documented there. When IDEA.md declares
+`Component: agent`, a second entry builds `{project_name}-agent`
+(`src/agent/main.blood`).
 
 A release artifact is one executable for one declared Blood target. Static
 linkage and shipped assets are target-specific capabilities, not global
@@ -1425,17 +1424,17 @@ assets that its target needs.
 
 ## GUI/TUI/CLI Capability Rule
 
-A HYBRID project always has the server persona (frontend + backend) and the CLI client. IDEA.md declares whether the client also has TUI or GUI. When GUI is declared, the client provides GUI, TUI and CLI together. The server and client are separate required executables; the agent is a separate optional executable.
+A HYBRID project's application persona may implement one, two, or all three of GUI/TUI/CLI — `IDEA.md` declares which surfaces are in scope. Regardless of which application surfaces exist, the server persona (frontend + backend) is present whenever `IDEA.md` scopes the project as a HYBRID project — that is what distinguishes a HYBRID project from a plain APPLICATION-only project.
 
 ## Binary Requirements Summary
 
 | Requirement | Blood rule |
 |---|---|
 | Source | `.blood` files in a Blood package |
-| Entries | Required server `{project_name}` and client `{project_name}-cli`; optional GUI client build `{project_name}-gui` when GUI is declared; optional `{project_name}-agent` only when an agent is declared |
+| Entry | The package entry declared by `package.blood` |
 | Required targets | Linux x64 and Linux arm64 |
 | Optional targets | Only targets listed in Blood's current target guide and verified by CI |
-| Output | `{project_name}-{platform}-{arch}{.ext}`, `{project_name}-cli-{platform}-{arch}{.ext}`, optional `{project_name}-gui-{platform}-{arch}{.ext}` when GUI is declared, and optional `{project_name}-agent-{platform}-{arch}{.ext}` when an agent is declared; each is written with `-o` per target |
+| Output | One executable per declared entry and target, written with `-o` |
 | Static linkage | Verify per target; do not promise it globally |
 | Assets | Embed only through a verified Blood facility; otherwise package runtime files |
 | Toolchain | `casjaysdev/blood:latest` |
@@ -1446,10 +1445,10 @@ A HYBRID project always has the server persona (frontend + backend) and the CLI 
 | Persona | Interactive UI? | Behavior |
 |---|---|---|
 | Server (frontend + backend) | No | Foreground process with a status banner and structured logs; not interactive; the only way to configure it is `server.yml` and CLI flags/env (PART 5), never an in-process prompt |
-| CLI client (`{project_name}-cli`) | Yes | Required client command and interactive fallback; talks to the local server using the documented socket protocol |
-| TUI client (`{project_name}-cli`) | Yes, when IDEA.md declares TUI | Full interactive client per PART 4's terminal-capability detection |
-| GUI client artifact | Yes, when IDEA.md declares GUI | Full interactive client per PART 4's display detection; includes TUI and CLI surfaces |
-| Agent (`{project_name}-agent`) | No | Separate optional process for the agent component; it runs only when IDEA.md declares it |
+| Agent (`{project_name}-agent`, only when declared) | No | Separate user-scope program that dials out to a central server (PART 4 → "Agent") |
+| CLI | Yes | Full interactive application; falls back to a clear error (not a hang) when invoked in a headless context that requires interactivity it doesn't have |
+| TUI | Yes (when a suitable terminal is attached) | Full interactive application per PART 4's terminal-capability detection |
+| GUI | Yes (when a display is attached) | Full interactive application per PART 4's display detection |
 
 See PART 4 for the complete Runtime Mode Selection specification — detection priority, override mechanism, display/terminal capability detection, and the exact flag/subcommand conventions this section's persona-selection description depends on.
 
@@ -1614,7 +1613,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 
 **The root project directory is**: `./` (relative paths shown below - can be located anywhere on your system)
 
-**The HYBRID product ships separate Blood executables for its server and client. The required `{project_name}` server provides the full frontend and backend; the required `{project_name}-cli` client provides CLI and any declared TUI/GUI surfaces. A separate `{project_name}-agent` executable is optional when IDEA.md declares an agent. `src/` holds shared core modules and entry points for each declared artifact.**
+**The binary is a single Blood executable that is both a native application (GUI/TUI/CLI) and a full server (frontend+backend). `src/` therefore holds native-app entry points and server modules side by side — they compile into ONE binary, never separate packages shipped independently.**
 
 ```
 ./                          # Root project directory (git top-level)
@@ -1698,13 +1697,14 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 ├── .blood/
 │   ├── config.toml         # Blood build configuration
 │   └── release-paths.toml   # Blood-supported release build settings
-├── src/                     # Shared core plus separate server, client, and optional agent entry points
-│   ├── main.blood               # server entry point for {project_name}
+├── src/                     # All source files — native-app UI and server modules coexist in one binary
+│   ├── main.blood               # single entrypoint: dispatches to gui/tui/cli/server per PART 4 mode selection
 │   ├── app/                  # shared application/domain logic used by every mode
 │   ├── ui/                   # native-app front ends
 │   │   ├── gui/               # GUI entrypoint/widgets
 │   │   ├── tui/               # TUI entrypoint/screens
 │   │   └── cli/               # CLI entrypoint/subcommands
+│   ├── agent/                # optional {project_name}-agent entry point, only when IDEA.md declares it
 │   ├── server/                # server bootstrap: listener, startup sequence, shutdown, service mode
 │   ├── routes/                 # HTTP route handlers (see PART 13)
 │   ├── db/                     # database layer: schema, migrations, queries (see PART 10)
@@ -2323,7 +2323,7 @@ volumes:
 
 **The server and the CLI (CLI, TUI, GUI and the signed-in web UI) never share a configuration file, data directory, cache or log.** Server means whatever serves `{internal_name}_server.sock` and the web UI, whichever process that is.
 
-In every path of this specification, `{config_dir}`, `{data_dir}`, `{cache_dir}` and `{log_dir}` are the directories of the side the text is about. For the server, `--server system` uses the privileged tables above (Docker: the Docker table), and `--server user` uses a `server/` folder inside the user's directories (the User tables above). The `{project_name}-cli` client uses `{cli_config_dir}`, `{cli_data_dir}`, `{cli_log_dir}` and `{socket_dir}`. The client always uses the user's directories, root and Administrator included, and never writes a system path. An optional `{project_name}-agent` uses its own user-scope agent configuration and runtime paths.
+In every path of this specification, `{config_dir}`, `{data_dir}`, `{cache_dir}` and `{log_dir}` are the directories of the side the text is about. For the server, `--server system` uses the privileged tables above (Docker: the Docker table), and `--server user` and `{project_name}-agent` use a `server/` folder inside the user's directories (the User tables above). CLI-side paths are written `{cli_config_dir}`, `{cli_data_dir}`, `{cli_log_dir}` and `{socket_dir}`. The CLI side always uses the user's directories, root and Administrator included, and never writes a system path.
 
 | Name | Linux and BSD | macOS | Windows |
 |------|---------------|-------|---------|
@@ -2441,7 +2441,7 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 ## Reference Detection Logic
 
-Server-persona selection has two explicit deployment modes, `--server user` and `--server system`, plus service-manager and headless startup detection. There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona. Agent startup uses the separate `{project_name}-agent` executable and is not a server mode.
+Server-persona selection has three inputs: an explicit `--server {user|system}` CLI flag; launch by a detected service manager; or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
 
 ```text
 pub enum UiMode {
@@ -2793,7 +2793,7 @@ Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this command can retu
 ## Shell Help Output
 
 ```bash
-$ {project_name}-cli --shell --help
+$ {project_name} --shell --help
 Shell integration commands:
 
   completions [SHELL]   Print shell completion script
@@ -2806,17 +2806,17 @@ Shell integration commands:
 Usage:
   # Add to shell profile for persistent completions
   # bash
-  {project_name}-cli --shell init >> ~/.bashrc
+  {project_name} --shell init >> ~/.bashrc
   # zsh
-  {project_name}-cli --shell init >> ~/.zshrc
+  {project_name} --shell init >> ~/.zshrc
   # fish
-  {project_name}-cli --shell init >> ~/.config/fish/config.fish
+  {project_name} --shell init >> ~/.config/fish/config.fish
 
   # Or eval directly for current session
-  eval "$({project_name}-cli --shell init)"
+  eval "$({project_name} --shell init)"
 
   # Generate completion script only
-  {project_name}-cli --shell completions bash > /etc/bash_completion.d/{project_name}-cli
+  {project_name} --shell completions bash > /etc/bash_completion.d/{project_name}
 
 Exit Codes (0 success, 1 error, 2 usage; the codes above 2 this command can return):
 74  I/O error (the output could not be written)
@@ -3358,13 +3358,13 @@ A 48 KiB decoded input keeps the base64 JSON message below the 1 MiB frame limit
 
 Accounts are the system's own user accounts; there are no application accounts. A web session authenticates with a `sys_` token (PART 8 → "Per-System-User Tokens"), which resolves to exactly one system user.
 
-To reach that user's sockets the holder starts a **relay**: the same server binary, running as that user (in the user scope it is already that user and connects directly). The relay is the only thing that opens `{name}.sock`, connects only to sockets owned by its own user, creates a new instance when the user asks, and exits with the session. It takes no command line, path or environment from the browser. A session never reaches another user's relay.
+To reach that user's sockets the holder starts a **relay**: the same binary, running as that user (in the user scope it is already that user and connects directly). The relay is the only thing that opens `{name}.sock`, connects only to sockets owned by its own user, creates a new instance when the user asks, and exits with the session. It takes no command line, path or environment from the browser. A session never reaches another user's relay.
 
 **No user reaches another user's instances or web UI, root included.** The app has no administrator view of other users, no impersonation and no "log in as". This is the app's behavior, not a defense against the machine's administrator, who can become any user or read process memory.
 
 ## Agent (only when IDEA.md declares `Component: agent`)
 
-**The agent is a separate optional executable named `{project_name}-agent`.** It runs on another machine as one user, does for that user's sockets what the server does locally (track, create, attach, close), and opens one outbound connection to a central web server, so that one web UI reaches every enrolled machine. It listens on nothing and serves no HTTP. It exists only when IDEA.md declares the component; without it, the project has no agent executable, route, page or token scope. Users may rename the executable; help/version and process identity use its actual name, while canonical internal identifiers remain `{project_name}` or `{internal_name}` as defined for each setting.
+**The agent is the server without the web UI and the API.** It runs on another machine as one user, does for that user's sockets what the server does locally (track, create, attach, close), and opens one outbound connection to a central web server, so that one web UI reaches every enrolled machine. It listens on nothing and serves no HTTP. It is a separate binary, `{project_name}-agent`, built from the same source tree and only when the component is declared; it has no `--server` value of its own. A project that does not declare the component builds no agent binary and has no agent command, route, page or token scope.
 
 | Rule | Detail |
 |---|---|
@@ -3382,16 +3382,16 @@ To reach that user's sockets the holder starts a **relay**: the same server bina
 | Command (on the remote machine) | Does |
 |---|---|
 | `{project_name}-agent` | Runs the agent in the foreground |
-| `{project_name}-agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the agent's user-scope config directory; the token comes on standard input, never as an argument |
+| `{project_name}-agent enroll URL --token-file -` | Writes `agent.yml` and `agent.token` (0600) in the agent user's `{config_dir}` (the `--server user` folder, PART 3); the token comes on standard input, never as an argument |
 | `{project_name}-agent status` | The central server and account, whether connected, and the local sockets |
 | `{project_name}-agent remove` | Deletes the enrollment and its token |
 | `{project_name}-agent --service --install` | Installs a USER service: systemd user unit, macOS LaunchAgent, Windows task at logon. Never a system service |
 
 | Command (on the central machine, as the user; also in the TUI and GUI) | Does |
 |---|---|
-| `{project_name}-cli agent add NAME` | Creates the machine's token and prints it once with the enroll command. Warns when `web.enabled` is falsy, because agents connect to the web server |
-| `{project_name}-cli agent list` | The user's machines: name, created, last connected |
-| `{project_name}-cli agent revoke NAME` | Revokes the machine |
+| `{project_name} agent add NAME` | Creates the machine's token and prints it once with the enroll command. Warns when `web.enabled` is falsy, because agents connect to the web server |
+| `{project_name} agent list` | The user's machines: name, created, last connected |
+| `{project_name} agent revoke NAME` | Revokes the machine |
 
 A user service runs only while its user has a session. `--service --install` and `enroll` say so: on Linux they check lingering and name `loginctl enable-linger` when it is off; on macOS and Windows the agent runs while the user is logged in, and no password is stored to get around that.
 
@@ -3425,7 +3425,7 @@ An agent's record (`name`, `created_at`, `last_seen_at`) lives with its token ha
 
 ## System Service Mode (Root Service, Single/Dual Port Bind)
 
-The server binary runs in one of two deployment modes, selected by `--server {user|system}`; there is no config key for it. The optional agent runs through its separate `{project_name}-agent` executable:
+The server persona runs in one of two deployment modes, selected by `--server` ("`--server {user|system}`" below); there is no config key for it:
 
 | Mode | Who starts it | Network binding | Serves |
 |---|---|---|---|
@@ -3434,7 +3434,7 @@ The server binary runs in one of two deployment modes, selected by `--server {us
 
 ### `--server {user|system}`
 
-On `{project_name}`, `--server {user|system}` selects the local server's deployment mode and never takes a URL. On `{project_name}-cli` and the optional `{project_name}-agent`, `--server` names the remote server URL. Server operations belong to the server binary and its deployment selector: `--service`, `--maintenance`, `--update`, `--status`, `--daemon`, `--pid`, `--port`, `--address`, `--baseurl`, `--mode` and the directory flags. Without the deployment selector, server operations use `--server user`; a client command without server-operation flags is a CLI, TUI or GUI action.
+`--server` says which server this process runs as or acts on. It never takes a URL. **Everything about running or administering a server belongs under it** (`--service`, `--maintenance`, `--update`, `--status`, `--daemon`, `--pid`, `--port`, `--address`, `--baseurl`, `--mode` and the directory flags, listed under `--server` in `--help`); without `--server` they act as `--server user`. A command without any of these is CLI, TUI or GUI.
 
 | Value | Meaning |
 |---|---|
@@ -5215,7 +5215,7 @@ contact:
     email: admin@example.com
 ```
 
-**Personal server instance, one user-scope server, nothing else:**
+**Personal instance, one binary, nothing else:**
 
 ```yaml
 server:
@@ -6322,10 +6322,7 @@ Makefile targets must agree on the image and declared target names.
 
 | Binary | Default Name | Purpose | Key Flags |
 |--------|--------------|---------|-----------|
-| **Server** | `{project_name}` | Required server process | `--config`, `--data`, `--port`, `--mode`, `--server {user|system}` |
-| **Client** | `{project_name}-cli` | Required CLI client; provides declared CLI/TUI surfaces and GUI when declared | `--server`, `--token`, `--format` |
-| **GUI client** | `{project_name}-gui` | Optional GUI build of the client, only when IDEA.md declares GUI; includes GUI/TUI/CLI surfaces | `--server`, `--token`, `--format` |
-| **Agent** | `{project_name}-agent` | Optional separate agent process, only when IDEA.md declares it | `--server`, `--token-file`, `--org`, `--config` |
+| **Server** | `{project_name}` | Runs the HTTP server | `--config`, `--data`, `--port`, `--mode` |
 
 **Shared flags (ALL binaries):** `--help`, `--version`, `--shell`, `--debug`, `--color`, `--lang`
 
@@ -6334,9 +6331,6 @@ Makefile targets must agree on the image and declared target names.
 | Binary | Default Name | User-Agent |
 |--------|--------------|------------|
 | Server | `{project_name}` | `{project_name}/{version}` |
-| Client | `{project_name}-cli` | `{project_name}-cli/{version}` |
-| GUI client | `{project_name}-gui` | `{project_name}-gui/{version}` |
-| Agent | `{project_name}-agent` | `{project_name}-agent/{version}` |
 
 Every outbound HTTP request a binary makes (remote URL fetches, webhooks, database and blocklist downloads, update checks, IP lookups, ACME) sends exactly that binary's User-Agent from this table, with `{version}` the running build's version: never a fixed version string, a bare project name or the visitor's User-Agent.
 
@@ -6415,8 +6409,8 @@ fn main() -> Error::Result<()> {
 
 | Form | Example |
 |------|---------|
-| `<flag> --help` or `<flag> -h` | `{project_name}-cli --shell --help` |
-| `<flag> help` | `{project_name}-cli --shell help` |
+| `<flag> --help` or `<flag> -h` | `{project_name} --shell --help` |
+| `<flag> help` | `{project_name} --shell help` |
 
 ```text
 // command_help returns the command flag whose help was requested, matching both "--shell --help" and "--shell help"; it runs before cli parses
@@ -6664,7 +6658,7 @@ Shell Integration:
 --shell --help                         - Show shell help
 
 Server Configuration:
---server {user|system}                 - Server deployment mode (default: user); agent is a separate executable
+--server {user|system}                 - Server to run or act on; server flags and commands go here (default: user)
 --mode {production|development|debug}  - Application mode (default: production)
 --config DIR                           - Config directory
 --data DIR                             - Data directory
@@ -10814,15 +10808,15 @@ A project default has no environment variable unless the project adds an exact r
 **`--shell init` is just a convenience wrapper:**
 ```bash
 # These are equivalent:
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 # if $SHELL=/bin/bash
-eval "$({project_name}-cli --shell init bash)"
+eval "$({project_name} --shell init bash)"
 
 # init outputs the eval command, completions outputs the script:
-# → source <({project_name}-cli --shell completions bash)
-{project_name}-cli --shell init
+# → source <({project_name} --shell completions bash)
+{project_name} --shell init
 # → (actual completion script)
-{project_name}-cli --shell completions
+{project_name} --shell completions
 ```
 
 **Supported shells:**
@@ -10855,29 +10849,29 @@ eval "$({project_name}-cli --shell init bash)"
 **Usage examples:**
 ```bash
 # Explicit shell specification
-{project_name}-cli --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}-cli
-{project_name}-cli --shell completions zsh > ~/.zsh/completions/_{project_name}-cli
-{project_name}-cli --shell completions powershell > ~/Documents/PowerShell/completions/{project_name}-cli.ps1
+{project_name} --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}
+{project_name} --shell completions zsh > ~/.zsh/completions/_{project_name}
+{project_name} --shell completions powershell > ~/Documents/PowerShell/completions/{project_name}.ps1
 
 # Auto-detect shell (omit SHELL argument)
-{project_name}-cli --shell completions > ~/completions/{project_name}-cli
+{project_name} --shell completions > ~/completions/{project_name}
 # auto-detect, print init
-{project_name}-cli --shell init
+{project_name} --shell init
 # auto-detect in eval
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 
 # Specific shell init
-eval "$({project_name}-cli --shell init bash)"
-{project_name}-cli --shell init fish | source
+eval "$({project_name} --shell init bash)"
+{project_name} --shell init fish | source
 ```
 
 **Add to shell rc file:**
 ```bash
 # ~/.bashrc, ~/.zshrc, ~/.config/fish/config.fish, etc.
 # server (auto-detect)
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 # client (auto-detect)
-eval "$({project_name}-cli --shell init)"
+eval "$({project_name} --shell init)"
 ```
 
 **Why built-in (not separate files):**
@@ -11027,7 +11021,7 @@ Each project defines its own commands based on its API.
 # Quoted = exact match
 {project_name} "exact phrase"
 # Flags before search term OK
-{project_name}-cli --limit 5 rust
+{project_name} --limit 5 rust
 ```
 
 **Content/Paste Services:**
@@ -11085,9 +11079,9 @@ fn detect_input(args: &[String]) -> (String, String) {
 **Explicit flags still work (override detection):**
 ```bash
 # Force file mode
-{project_name}-cli --file notes.txt
+{project_name} --file notes.txt
 # Force text mode (not file)
-{project_name}-cli --text "notes.txt"
+{project_name} --text "notes.txt"
 ```
 
 ### TUI Requirements
@@ -12472,11 +12466,11 @@ match sql::query("ALTER TABLE pastes ADD COLUMN slug TEXT DEFAULT ''")
 |--------|----------|
 | Instances | One server process per deployment |
 | Database | Local SQLite by default; remote libsql/Turso optional |
-| Scheduled work | Cron jobs, GeoIP/blocklist updates, and cleanup run in-process in the `{project_name}` server binary |
+| Scheduled work | Cron jobs, GeoIP/blocklist updates, and cleanup run in-process in the one binary |
 | State | Sessions, config, and locks live in the one database — no cross-instance sync |
 | Upgrades | Stop the binary, replace it, start it; schema updates apply idempotently on startup |
 
-A native GUI/TUI/CLI client session on a workstation (PART 2, PART 4) and the server deployment use the same single-server model. The client is `{project_name}-cli`; it connects to the separate `{project_name}` server process.
+A native GUI/TUI/CLI session on a workstation (PART 2, PART 4) and the server deployment follow the same model — one instance of the ONE binary.
 
 ---
 
@@ -20660,13 +20654,13 @@ started on {startup_datetime}
 **--color flag (ANSI color only; the layout never changes):**
 ```bash
 # Force colors on (TTY only; also under TERM=dumb; never under a non-empty NO_COLOR)
-{project_name}-cli --color=on
+{project_name} --color=on
 
 # Force colors off
-{project_name}-cli --color=off
+{project_name} --color=off
 
 # Auto-detect (default) - respects NO_COLOR, TERM, TTY
-{project_name}-cli --color=auto
+{project_name} --color=auto
 ```
 
 ### Console vs Logs
@@ -27140,7 +27134,7 @@ widgets with the hex values from `dark_palette()`/`light_palette()`.
 | **Windows** | Registry `AppsUseLightTheme` | 0 = dark, 1 = light |
 | **Terminal** | Parse the final semicolon-delimited decimal `COLORFGBG` field as the background index: `0`–`6` means dark, `7`–`15` means light; missing, malformed, or out-of-range values fall back to dark | Terminal-specific |
 
-**See PART 2 for the native GUI/TUI/CLI surfaces of the `{project_name}-cli` client; the server remains the separate `{project_name}` executable.**
+**See PART 2 for the native GUI/TUI/CLI surfaces of this same binary.**
 
 For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tui.theme: system` uses the `COLORFGBG` rule above; invalid or missing values use dark. The CLI accepts `dark`, `light`, or `system` for `tui.theme`; there is no separate `theme.mode` key.
 
@@ -34324,10 +34318,7 @@ The required checks are:
 1. `blood check`
 2. `blood lint`
 3. `blood test`
-4. `blood build <server-entry> --release --target <declared-target> -o <project_name>-<platform>-<arch>`
-5. `blood build <client-entry> --release --target <declared-target> -o <project_name>-cli-<platform>-<arch>`
-6. `blood build <gui-client-entry> --release --target <declared-target> -o <project_name>-gui-<platform>-<arch>` only when IDEA.md declares GUI
-7. `blood build <agent-entry> --release --target <declared-target> -o <project_name>-agent-<platform>-<arch>` only when IDEA.md declares an agent
+4. `blood build <entry> --release --target <declared-target> -o <artifact-path>`
 
 Build each declared release target separately and publish only artifacts that
 were built and smoke-tested. Use documented Blood target names and explicit `-o`
@@ -34350,11 +34341,9 @@ independent audit.
 
 ## Releases
 
-A release workflow validates the tag, runs the Blood checks, builds the required
-server and client entries for every project-declared target in
-`casjaysdev/blood:latest`, the GUI client entry when IDEA.md declares GUI, and
-the agent entry only when IDEA.md declares an agent. Publish the exact outputs
-with checksums. Generate an SBOM or artifact attestation only with a
+A release workflow validates the tag, runs the Blood checks, builds every
+project-declared target in `casjaysdev/blood:latest`, and publishes the exact
+outputs with checksums. Generate an SBOM or artifact attestation only with a
 verified external tool or provider feature; never claim an artifact that was
 not produced. After a push, inspect the provider's actual CI run and resolve
 failures before reporting completion.
@@ -35099,9 +35088,6 @@ docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | t
 
 # Binary
 ./{project_name}-linux-amd64 --config server.yml
-
-# Client
-./{project_name}-cli --help
 ```
 
 ## Features
@@ -35158,12 +35144,6 @@ Download from [releases]({PLATFORM_REPO_URL}/releases):
 wget {PLATFORM_RELEASE_URL}/{project_name}-linux-amd64
 chmod +x {project_name}-linux-amd64
 ./{project_name}-linux-amd64
-
-# Required CLI client
-wget {PLATFORM_RELEASE_URL}/{project_name}-cli-linux-amd64
-chmod +x {project_name}-cli-linux-amd64
-mv {project_name}-cli-linux-amd64 {project_name}-cli
-./{project_name}-cli --help
 ```
 
 ## Systemd Service
@@ -36347,10 +36327,10 @@ impl Client {
 # Server banner in Spanish
 LANG=es_ES.UTF-8 {project_name}
 # or
-{project_name}-cli --lang es
+{project_name} --lang es
 
 # CLI output via LANG env (default)
-LANG=es_ES.UTF-8 {project_name}-cli --help
+LANG=es_ES.UTF-8 {project_name} --help
 # Uso:
 #   {project_name} [comando] [opciones]
 # ...
@@ -36797,7 +36777,7 @@ mod tests {
 
 # PART 28: ADMIN PANEL (OPTIONAL; NON-NEGOTIABLE WHEN IMPLEMENTED)
 
-**This PART is OPTIONAL: the project implements it completely or it is ABSENT.** It applies ONLY when IDEA.md `## Business logic` declares the server admin feature. When the project does not implement it, this entire PART is absent: the admin routes (`/server/{admin_path}/**` and `/api/{api_version}/server/{admin_path}/**`) MUST NOT exist, and no server admin account is created. When the project implements it, everything in this PART is NON-NEGOTIABLE and MUST be implemented in full; there is no `admin.*` or other setting that switches the whole panel on or off. The admin panel is a server-persona surface of the required `{project_name}` server binary (PART 2) — it exists only in the server process; the separate client executable's native GUI/TUI/CLI personas are unaffected.
+**This PART is OPTIONAL: the project implements it completely or it is ABSENT.** It applies ONLY when IDEA.md `## Business logic` declares the server admin feature. When the project does not implement it, this entire PART is absent: the admin routes (`/server/{admin_path}/**` and `/api/{api_version}/server/{admin_path}/**`) MUST NOT exist, and no server admin account is created. When the project implements it, everything in this PART is NON-NEGOTIABLE and MUST be implemented in full; there is no `admin.*` or other setting that switches the whole panel on or off. The admin panel is a server-persona surface of the single binary (PART 2) — it exists only when the binary runs as a server; the native GUI/TUI/CLI personas are unaffected.
 
 **The server admin user and the server admin routes are ONE feature.** The project implements both or neither: there is no configuration in which the admin routes exist without the server admin account, or the server admin account exists without the admin routes.
 
@@ -39044,7 +39024,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] Per-system-user tokens: generated on first run, stored hash-only in `system_users`, rotation works via both web settings and `{project_name} token rotate`, and every socket operation is kernel peer-credential verified (PARTs 4, 8)
 - [ ] System service mode: the root-started service is the only TCP listener (single/dual port per PART 14); per-user instances bind no TCP ports in this mode and are reached only through per-user relays (PART 4 → "System Service Mode")
 - [ ] System service mode: a request with user A's `sys_` token can never reach user B's instances — verified with two system users and forged/blank tokens (expect 401/403, never cross-user routing)
-- [ ] Web frontend and REST/GraphQL API are served from the `{project_name}` server binary and the same port — no separate frontend deployment
+- [ ] Web frontend and REST/GraphQL API are served from the same binary and the same port — no separate frontend deployment
 - [ ] If a GUI surface is in scope, both X11 and Wayland backends are supported and runtime-selected — neither X11-only nor Wayland-only is acceptable (PART 0 → "X11 AND Wayland Are Both Required")
 
 ## Settled Rules Checklist
@@ -39111,17 +39091,14 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
 - [ ] Checksums (SHA-256) are published for every artifact
-- [ ] Every supported target includes the required `{project_name}` server and `{project_name}-cli` client artifacts, with all required runtime assets or libraries documented for that target
-- [ ] Every shipped server, client, GUI client and declared agent executable passes its `--help` and `--version` checks, which display the actual executable name after a user rename
-- [ ] When IDEA.md declares GUI, every supported GUI target includes `{project_name}-gui-{platform}-{arch}{.ext}` with its documented runtime libraries
-- [ ] When IDEA.md declares an agent, every supported target also includes the separate `{project_name}-agent` artifact; without that declaration, no agent artifact is published
+- [ ] Each release package includes the Blood executable and every required runtime asset or library documented for its target; no undeclared frontend build artifact is required
 - [ ] Target dependencies and required runtime assets were inspected with tools supported by the selected Blood target guide
 - [ ] `LICENSE.md` regenerated and committed if `package.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
-- [ ] Server filenames follow `{project_name}-{platform}-{arch}{.ext}`, client filenames follow `{project_name}-cli-{platform}-{arch}{.ext}`, GUI client filenames follow `{project_name}-gui-{platform}-{arch}{.ext}` when declared, and optional agent filenames follow `{project_name}-agent-{platform}-{arch}{.ext}`; target normalization follows the Blood target rules
+- [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
 - [ ] Artifacts cover the supported target matrix declared in IDEA.md (defaults: `{project_name}-linux-{amd64,arm64}`, `{project_name}-windows-{amd64,arm64}.exe`, `{project_name}-darwin-{amd64,arm64}`)
 - [ ] Publish an SBOM only when CI is configured with a verified external generator; do not claim an SBOM otherwise
-- [ ] Packaging metadata matches the required server and client, optional GUI client build when declared, and optional agent when declared
+- [ ] Packaging metadata matches the supported server (web frontend + REST/GraphQL) and client (CLI/TUI) surfaces
 - [ ] Backup and restore were exercised against a built release binary, not just in-tree via `blood test`
 - [ ] `--status` / the healthz endpoint were verified against the release binary before publishing
 
@@ -39144,12 +39121,12 @@ These are constraints to check against AI.md, IDEA.md, project data and current 
 A compliant Blood project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships a required `{project_name}` server and `{project_name}-cli` client per target, a `{project_name}-gui` client build when GUI is declared, and `{project_name}-agent` only when an agent is declared — never described as merely an "API server"
+- ships one default Blood executable per target that contains the full server (web frontend, REST API, GraphQL API) and the declared CLI/TUI surfaces, plus the separate GUI artifact when IDEA.md declares GUI — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
 - ships exclusively Blood source code (small Docker shell helpers excepted)
-- produces separate server and client executables per target with required assets embedded where documented or packaged at documented runtime paths, plus a GUI client build when declared and an agent executable only when IDEA.md declares it
+- produces one default Blood executable per target with required assets embedded where documented or packaged at documented runtime paths, plus the separate GUI artifact when IDEA.md declares GUI
 - runs end-to-end without network access or first-run downloads, aside from explicitly opt-in outbound features (updates, GeoIP, Let's Encrypt)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - enforces global `server.token` authentication on protected routes
@@ -39288,7 +39265,7 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 - The examples below are condensed: they use short labels and omit some of the required `## Business logic` subsections for brevity; a real IDEA.md MUST use the `###` subsections of the template above (see "IDEA.md Required Layout").
 - Routes appear only under `### API routes` and `### Page routes` (server-rendered pages and form actions), and only the routes the project defines beyond the template's own (AI.md PART 13); everywhere else describe the behavior ("Get random joke"), not the path.
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTs 0–29 define HOW; compliance verification is covered in PART 30.
-- This specification targets the HYBRID model: a required `{project_name}` executable runs the full server (web frontend + REST + GraphQL), and a required `{project_name}-cli` executable provides CLI and declared TUI/GUI client surfaces (PART 2 → "Application & Server Model").
+- This specification targets the HYBRID model: a single Blood executable that is both a full server (web frontend + REST + GraphQL) and, together with its companion client, a CLI/TUI surface (PART 2 → "Application & Server Model").
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (database → PART 10, security → PART 11, scheduler → PART 17, license exceptions → PART 25, etc.).
 - `internal_name` and `internal_org` are stable after first set and reset only on an explicit rename or at a fork's first setup (see "IDEA.md Required Layout" → Project variables rules).
 - Never describe the project as an "API server" in IDEA.md — always "server".
@@ -39530,7 +39507,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of the required `{project_name}-cli` client, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
@@ -39600,7 +39577,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of the required `{project_name}-cli` client, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: no
@@ -39671,7 +39648,7 @@ maintainer_email: jane@example.com
 **Surfaces:**
 - GUI: no
 - TUI: no
-- CLI: yes (commands of the required `{project_name}-cli` client, over the local sockets)
+- CLI: yes (commands of the same binary, over the local sockets)
 - Web frontend: yes
 - REST API: yes
 - GraphQL API: yes
