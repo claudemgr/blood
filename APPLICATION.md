@@ -1040,6 +1040,8 @@ Standalone applications own this localization contract, defined completely in th
     "version": "1.0.0"
   },
   "format": {
+    "date": "%m/%d/%Y",
+    "time": "%-I:%M %p",
     "datetime": "%B %d, %Y at %H:%M:%S %Z"
   },
   "plurals": {
@@ -1051,7 +1053,7 @@ Standalone applications own this localization contract, defined completely in th
 }
 ~~~
 
-format.datetime uses the equivalent Go reference-time layout in Go catalogs; the JSON structure and message meaning remain the same across languages.
+English uses the long form in `format.datetime` (`January 02, 2026 at 14:03:07 UTC`) and the short form in `format.date` (`01/02/2026`).
 
 ### Translating
 
@@ -1325,7 +1327,7 @@ failure.
 ## Secrets and Sensitive Data
 
 - Never log raw secrets
-- Redact tokens, passwords, API keys, auth headers, and personal data from logs and diagnostics
+- Redact tokens, passwords, API keys, auth headers, and personal data from logs and diagnostics; access logs are the one exception for personal data: they record the fields of their format, client IP, Referer and User-Agent included
 - Config files containing secrets must use restrictive permissions
 - Export/import features must clearly label sensitive content
 
@@ -1368,7 +1370,7 @@ Provide the project's workflows for the provider hosting the repository. Use
 for Jenkins. Keep provider configuration native and use the provider's standard
 release and artifact mechanisms.
 
-**Run history cleanup:** After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. Use existing authenticated provider access only; never add credentials, secrets or permissions. Artifact retention remains separate.
+**Run history cleanup:** After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. The provider is the one `git remote get-url origin` names (GitHub, Gitea, Forgejo, GitLab and so on); use existing authenticated access to it only; never add credentials, secrets or permissions. Artifact retention remains separate.
 
 ## Blood Build Jobs
 
@@ -2236,7 +2238,7 @@ daemon:
 ## Protocol Logging
 
 - Each implemented protocol records transaction/access outcomes and errors in files and record formats that follow its applicable RFC or authoritative standard where defined, and otherwise the established conventions of the target platform and protocol ecosystem. Keep records in one conventional service log when that is the established layout (for example, mail queue, connection and delivery outcomes in `maillog` or `mail.log`); use separate streams when the ecosystem distinguishes them, such as HTTP access/error logs and DNS query, query-error and zone-transfer logs. HTTP access formats may use Apache Common, Apache Combined, Nginx-compatible or JSON; FTP transfer logs may use `xferlog`. Never claim a filename is RFC-mandated unless the RFC says so, and do not create logs for undeclared protocols.
-- Protocol-format requirements do not override "Secrets and Sensitive Data": redact personal or secret values before serialization while retaining the required record shape and field order. Use the format's missing-value marker for redacted fields. For Apache combined logs, do not write client IP addresses, credentials, cookies, request bodies, raw query values, or personal path segments; retain only a safe method and normalized route in the request field, or `"-"` when no safe target can be produced. Write `"-"` for Referer and User-Agent.
+- Protocol-format requirements do not override "Secrets and Sensitive Data": redact secret values before serialization while retaining the required record shape and field order. Use the format's missing-value marker for redacted fields. Access logs record every field of the selected format, including the client IP (unmodified), request method and path, status, response size, User-Agent and Referer; never add credentials, cookies, request bodies or arbitrary headers, and redact sensitive query parameters.
 - Configure each declared service log stream with `log.protocol.{service_id}.{log_id}.file` and `log.protocol.{service_id}.{log_id}.type`. `{service_id}` identifies the implemented protocol service; `{log_id}` identifies one declared stream such as `queries`, `query-errors`, `xfer-in`, `xfer-out`, `access` or `error`. Both are lowercase slugs using `[a-z0-9_-]+`, with no dots or slashes, so `protocol.{service_id}.{log_id}` is an unambiguous log type. Give each stream its own documented conventional filename, unique safe configurable basename (no path separators or traversal), format default and allowed formats under the platform log directory. Apply this template's rotation/retention schema to every stream.
 - Routine query, transaction, delivery and peer-connection failures are logged at the appropriate severity in the corresponding service log stream and follow the protocol response/retry behavior; they do not each trigger an operator email, webhook or alert, including for a failed DNS lookup or a mail relay connection failure. Only independent product or security events defined by IDEA.md or this template, or sustained service-level changes with defined trigger, deduplication and recovery rules, may alert; routine protocol transaction outcomes are never such alerts.
 - The wire is a machine surface: protocol bytes are exactly what the RFC prescribes — the human-readable formatting rules of PART 7 apply to CLI/status/TUI/GUI output only, never to wire output
