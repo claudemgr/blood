@@ -5064,9 +5064,9 @@ metrics:
 | `privacy.data.sold` | `false` | Declare that user data is sold (true selects the sale notice) |
 | `privacy.data.stored_on_server` | `true` | Where is user data stored? All data on this server (not third-party cloud) |
 | `privacy.data.sharing` | `[{condition: analytics, when: "Tracking configured (tracking.type set) AND user consents", data: "Page views, browser type, country; the provider also receives the visitor's IP address, because the visitor's browser contacts it"}, {condition: email, when: "SMTP configured for sending emails", data: "Email address, message content"}, {condition: user_initiated, when: "User explicitly shares content (social buttons, exports)", data: "Whatever user chooses to share"}]` | When data MAY be shared with third parties |
-| `privacy.retention.period` | `"Account data is retained while your account is active. Upon account deletion, all personal data is permanently deleted within 30 days. Anonymized analytics data may be retained for up to 12 months."` | How long user data is kept (shown on privacy page) |
-| `privacy.retention.export_available` | `true` | Can users export their data? |
-| `privacy.retention.deletion_available` | `true` | Can users delete their account? |
+| `privacy.retention.period` | `"When the project implements user accounts, account data is retained while the account is active. Upon account deletion, personal data is permanently deleted within 30 days. Anonymized analytics data may be retained for up to 12 months."` | How long user data is kept (shown on privacy page); account-specific text is omitted when the project has no user accounts |
+| `privacy.retention.export_available` | `true` | When the project implements user accounts, can users export their account data? Omit this right when there are no user accounts |
+| `privacy.retention.deletion_available` | `true` | When the project implements user accounts, can users delete their account? Omit this right when there are no user accounts |
 | `privacy.consent.show_until_acknowledged` | `true` | Show the banner until the visitor acts |
 | `privacy.consent.message` | `"In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold."` | Non-essential cookies and tracking are OPT-IN |
 | `privacy.consent.message_if_sold` | `"In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data may be shared with or sold to third parties as described in our Privacy Policy."` | Banner message when `privacy.data.sold` is `true` (dynamic) |
@@ -7852,7 +7852,7 @@ db:
 **Always on.** Whenever the primary driver is a remote database, the server keeps a local SQLite mirror of it; there is no `enabled` or `offline_mode` key (both are removed legacy keys, "Legacy Keys"). With the local `sqlite` primary there is no mirror. The mirror lets the server keep serving, reads AND writes, while the remote is down; it is never a reason to leave a remote outage unfixed.
 
 - **Normal operation:** reads check the mirror first; writes go to the remote, then update the mirror
-- **Freshness and scope:** the mirror keeps one `cache_meta` row per mirrored table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The mirrored set is every table of the standard schema except the rate-limit counters (memory only); `app_secrets` is mirrored ENCRYPTED ("Secrets while degraded" below); a table without an `updated_at` column is re-read in full each sync. A mirror that has never completed a sync is never served. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
+- **Freshness and scope:** the mirror keeps one `cache_meta` row per mirrored table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The mirrored set is every table of the standard schema except the rate-limit counters; their storage and outage behavior are defined under `Hot counters`; `app_secrets` is mirrored ENCRYPTED ("Secrets while degraded" below); a table without an `updated_at` column is re-read in full each sync. A mirror that has never completed a sync is never served. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
 - **One namespace:** the mirror is ONE SQLite file for the whole remote database, so the server tables and the users tables share one namespace there. Table names are unique across both schemas (the same rule that lets a shared remote database hold them side by side under `srv_` and `usr_` prefixes): a project's own table never reuses a name that the server or the users schema already defines, and a name that both would define (a `replication_*` table in each) gets its schema prefix in BOTH. The mirror uses the remote's table names unchanged and every scoped query resolves its table through the one name function, so a query never addresses a table of the other schema
 - **Degraded (remote unreachable):** the first remote call that fails with a connection error, or a failed `database_check` probe, switches the server to the mirror at once: `status` becomes `degraded` and every read and write is served by the mirror (the request that hit the error is retried there). Each write is applied to the mirror and appended, in the SAME local transaction, to the journal table `mirror_journal` (`seq` increasing, `table_name`, `row_key`, `op` `insert`/`update`/`delete`, `row_data` as JSON, `base_updated_at` = the row's `updated_at` before the write, `base_row` = the full row before the write as JSON (null for an insert), `written_at` UTC). Secret rotation is refused while degraded (PART 11 → "Rotation contract")
 - **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at`, or, for a table without an `updated_at` column, when the remote row still equals `base_row` column by column (for an insert, in both cases, when the row is absent); an entry whose effect is already on the remote (the remote row equals the values the entry writes, `new_row`, column by column; for a delete the row is absent) was applied by an earlier replay that crashed before its journal removal, so it is skipped and removed and is never a conflict; otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `db.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; a crash AFTER the remote commit but BEFORE the local removal replays an already-applied entry, which must not be mistaken for a conflict: before the base check, an entry whose journaled RESULT already equals the remote row (the same `updated_at` the entry wrote, or every column equal to the journaled new row; for a delete, the row absent) is treated as applied, removed from the journal and not counted as a conflict; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `db.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
@@ -25528,7 +25528,7 @@ ERROR: VALIDATION_FAILED: email must be valid
 | Object | `OK: {message}`, then `key: value` lines in the model's declared field order. Nested objects flatten with dot notation (`stats.requests_24h: 45678`); a list of scalars joins with `, ` on one line |
 | List of scalars | `OK: {n} items found`, then one item per line |
 | List of objects | `OK: {n} items found`, then each object as `key: value` lines, objects separated by one blank line |
-| No data (create, update, delete, empty success) | `OK: {message}` only |
+| No data (create, update, delete, empty success) | `OK: {message}` only when the route returns a response body; a route-defined `204 No Content` has no body for any representation |
 | Binary success (an image or a file) | Not text-serializable: a route declared `Binary` keeps its own `Content-Type` and bytes for `Accept: text/plain`, for a detected HTTP tool and for every other client, and it has no `.txt` form (a `.txt` request is `404 NOT_FOUND`); only its error responses follow the negotiation rules |
 | Error | `ERROR: {code}: {message}`, with the same HTTP status as the JSON error |
 | Health (`/api/{api_version}/server/healthz`) | The flat `key: value` layout defined with the health endpoint, no `OK:` line (its JSON is the bare health object) |
@@ -28663,7 +28663,7 @@ function loadTracking() {
 | Decline clicked | No | Yes | No | No |
 | Custom preferences saved | No | Yes | User choice | User choice |
 
-**Cookie consent is ALWAYS enabled - we use cookies for the owner token, CSRF protection and preferences (there are no sessions).**
+**Cookie consent is ALWAYS enabled - we use cookies for the owner token, CSRF protection and preferences.**
 
 **Cookie categories:**
 
@@ -28780,7 +28780,7 @@ pub fn tracking_script(headers: &HeaderMap, cfg: &Config) -> askama::MarkupDispl
 |------|--------|
 | **Container** | `.container` plus ONE width modifier: `container-sm` (forms, 40rem), `container-md` (default, 56rem) or `container-lg` (data tables, 72rem). A page never sets its own width |
 | **Headings** | Exactly one `<h1 class="page-title">`; one `<h2>` per card; `<h3>` inside a card; levels are never skipped; the page title is never repeated in a card |
-| **Back link** | The `.breadcrumb` sits above the `<h1>` and its text is translation keys. It is defined for two areas, and a page outside them has none: (1) the public hubs: every registered page below `/server/preferences` has ONE link to `/server/preferences` (`← Preferences`) and every one below `/server/help` ONE link to `/server/help` (`← Help`); (2) the admin pages (only when the project implements PART 28): no page has a back link, the `.breadcrumb` holds the trail `Dashboard > {section} > {page}`, built by the layout from the route: `Dashboard` links to `/server/{admin_path}`, `{section}` is the first segment after `{admin_path}` (a name of `validAdminRootPaths`, shown as its sidebar group label) and links to the section's own page when the hierarchy lists one (`/server/{admin_path}/settings`) and is plain text otherwise (`/server/{admin_path}/network/`), and `{page}` is the current page (plain text); the admin's own pages `/server/{admin_path}/{admin_username}/*` use `Dashboard > {admin_username} > {page}` with the middle item plain text. The hubs themselves, the dashboard and every other page have none |
+| **Back link** | The `.breadcrumb` sits above the `<h1>` and its text is translation keys. It is defined for two areas, and a page outside them has none: (1) the public hubs: every registered page below `/server/preferences` has ONE link to `/server/preferences` (`← Preferences`) and every one below `/server/help` ONE link to `/server/help` (`← Help`); (2) the admin pages (only when the project implements PART 28): no page has a back link, the `.breadcrumb` holds the trail `Dashboard > {section} > {page}`, built by the layout from the route: `Dashboard` links to `/server/{admin_path}`, `{section}` is the first segment after `{admin_path}` (a name of `validAdminRootPaths`, shown as its sidebar group label) and links to that section's registered page at its canonical route when one exists (for example, Network links to `/server/{admin_path}/network`); otherwise it is plain text. `{page}` is the current page (plain text); the admin's own pages `/server/{admin_path}/{admin_username}/*` use `Dashboard > {admin_username} > {page}` with the middle item plain text. The hubs themselves, the dashboard and every other page have none |
 | **Cards** | Content lives in `.section-card`, one concern per card, each labelled by its `<h2>` (`aria-labelledby`). No bare `<h2>` sections on the page background, no card inside a card, no card without a heading. This rule is for the `/server/*` pages only: the homepage `/` follows "Homepage Rendering" and never wraps the project's tool or its results in cards |
 | **Classes** | Only the shared theme classes (see "Shared Theme Classes"). A page never borrows a wrapper class from another page type (a help page is not a `search-section`, a preferences page is not a `paste-view`) and never invents a page-specific wrapper or a class that styles anything. A hook-only name is allowed: a semantic scope or content class such as `about-page`, `privacy-policy`, `tagline` or `key-point` that has NO rule of its own in any stylesheet (it exists for anchors, tests and readable markup; every look comes from the shared classes and components). A hook-only name is only ever ADDED to an element that already carries the catalog class giving it its look: no section, card, grid, button row or code block relies on a hook-only name for its layout, because nothing styles it ("Homepage Rendering") |
 | **Frontend rules** | The "HTML5 & CSS Over JavaScript", "CSS Rules", "JavaScript Rules", "Template Rules" and "CSRF" sections apply unchanged: semantic HTML5 first, no inline `style`, executable `<script>` body (the `application/ld+json` data block is the one exception) or `on*` handler, every state-changing form is a `POST` with the CSRF token, and the page is fully usable without JavaScript |
@@ -29183,20 +29183,20 @@ Language is detected automatically and changed in Preferences. It is never a hea
     </div>
   </section>
 
-  <!-- Data Collection - admin-defined content -->
+  <!-- Data Collection - built-in project data -->
   <section id="data-collection">
     <h2>Data We Collect</h2>
     {{ content.data_collection|markdown_to_html|safe }}
   </section>
 
-  <!-- Data Usage - admin-defined content -->
+  <!-- Data Usage - built-in project data -->
   <!-- Dynamic: get_data_usage_content() returns data_usage or data_usage_if_sold based on data.sold -->
   <section id="data-usage">
     <h2>How We Use Your Data</h2>
     {{ privacy.get_data_usage_content()|markdown_to_html|safe }}
   </section>
 
-  <!-- Data Security - admin-defined content -->
+  <!-- Data Security - built-in project data -->
   <section id="data-security">
     <h2>Data Security</h2>
     {{ content.data_security|markdown_to_html|safe }}
@@ -34305,6 +34305,8 @@ Provide the project's workflows for the provider hosting the repository. Use
 for Jenkins. Keep provider configuration native and use the provider's standard
 release and artifact mechanisms.
 
+**Run history cleanup:** After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. Use existing authenticated provider access only; never add credentials, secrets or permissions. Artifact retention remains separate.
+
 ## Blood Build Jobs
 
 **Workflow shell context safety:** In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. Provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid.
@@ -37324,7 +37326,7 @@ pub fn register_admin_routes(cfg: &Config) -> http::Router<Arc<AppState>> {
 | **Identity** | Main server admin (maps to `server.token`) | Operating-system account (`system_users` table) |
 | **Storage** | `admins` table (profile, preferences, MFA) — the admin token itself lives in `server.yml` (PART 11), never in the database | `system_users` table (PART 8) |
 | **Required** | **YES — whenever this PART is enabled** | Core (PART 8) |
-| **Login** | `/server/auth/login` → `/server/{admin_path}/*` (admin token) | No web login — `sys_` token API auth only |
+| **Login** | `/server/auth/login` → `/server/{admin_path}/*` (admin token) | The system user logs in with the `sys_` token through the login form or API; that session is scoped to the OS user and never grants Server Admin access |
 | **Access** | Admin panel (`/server/{admin_path}/*`) | API routes per PART 8 |
 | **Created by** | Setup wizard (first run) | Operating system (`useradd` etc.); token minted per PART 8 |
 
@@ -38647,7 +38649,7 @@ Response `data` (inside the standard `{"ok": true, "data": ...}` envelope) for `
 │ Logs                                                                     │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                         │
-│  [Access ▼]  [Last 100 ▼]  [Search...        ]  [Auto-refresh: ON]     │
+│  [Access ▼]  [Last 100 ▼]  [Search...        ]  [Refresh]              │
 │                                                                         │
 │  ┌─────────────────────────────────────────────────────────────────┐    │
 │  │ 2025-01-15 10:30:45  GET  /api/{api_version}/server/healthz 200  12ms  192.168.1.1│    │
@@ -38661,6 +38663,8 @@ Response `data` (inside the standard `{"ok": true, "data": ...}` envelope) for `
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
+
+The `Refresh` control is user-activated and preserves the current filters; it never refreshes on a timer.
 
 ### Log Types
 

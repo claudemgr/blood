@@ -1368,6 +1368,8 @@ Provide the project's workflows for the provider hosting the repository. Use
 for Jenkins. Keep provider configuration native and use the provider's standard
 release and artifact mechanisms.
 
+**Run history cleanup:** After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. Use existing authenticated provider access only; never add credentials, secrets or permissions. Artifact retention remains separate.
+
 ## Blood Build Jobs
 
 **Workflow shell context safety:** In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. Provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid.
