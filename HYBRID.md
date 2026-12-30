@@ -406,10 +406,18 @@ Never run `blood build`, `blood run`, `blood test`, or execute any produced bina
 
 If this project's GUI surface is in scope, it MUST support **both** X11 and Wayland as first-class display backends.
 
+**GUI verification needs no desktop on the development machine, and is never left open for lack of one.** Native window behavior (start, layout, resize, input, theme) is verified in a container (or an Incus VM) on a virtual display, on both backends:
+
+- **X11:** `Xvfb`; resize with `xdotool windowsize`, read the result with `xdotool getwindowgeometry`, capture with ImageMagick `import -window root`.
+- **Wayland:** `sway` with `WLR_BACKENDS=headless`, `WLR_RENDERER=pixman` and `WLR_LIBINPUT_NO_DEVICES=1`; resize with `swaymsg resize set`, read the result from `swaymsg -t get_tree`, capture with `grim`. The packaged `sway` binary carries a file capability, so this container runs with `--cap-add SYS_NICE`.
+- **Rendering** is software (Mesa: `mesa-dri-gallium`, `mesa-vulkan-swrast`). A tool the toolchain image lacks is installed in the disposable test container.
+
+Assert the window geometry after each resize and look at the screenshots. Real GPU drivers and the macOS and Windows window systems are outside this: the report says so, and no task stays open for them.
+
 - Wayland-only GUIs are not acceptable; X11-only GUIs are not acceptable
 - The chosen GUI stack/toolkit must be one that natively supports both, or the app must integrate both backends
 - Display detection at runtime must consider `WAYLAND_DISPLAY` AND `DISPLAY` and pick the appropriate backend
-- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket forwarded from the host
+- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket: virtual ones inside the container (no desktop needed, "GUI verification") or, where the host has a desktop, forwarded from it
 - IDEA.md may declare GUI out of scope, but it may NOT declare "X11 only" or "Wayland only"
 - GUI display support uses Blood packages documented for each required backend. Do not infer X11, Wayland, or native-library support from Rust ecosystem packages.
 
