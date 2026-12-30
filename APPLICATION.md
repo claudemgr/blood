@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612301200
 
 ## Blood Platform Status
 

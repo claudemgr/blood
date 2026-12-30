@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612301200
 
 ## Blood Platform Status
 

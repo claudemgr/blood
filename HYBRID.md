@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612301200
 
 ## Blood Platform Status
 
