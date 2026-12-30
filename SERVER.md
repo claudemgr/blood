@@ -8592,6 +8592,7 @@ metrics:
 | `limit.idle_timeout` | `120s` | HTTP keep-alive idle timeout |
 | `limit.read_header_timeout` | `10s` | Time allowed to receive the request headers |
 | `limit.stall_timeout` | `60s` | Longest pause in an `upload` or `download` transfer before it is aborted |
+| `limit.max_transfers_per_client` | `8` | Concurrent `upload`, `download` and `stream` requests one client may hold |
 
 #### `compression.*`: Compression
 
@@ -12918,7 +12919,7 @@ The app automatically watches config files and hot-reloads what it can. Settings
 | Setting | Why |
 |---------|-----|
 | `server.admin_path` | Routes must be re-registered |
-| `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout`, `limit.read_header_timeout`, `limit.stall_timeout` | The HTTP server is rebuilt behind the existing listener |
+| `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout`, `limit.read_header_timeout`, `limit.stall_timeout`, `limit.max_transfers_per_client` | The HTTP server is rebuilt behind the existing listener |
 | `tor.*` | Only the Tor child process is restarted, in-process, while the server keeps serving ("Tor Restart Triggers") |
 
 **Requires Restart (admin UI shows notification):**
@@ -21204,6 +21205,7 @@ limit:
   idle_timeout: 120s
   read_header_timeout: 10s
   stall_timeout: 60s
+  max_transfers_per_client: 8
 ```
 
 | Setting | Description | Default |
@@ -21215,8 +21217,9 @@ limit:
 | `idle_timeout` | Idle connection timeout | 120s |
 | `read_header_timeout` | Time allowed for the request headers | 10s |
 | `stall_timeout` | Longest pause in a transfer | 60s |
+| `max_transfers_per_client` | Concurrent `upload`, `download` and `stream` requests of one client | 8 |
 
-The keys are `limit.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; an invalid value follows the general rule (PART 5 "Unset, empty and invalid values"): ignored with one warning naming the key, the next lower layer applies, and the documented default is that rule's last step. **A user-facing archive-import UPLOAD (a route that receives the archive bytes in its body) is the one exception to `max_body_size`, and exists only when IDEA.md declares that feature; a route that takes a server-side path, a URL or a DSN is not an upload and keeps `max_body_size` ("Archive Extraction Safety" → Input kinds)** ("Archive Extraction Safety"; the template defines no such route, the project lists it in the `### API routes` of IDEA.md): that route is capped by `import.max_archive_size` (default `1G`) instead, so a 1G archive is not rejected by the 10MB general cap. A project without the feature has no exception, no import route and no `import.*` keys. The request middleware reads the limit from the route (every other `standard` route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All seven settings (`max_active_requests`, `max_body_size`, `read_timeout`, `write_timeout`, `idle_timeout`, `read_header_timeout`, `stall_timeout`) apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys are `limit.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; an invalid value follows the general rule (PART 5 "Unset, empty and invalid values"): ignored with one warning naming the key, the next lower layer applies, and the documented default is that rule's last step. **A user-facing archive-import UPLOAD (a route that receives the archive bytes in its body) is the one exception to `max_body_size`, and exists only when IDEA.md declares that feature; a route that takes a server-side path, a URL or a DSN is not an upload and keeps `max_body_size` ("Archive Extraction Safety" → Input kinds)** ("Archive Extraction Safety"; the template defines no such route, the project lists it in the `### API routes` of IDEA.md): that route is capped by `import.max_archive_size` (default `1G`) instead, so a 1G archive is not rejected by the 10MB general cap. A project without the feature has no exception, no import route and no `import.*` keys. The request middleware reads the limit from the route (every other `standard` route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All eight settings (`max_active_requests`, `max_body_size`, `read_timeout`, `write_timeout`, `idle_timeout`, `read_header_timeout`, `stall_timeout`, `max_transfers_per_client`) apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ### Timeouts Follow the Request's Class
 
@@ -21232,7 +21235,7 @@ No single timeout fits every request: a 16 GB upload, a page, an event stream an
 
 - `limit.read_header_timeout` applies to every class, so a slow header cannot hold a connection.
 - The server has no whole-server read or write timeout: each request's deadline is set from its class (a global one would cut a long transfer off).
-- `upload`, `download` and `stream` requests count toward `limit.max_active_requests` and have a per-client concurrency limit.
+- `upload`, `download` and `stream` requests count toward `limit.max_active_requests`, and one client (the token owner when authenticated, else the client IP) holds at most `limit.max_transfers_per_client` of them at once: the next one answers `429` with `Retry-After`. Allowlisted clients are exempt, as with rate limits.
 - A reverse proxy in front must allow the same: the body size, and no buffering or read timeout on `upload`, `download` and `stream` routes.
 - Outbound calls follow their purpose too: an API call has a total deadline (30s by default); a file or feed download has a stall timeout and a size cap instead; scraping has a per-page deadline inside its job's deadline.
 - CLI and agent clients: `server.timeout` bounds connecting and waiting for the answer of an ordinary call; a transfer uses the stall timeout, never a total deadline.
@@ -65642,7 +65645,7 @@ make docker
 ### Quality Gates
 
 - [ ] Tests pass before release (`blood test`)
-- [ ] Code-dependency license check passes (manual review of each resolved package license; bundled content has item-level license and provenance review
+- [ ] Code-dependency license check passes (manual review of each resolved package license; bundled licensed works have item-level license and provenance review
 - [ ] Build succeeds on all platforms
 - [ ] Docker image builds successfully
 
