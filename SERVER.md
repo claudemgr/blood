@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310936
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310939
 
 ## Blood Platform Status
 
@@ -52503,7 +52503,7 @@ When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, p
 
 **The project directory is for SOURCE CODE ONLY. All runtime/test data goes to the OS temp directory.** A toolchain container may mount the checkout read-only to read and compile source. Commands that produce build/test output or runtime data write only under the project temp directory; a command that must modify source operates on a temporary source copy there. Never use a writable checkout bind mount for testing.
 
-**The checkout contains source and explicitly declared generated source snapshots, never disposable build/test output.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`go/bin` and `go/release`, or `rust/bin` and `rust/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated candidates into the checkout. Build, test, and provider checks generate candidates under the run directory and compare them with declared snapshots without rewriting tracked files. Only an intentional maintainer update may promote reviewed candidates to the documented source paths. CI may stage final artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths.
+**The checkout contains source and explicitly declared generated source snapshots, never disposable build/test output.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`blood/bin` and `blood/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated candidates into the checkout. Build, test, and provider checks generate candidates under the run directory and compare them with declared snapshots without rewriting tracked files. Only an intentional maintainer update may promote reviewed candidates to the documented source paths. CI may stage final artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths.
 
 ## AI Docker Compose Rules
 

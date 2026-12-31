@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310936
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310939
 
 ## Blood Platform Status
 
@@ -6098,28 +6098,1623 @@ Build outputs stay in the project-scoped temporary directory. Use explicit
 checkout when an isolated cache is needed. Never mount over the compiler or
 standard library in the image.
 
-# PART 7: VERSION, SITE, AND BUILD METADATA
+## Build Rules
 
-## Version Source
+- Release builds use `blood build --release --target {triple} -o {path}`; Linux release builds use the musl targets and are static
+- The default artifact is a single self-contained binary per target; it embeds the declared TUI/CLI surfaces and, where the application has one, the server. When IDEA.md declares a GUI, it is compiled into the optional GUI artifact
+- Every runtime asset is inside the binary through the generated module `src/gen/assets.blood` (see "Embedded Assets"); build metadata is in `src/gen/build_info.blood` (see "Embedded Build Info")
+- A static-binary self-check runs as part of CI (`ldd` on Linux artifacts shows "not a dynamic executable" or "statically linked")
+- Project layout is defined in the project structure PART
 
-Keep the application version in the project's release metadata and match release tags to it. Do not assume `package.blood` has a version field. Do not
-use Cargo metadata, Rust build scripts, unverified compile-time environment macros.
+## Naming Rules
 
-Blood does not document a Rust-style compile-time environment macro. Expose a
-runtime version, commit ID, build epoch, or site value only through a Blood
-mechanism verified against the selected compiler. Otherwise keep those values
-in release metadata and do not claim they are embedded in the executable.
+| Item | Rule | Example |
+|------|------|---------|
+| Files | lowercase `snake_case` | `config_loader.blood`, `platform.blood` |
+| Test files | `*_tests.blood` | `config_tests.blood` |
+| Types | `PascalCase` | `AppConfig`, `UiMode` |
+| Functions | `snake_case` | `detect_ui_mode` |
+| Constants | `SCREAMING_SNAKE_CASE` | `DEFAULT_THEME` |
+| Manifest | `package.blood` or `workspace.blood`, locked in `package.lock` | |
 
-## Official Site
+## Binary Naming
 
-Read an official site value only from an explicit project variable or the
-existing `site.txt` convention. Never invent a URL. Keep Docker OCI metadata
-separate from values embedded in the application.
+The project produces the HYBRID binary and, only when IDEA.md declares `Component: agent`, the agent binary; both are single static binaries built from the same package:
 
-## Build Image
+**Pattern: `{project_name}[-type]-{os}-{arch}[.exe]`**
 
-All Blood package checks and builds use `casjaysdev/blood:latest`. CI and local
-Makefile targets must agree on the image and declared target names.
+| Binary | Local Build | Distribution |
+|--------|------------|--------------|
+| **HYBRID (server+GUI/TUI/CLI)** | `{project_name}` | `{project_name}-{os}-{arch}` |
+| **Agent (optional)** | `{project_name}-agent` | `{project_name}-agent-{os}-{arch}` |
+
+### Examples
+
+| Binary | Local | Linux AMD64 | Windows AMD64 |
+|--------|------|-------------|---------------|
+| HYBRID | `jokes` | `jokes-linux-amd64` | `jokes-windows-amd64.exe` |
+| Agent (optional) | `jokes-agent` | `jokes-agent-linux-amd64` | `jokes-agent-windows-amd64.exe` |
+
+### Binary Output Directory Structure
+
+```
+$PROJECT_TMP_DIR/blood/bin/
+├── {project_name}                      # Local HYBRID binary (GUI/TUI/CLI + server)
+├── {project_name}-agent                # Local agent binary, only when declared
+├── {project_name}-agent-linux-amd64    # Agent distributions, only when declared
+├── {project_name}-linux-amd64          # HYBRID distributions
+├── {project_name}-linux-arm64
+├── {project_name}-darwin-amd64
+├── {project_name}-darwin-arm64
+├── {project_name}-windows-amd64.exe
+├── {project_name}-windows-arm64.exe
+├── ...
+```
+
+### Local/Testing
+
+| Context | Path |
+|---------|------|
+| Temp build | `$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")` |
+
+**Linux release builds use the musl targets. Final names have NO `-musl` suffix.**
+
+## Build Matrix
+
+| Asset suffix | Blood target | Status |
+|--------------|--------------|--------|
+| `linux-amd64` | `x86_64-unknown-linux-musl` | Required |
+| `linux-arm64` | `aarch64-unknown-linux-musl` | Required |
+| `darwin-arm64` | `macos-arm64` | When the project declares it and can test it |
+| `darwin-amd64` | `macos-x64` (cross only) | When the project declares it and can test it |
+| `windows-amd64.exe` | `windows-x64` | Experimental; when declared and tested |
+| `windows-arm64.exe` | `windows-arm64` | Experimental; when declared and tested |
+
+No FreeBSD target was listed when researched (2026-12). Read the current Blood target guide before changing this table, and add every target it supports that the project declares. The musl targets need `musl-dev` or `BLOOD_MUSL_SYSROOT`; when the toolchain image lacks it, that is fixed in the image repository, never worked around on the host.
+
+## Makefile
+
+**Six targets (`build`, `test`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` removes only `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/`; `help` lists the targets (the default goal); neither builds anything. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none. A restricted build helper or scanner data that a project's `SPEC.md` requires is built by `make build` (a step of its recipe, output under `$PROJECT_TMP_DIR`), never by a seventh target such as `build-helper`.
+
+| Target | Purpose | Output Location | When to Use |
+|--------|---------|-----------------|-------------|
+| `build` | Development binaries, local platform and every release target (symbols kept) | `$PROJECT_TMP_DIR/blood/bin/` | Active coding, debugging, cross-platform verification |
+| `test` | `blood check`, `blood lint`, shell checks, `blood test`, then the binary checks (start, `--help`, `--version`, CLI) | Test report | Before every commit |
+| `release` | Production binaries for every release target (optimized), source archive and checksums; never tags or publishes | `$PROJECT_TMP_DIR/blood/release/` | Checking the production artifacts locally |
+| `docker` | Build the container image for the local platform (no push: CI/CD publishes) | `$REGISTRY` tags | Container deployment |
+| `clean` | Remove `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/` | none | Fresh start |
+| `help` | List the targets (the default goal) | Terminal | Finding the right target |
+
+### Makefile Implementation
+
+```makefile
+# PROJECT_NAME and PROJECT_ORG: IDEA.md project variables first (the same source as {project_name}), then the git remote, then the directory path (NEVER hardcode)
+PROJECT_NAME := $(shell sed -n 's/^project_name:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(PROJECT_NAME),)
+PROJECT_NAME := $(shell git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)$$|\1|; s|\.git$$||' || basename "$$(pwd)")
+endif
+PROJECT_ORG := $(shell sed -n 's/^project_org:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(PROJECT_ORG),)
+PROJECT_ORG := $(shell git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+(\.git)?$$|\1|' || basename "$$(dirname "$$(pwd)")")
+endif
+
+# INTERNAL_NAME: the frozen identity from IDEA.md (internal_name), PROJECT_NAME on first run (PART 0)
+INTERNAL_NAME := $(shell sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(INTERNAL_NAME),)
+INTERNAL_NAME := $(PROJECT_NAME)
+endif
+
+# Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > devel rule (short commit id, build time %Y%m%d%H%M outside git)
+VERSION ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || date -u +%Y%m%d%H%M; fi)
+# Evaluated once, so every target of one run builds the same version
+VERSION := $(VERSION)
+
+# Unix build timestamp (seconds, UTC): the single captured time source; BUILD_DATE is derived from it
+BUILD_EPOCH := $(shell date -u +%s)
+# ISO 8601 / RFC 3339 UTC, for example "2025-12-04T13:05:13Z"
+BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +"%Y-%m-%dT%H:%M:%SZ")
+COMMIT_ID := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
+
+# Official site URL (OPTIONAL - never guess or assume): site.txt, then the OFFICIAL_SITE variable, then empty
+OFFICIAL_SITE := $(shell [ -f site.txt ] && head -n 1 site.txt || echo "$${OFFICIAL_SITE:-}")
+
+# Directories
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+BINDIR = $(PROJECT_TMP_DIR)/blood/bin
+RELDIR = $(PROJECT_TMP_DIR)/blood/release
+# Package cache, persistent across builds; never the compiler or standard library installed in the image
+BLOOD_CACHE ?= $(PROJECT_TMP_DIR)/blood/pkgs
+
+# Release targets as suffix:target pairs; add a declared target from the Build Matrix here
+PLATFORMS ?= linux-amd64:x86_64-unknown-linux-musl linux-arm64:aarch64-unknown-linux-musl
+
+# Resource limits, overrideable
+DOCKER_MEM  ?= 8g
+DOCKER_CPUS ?= 2
+# CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
+DOCKER_CPU_SHARES ?= 256
+# Hard ceiling in seconds for ONE container run
+DOCKER_TIMEOUT ?= 3600
+
+# The image path is {project_org}/{internal_name}, lowercased because an OCI repository component must be lowercase
+REGISTRY ?= ghcr.io/$(shell printf '%s' '$(PROJECT_ORG)/$(INTERNAL_NAME)' | tr '[:upper:]' '[:lower:]')
+
+# Shared docker run prefix (no image) so targets can add options before the image
+BLOOD_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
+	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
+	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
+	-v $(PWD):/app \
+	-v $(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR) \
+	-w /app \
+	-e PROJECT_TMP_DIR=$(PROJECT_TMP_DIR) \
+	-e BLOOD_PKG_CACHE=$(BLOOD_CACHE) \
+	-e VERSION="$(VERSION)" \
+	-e COMMIT_ID="$(COMMIT_ID)" \
+	-e BUILD_EPOCH="$(BUILD_EPOCH)" \
+	-e OFFICIAL_SITE="$(OFFICIAL_SITE)"
+BLOOD_DOCKER := $(BLOOD_DOCKER_RUN) casjaysdev/blood:latest
+
+# Builds one binary set: $$1 = output suffix, the rest = blood build options
+BUILD_SET = build_set() { \
+		suffix=$$1; shift; \
+		ext=""; case "$$suffix" in *.exe) ext=.exe; suffix=$${suffix%.exe} ;; esac; \
+		blood build $(INTERNAL_NAME).main "$$@" -o "$$OUT/$(PROJECT_NAME)$$suffix$$ext"; \
+		for part in client:cli agent:agent; do \
+			if [ -f "src/$${part%:*}/main.blood" ]; then \
+				blood build "$(INTERNAL_NAME).$${part%:*}.main" "$$@" -o "$$OUT/$(PROJECT_NAME)-$${part\#*:}$$suffix$$ext"; \
+			fi; \
+		done; \
+	}
+
+.DEFAULT_GOAL := help
+.PHONY: build release docker test clean help
+
+# =============================================================================
+# BUILD - Development binaries (local platform and every release target)
+# =============================================================================
+build: clean
+	@mkdir -p $(BINDIR) $(BLOOD_CACHE)
+	@echo "Building development binaries, version $(VERSION)..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		OUT=$(BINDIR); \
+		$(BUILD_SET); \
+		build_set "" --dev --symbols; \
+		for p in $(PLATFORMS); do build_set "-$${p%:*}" --dev --symbols --target "$${p#*:}"; done'
+	@echo "Build complete: $(BINDIR)/"
+
+# =============================================================================
+# RELEASE - Production binaries, source archive and checksums
+# =============================================================================
+# Builds only: it never tags, pushes or publishes (CI/CD tags, builds and publishes the release)
+release:
+	@mkdir -p $(RELDIR) $(BLOOD_CACHE)
+	@rm -rf $(RELDIR)/*
+	@echo "Building production binaries, version $(VERSION)..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		OUT=$(RELDIR); \
+		$(BUILD_SET); \
+		for p in $(PLATFORMS); do build_set "-$${p%:*}" --release --target "$${p#*:}"; done'
+	@echo "$(VERSION)" > $(RELDIR)/version.txt
+	@tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+		--exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='./src/gen' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+		-czf $(RELDIR)/$(PROJECT_NAME)-$(VERSION)-source.tar.gz .
+	@cd $(RELDIR) && FILES="$$(ls)" && sha256sum $$FILES > sha256.txt && sha512sum $$FILES > sha512.txt
+	@echo "Release build complete: $(RELDIR)/"
+
+# =============================================================================
+# DOCKER - Build the container image for the local platform (no push: CI/CD publishes)
+# =============================================================================
+# Multi-stage Dockerfile: Blood compilation happens inside Docker
+docker:
+	@echo "Building Docker image $(VERSION)..."
+	@docker buildx version > /dev/null 2>&1 || (echo "docker buildx required" && exit 1)
+	@docker buildx create --name multiarch-builder --use 2>/dev/null || \
+		docker buildx use multiarch-builder
+	@docker buildx build \
+		-f docker/Dockerfile \
+		--load \
+		--build-arg VERSION="$(VERSION)" \
+		--build-arg BUILD_DATE="$(BUILD_DATE)" \
+		--build-arg BUILD_EPOCH="$(BUILD_EPOCH)" \
+		--build-arg COMMIT_ID="$(COMMIT_ID)" \
+		--build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" \
+		-t $(REGISTRY):$(VERSION) \
+		-t $(REGISTRY):latest \
+		.
+	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
+
+# =============================================================================
+# TEST - Checks, lint and tests in Docker, then the binary checks
+# =============================================================================
+test:
+	@mkdir -p $(BLOOD_CACHE)
+	@echo "Running checks and tests..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		blood check; \
+		blood lint; \
+		shellcheck scripts/*.sh; shfmt -d -i 2 -ci scripts/*.sh; \
+		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; \
+		blood test'
+	@echo "Running the binary checks (start, --help, --version, CLI)..."
+	@./tests/run_tests.sh
+
+# =============================================================================
+# CLEAN - Remove build artifacts
+# =============================================================================
+clean:
+	@rm -rf $(BINDIR) $(RELDIR)
+
+# =============================================================================
+# HELP - List the targets (the default goal)
+# =============================================================================
+help:
+	@echo "Targets:"
+	@echo "  build    Development binaries to $(BINDIR)/"
+	@echo "  test     Check, lint, unit tests, then the binary checks (start, --help, --version, CLI)"
+	@echo "  release  Production binaries, source archive and checksums to $(RELDIR)/"
+	@echo "  docker   Container image for the local platform (no push)"
+	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
+	@echo "  help     This list"
+```
+
+The image must provide `shellcheck` and `shfmt`; when it does not, that is fixed in the image repository.
+
+### Target Details
+
+### `make build`
+
+1. Runs `clean` first
+2. Generates `src/gen/`, fetches packages
+3. Builds development binaries (`--dev --symbols`) for the local platform (`$PROJECT_TMP_DIR/blood/bin/{project_name}`, plus `-cli` and `-agent` when they exist) and for every entry of `PLATFORMS`
+4. All in ONE container; the binaries are for development and are never published
+
+### `make release`
+
+1. Empties `$PROJECT_TMP_DIR/blood/release/` first and does not run `clean`
+2. Builds `--release` binaries for every entry of `PLATFORMS` (CLI and agent too when they exist); the Linux binaries are static and have no dynamic dependency
+3. Writes `version.txt` (unprefixed), the source archive and `sha256.txt` / `sha512.txt`; neither manifest includes itself or the other
+4. **Builds only: it never tags, pushes or creates a release.** CI/CD does that
+
+### `make docker`
+
+1. One `docker buildx` build for the local platform (`--load`, no push); multi-arch publishing is CI/CD's job
+2. Multi-stage Dockerfile at `docker/Dockerfile`, context is the project root
+3. Tags `$REGISTRY:{version}` and `:latest`
+4. Passes VERSION, BUILD_DATE, BUILD_EPOCH, COMMIT_ID and OFFICIAL_SITE as build args
+
+### `make test`
+
+1. Runs in `casjaysdev/blood:latest` with the project at `/app`
+2. `blood check`, `blood lint`, `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh`, then `blood test`
+3. Then `./tests/run_tests.sh` (the basic tier of Phase 2): the local-platform binaries start without errors and `--help`, `--version` and the CLI work
+4. No code-coverage tool and no dependency vulnerability scanner for Blood packages were found (researched 2026-12; check again before each release). The 60% coverage gate and the vulnerability gate apply as soon as one exists; until then every rule and every error path has a test, and dependency advisories are reviewed by hand against `package.lock`
+5. A green `make test` proves the code-quality gates CI runs for the same commit. CI-only checks (license check, secret scan, workflow policy, image scan, browser E2E) are not part of it: each has its own local command, and the pre-commit gate tests the tree being committed
+
+**When to use (Local Development - NOT CI/CD):**
+
+| Command | Purpose | Output | When to Use |
+|---------|---------|--------|-------------|
+| `make build` | **Development binaries** | `$PROJECT_TMP_DIR/blood/bin/` | Active coding, debugging, cross-platform verification |
+| `make test` | **Phase 1 + Phase 2 basic tier** | Test report | Once, after all related changes are made, before the commit |
+| `make release` | **Production binaries** | `$PROJECT_TMP_DIR/blood/release/` | Checking the production artifacts locally |
+| `make docker` | **Container image** | Local image store | Container deployment |
+| `make clean` | **Housekeeping** | removes `blood/bin/` and `blood/release/` | Fresh start |
+| `make help` | **Target list** | Terminal | Finding the right target |
+
+**Local Development Workflow:**
+
+| Stage | Command | Purpose |
+|-------|---------|---------|
+| **1. Coding** | `make build` | Development binaries |
+| **2. Quick Test** | Run binary in Docker | Debug with curl, file, bash tools |
+| **3. Phase 1 + Phase 2 basic tier** | `make test` | Check, lint, unit tests, then `./tests/run_tests.sh` |
+| **4. Full OS testing** | `./tests/incus.sh` | Real init systems (PREFERRED) |
+| **5. Production check** | `make release` | Production binaries |
+
+### Directory Rules
+
+| Rule | Description |
+|------|-------------|
+| **blood/bin/** | Local build output, outside the source checkout |
+| **blood/release/** | Release artifacts only — packaged for distribution |
+| **version.txt** | Every release includes `version.txt` with current version |
+
+### NEVER Copy or Symlink Binaries
+
+**Local binaries stay under `$PROJECT_TMP_DIR/blood/bin/`; release builds write fresh outputs under `$PROJECT_TMP_DIR/blood/release/`.**
+
+| Action | Example | Why Prohibited |
+|--------|---------|----------------|
+| **Symlink to PATH** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" /usr/local/bin/app` | Creates maintenance nightmare |
+| **Copy to system dirs** | `cp "$PROJECT_TMP_DIR/blood/bin/app" /usr/local/bin/` | Stale binaries, version confusion |
+| **Symlink for testing** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" test/app` | Use the test container directly |
+| **Copy between dirs** | `cp "$PROJECT_TMP_DIR/blood/bin/app" "$PROJECT_TMP_DIR/blood/release/app"` | Use the CI/CD release process (or the `make release` build below) |
+| **Run locally in a container** | Any local binary verification | Mount `$PROJECT_TMP_DIR/blood/bin/` into the test container and run it there |
+
+| Task | WRONG | CORRECT |
+|------|-------|---------|
+| **Run binary** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" ~/bin/app && app` | Run it inside Docker/Incus with `$PROJECT_TMP_DIR/blood/bin/app` mounted read-only |
+| **Test binary** | `cp "$PROJECT_TMP_DIR/blood/bin/app" "$RUN_DIR/app" && "$RUN_DIR/app"` | Run it inside its test container from `$PROJECT_TMP_DIR/blood/bin/app` |
+| **Release** | `cp $PROJECT_TMP_DIR/blood/bin/* $PROJECT_TMP_DIR/blood/release/` by hand | CI/CD handles release artifacts; `make release` builds production binaries fresh into `$PROJECT_TMP_DIR/blood/release/` for a local check |
+| **Deploy** | Copy binary to server | Use container or package manager |
+
+| Problem | Description |
+|---------|--------------|
+| **Stale binaries** | Symlinks/copies don't auto-update when you rebuild |
+| **Version confusion** | Which binary is running? The copy or the original? |
+| **Debug nightmare** | "I fixed it but it's still broken" = running old copy |
+| **Path pollution** | Binaries scattered across system |
+| **No cleanup** | Copies left behind, consuming space |
+
+**The only exception: release builds.** Release binaries are always built *fresh* — never copied from `binaries/` by hand — then stripped (debug symbols removed) and published directly (GitHub Releases, registry, etc.). This happens either through the CI/CD release pipeline or through the local `make release` target (see PART 6 → "`make release`"); both build from source rather than copying an existing artifact.
+
+**Operator-side install (the fourth exception).** `--service --install` (PART 4) and the packages and installers (PART 22) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
+
+## Release Artifacts
+
+- Primary binary follows the naming schema `{project_name}-{os}-{arch}{.ext}` (the asset suffix terms: `linux/darwin/windows/freebsd`, `amd64/arm64`; `.exe` for windows) — single statically linked file, no platform-alias translations
+- Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64`, `{project_name}-freebsd-arm64` (subset acceptable only when IDEA.md narrows platform scope)
+- A static-linkage verification step is part of release: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows kernel32/user32 etc.) — anything outside the allowlist fails the release
+- No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
+- Include two aggregate checksum manifests covering every release asset except the two manifests themselves — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source archive/SBOM are added to the binaries directory, over the same pre-captured file list for both manifests
+- Include release notes that describe actual changes
+- Include an SBOM (always — generated via `cyclonedx-gomod`; see PART 24 for the invocation). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
+- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the separate GUI artifact; without GUI, packages wrap the default static binary. Desktop integration metadata lives in `packaging/`
+
+### Server Binaries (Always)
+
+| File | Description |
+|------|-------------|
+| `{project_name}-linux-amd64` | Linux AMD64 binary |
+| `{project_name}-linux-arm64` | Linux ARM64 binary |
+| `{project_name}-darwin-amd64` | macOS AMD64 binary |
+| `{project_name}-darwin-arm64` | macOS ARM64 (Apple Silicon) binary |
+| `{project_name}-windows-amd64.exe` | Windows AMD64 binary |
+| `{project_name}-windows-arm64.exe` | Windows ARM64 binary |
+
+### Metadata Files (Always)
+
+| File | Description | Example Content |
+|------|-------------|-----------------|
+| `version.txt` | Version string only | `1.2.3`, `20251218060432-beta`, `20251218060432` |
+| `{project_name}-{version}-source.tar.gz` | Source code archive | Excludes VCS and CI provider directories (`.git`, `.github`, `.gitea`, `.forgejo`), build output (`binaries/`, `releases/`), `volumes/`, and the personal and runtime AI files (`.claude/settings.local.json`, `.claude/*.lock`, `.claude/backups/`, `.claude/cache/`, `.claude/history.jsonl`, `.cursor/settings.json`, `.windsurf/settings.json`, `CLAUDE.local.md`), so a local `make release` never ships them |
+
+### version.txt Content
+
+| Release Type | version.txt Content |
+|--------------|---------------------|
+| Stable | `1.2.3` (the tag with a leading `v` or `V` stripped) |
+| Beta | `20251205143022-beta` (timestamp-beta) or `0.0.9-beta` (SemVer-beta, a leading `v` or `V` stripped) |
+| Devel | `a1b2c3d` (short commit id) |
+
+## Release Types
+
+### Stable Release
+
+| Property | Value |
+|----------|-------|
+| Trigger | Git tag push of `MAJOR.MINOR.PATCH`, with or without a leading `v` or `V` (a tag ending in `-beta` is a beta, never a stable release) |
+| Version format | Semantic (`X.Y.Z`) — NUMBERS only |
+| Git tag | `v1.2.3`, `V1.2.3` or `1.2.3` (the letter is optional and is never part of the version) |
+| Release name | The tag as pushed (`v1.2.3`, `V1.2.3` or `1.2.3`) |
+| version.txt | `{version}` (the tag without the letter: `1.2.3`, `1.2.0`) |
+| sha256.txt | SHA-256 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| sha512.txt | SHA-512 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| GitHub release | Yes, marked as latest |
+
+**Examples:** Git tag `v1.2.3` → Release `v1.2.3`, version.txt `1.2.3`. Git tag `1.2.0` (no `v`) → Release `1.2.0`, version.txt `1.2.0`; a tag may carry a leading `v` or `V` or neither.
+
+### Beta Release
+
+| Property | Value |
+|----------|-------|
+| Trigger | Push of a `-beta` tag, `YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta` with an optional leading `v` or `V` on the SemVer form (created by the maintainer with `git tag` and `git push origin refs/tags/{tag}`); there is no beta branch |
+| Version format | `{YYYYMMDDHHMMSS}-beta` (TEXT, no `v`) or `{MAJOR.MINOR.PATCH}-beta` (the tag without a leading `v` or `V`) |
+| Release name | The tag as pushed (e.g., `20251205143022-beta`, `0.0.9-beta`, `v0.0.9-beta`) |
+| version.txt | The version (`{YYYYMMDDHHMMSS}-beta` or `{MAJOR.MINOR.PATCH}-beta`) |
+| sha256.txt | SHA-256 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| sha512.txt | SHA-512 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| GitHub release | Yes, marked as pre-release |
+
+### Devel Build
+
+| Property | Value |
+|----------|-------|
+| Trigger | Daily schedule (3am UTC) + eligible code-changing push to main (documentation-only pushes filtered) |
+| Git tag | `devel` (single rolling tag, NOT a timestamp) |
+| Version format | Short commit id (`git rev-parse --short=7 HEAD`) — NO `v` prefix |
+| Release name | `Devel Build {VERSION}` |
+| version.txt | Same as version format (e.g., `a1b2c3d`) |
+| sha256.txt | SHA-256 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| sha512.txt | SHA-512 checksums of every uploaded release asset except the two checksum manifests (`{hash}  {filename}` lines) |
+| GitHub release | Yes, **replaces previous devel** |
+| Max releases | **1** (always overwrites previous devel) |
+
+**Devel Build Rules:** Only ONE devel release exists at any time, identified by the rolling `devel` tag; each devel build **deletes and recreates** that `devel` release (`prerelease: true`), preventing accumulation of thousands of releases. Identity is the commit itself — `VERSION` is always the short commit id of the commit that triggered the build, never a stamped `release.txt` value or a timestamp.
+
+### Version Tag Summary (Quick Reference)
+
+| Release Type | Git Tag | Has `v` Prefix? | Release Name | version.txt |
+|--------------|---------|-----------------|--------------|-------------|
+| **Stable** | `v1.2.3`, `V1.2.3` or `1.2.3` | Optional | The tag as pushed | `1.2.3` |
+| **Beta** | `20251205143022-beta` or `0.0.9-beta` (tag push) | ✗ NO for the timestamp form, optional for the SemVer form | The tag as pushed | `20251205143022-beta` or `0.0.9-beta` |
+| **Devel** | `devel` (rolling tag) | ✗ NO (commit id) | `Devel Build {VERSION}` | `a1b2c3d` |
+| **Dev** | `dev` | ✗ NO (text) | `dev` | `dev` |
+
+**NEVER:** `vdev`, `vbeta`, `vdevel` (text versions never get v) · `v20251218` (timestamps never get v) · `vv1.2.3` (don't double the v).
+
+### Version Tag `v` Prefix Rules
+
+**CRITICAL: Only add `v` prefix to NUMERIC semantic versions, NEVER to text versions.**
+
+**When creating git tags:**
+- Numeric versions: `git tag v1.2.0` (a tag may be created with or without the `v` or `V`: `v1.2.0`, `V1.2.0` and `1.2.0` are the same release with version `1.2.0`; the helper below only normalizes a version typed into a script to the lowercase `v` form before it creates the tag)
+- Text versions: `git tag dev` or `git tag beta` (stay as dev, beta — NO v)
+- NEVER create: `git tag vdev`, `git tag vbeta` (wrong)
+
+**When extracting VERSION variable from tag:**
+- Git tag `v1.2.3`, `V1.2.3` or `1.2.3` → VERSION=`1.2.3` (strip a leading v or V for internal use)
+- Git tag `v0.0.9-beta` or `0.0.9-beta` → VERSION=`0.0.9-beta` (a beta: the `-beta` suffix is kept, a leading v or V is stripped)
+- Git tag `devel` (rolling) → VERSION=short commit id of the built commit, not the tag name
+- Git tag `YYYYMMDDHHMMSS-beta` → VERSION=`YYYYMMDDHHMMSS-beta` (same string, no v to strip; the timestamp form never carries one)
+
+| Tag Input | Type | Add `v`? | Display As | Why |
+|-----------|------|----------|------------|-----|
+| `1.2.0` | Number (semver) | YES | `v1.2.0` | Numeric version gets v |
+| `1.2.3` | Number (semver) | YES | `v1.2.3` | Numeric version gets v |
+| `v1.2.0` | Number (has v) | NO | `v1.2.0` | Already has v |
+| `1.2.3-rc1` | Number (semver+suffix) | YES | `v1.2.3-rc1` | Numeric version gets v |
+| `dev` | Text | NO | `dev` | Text version NO v |
+| `beta` | Text | NO | `beta` | Text version NO v |
+| `devel` | Text | NO | `devel` | Text version NO v |
+| `20251218060432` | Timestamp | NO | `20251218060432` | Not semver NO v |
+| `20251218060432-beta` | Timestamp+text | NO | `20251218060432-beta` | Not semver NO v |
+
+```bash
+# Shell function to format version tag (prevents vv prefix, only adds v to numbers)
+format_version_tag() {
+    local tag="$1"
+
+    # Step 1: If already starts with v or V, return as-is (prevents vv1.3.0)
+    if [[ "$tag" == [vV]* ]]; then
+        echo "$tag"
+        return
+    fi
+
+    # Step 2: If it's a semantic version (starts with digit.digit.digit), add v
+    # Matches: 1.2.0, 1.2.3, 10.5.2-rc1
+    # Does NOT match: dev, beta, devel, 20251218
+    if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        echo "v$tag"
+    else
+        echo "$tag"
+    fi
+}
+```
+
+### Version Files
+
+| File | Purpose | When Updated |
+|------|---------|--------------|
+| `release.txt` | Local-build version (Makefile only) | Manual |
+| `$PROJECT_TMP_DIR/blood/release/version.txt` | Included in release archive | During release build |
+
+### Version Priority
+
+**CI/CD** (workflows never read `release.txt` or the `VERSION` env var):
+
+1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta` is a beta, never a release)
+2. Devel: `git rev-parse --short=7 HEAD` (the rolling `devel` tag carries no identity)
+3. Beta: the `-beta` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`)
+
+**Local builds** (Makefile only — testing and debugging):
+
+1. `VERSION` environment variable, only when explicitly set by the user; AI agents never set it
+2. `release.txt` in project root, when present and non-empty
+3. Otherwise the devel rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
+
+### Release Summary
+
+| Type | Method | Version Example | Max Releases |
+|------|--------|-----------------|---------------|
+| Stable | CI/CD (tag `{version}`, with or without a leading `v` or `V`) | `1.2.3` | Unlimited |
+| Beta | CI/CD only | `20251205143022-beta`, `0.0.9-beta` | Unlimited |
+| Devel | CI/CD only | `20251218060432` | **1** (rolling) |
+
+**Note:** `make release` only builds the production artifacts locally and never publishes. Every published release uses CI/CD: GitHub Actions, Gitea Actions, Forgejo Actions, GitLab CI or Jenkins, depending on the git provider (every provider has the same release equivalence, see the CI/CD Equivalence table).
+
+## Docker Rule
+
+Docker is **REQUIRED**. The project MUST ship a working Docker setup, and every toolchain command and every produced binary runs inside it (PART 0 → "No Host Toolchain or Binary Execution").
+
+### Docker Directory Structure
+
+```
+docker/
+├── Dockerfile              # production runtime image — two-stage (builder + minimal Alpine); tagged :latest
+├── Dockerfile.dev          # devel image — same as release but baked with `MODE=development`; tagged :devel (project-specific)
+├── docker-compose.yml      # production compose — HUMAN USE ONLY
+├── docker-compose.dev.yml  # development compose — HUMAN USE ONLY
+├── docker-compose.test.yml # test compose — AI/AUTOMATED TESTING ONLY
+├── README.md               # how to build the image, run tests, run GUI with display forwarding
+└── rootfs/                 # build-time filesystem overlay copied into image at /   (project-specific)
+    └── usr/local/bin/
+        └── entrypoint.sh   # container entrypoint (REQUIRED)
+```
+
+`docker-compose.yml` always lives under `docker/` — never at the repo root. See `dockerfile_conventions.md` → "Docker Compose" for the canonical layout: `docker-compose.yml` and `docker-compose.dev.yml` are human-only, and AI's preferred interface for `docker-compose.test.yml` is the project's `tests/` scripts rather than a direct invocation.
+
+**Build Context:**
+- Docker build context is project root (`.`)
+- Dockerfile specified with `-f docker/Dockerfile`
+- Multi-stage build: Blood binary compiled in builder stage (no pre-built binaries needed)
+- Build-time overlay copied from `docker/rootfs/`
+
+**Rules:**
+- NEVER place Dockerfile or docker-compose.yml in project root
+- ALWAYS use `docker/` for Dockerfiles/compose files and `docker/rootfs/` for build-time overlay files
+- ALWAYS use `entrypoint.sh` for container startup
+- ALWAYS use multi-stage build
+- `docker/rootfs/` mirrors the container filesystem
+
+### Toolchain Image
+
+**All Blood projects use `casjaysdev/blood:latest` — never create `docker/Dockerfile.build` or `build-toolchain.yml` unless a verified extra tool is needed, and then `FROM casjaysdev/blood:latest`.** The Debian-based image holds the latest Blood release with Clang, plus `shellcheck`, `shfmt`, `make`, `git`, `jq`, `yq`, `actionlint` and `markdownlint`. A tool a rule of this specification needs and the image lacks is added in the image repository, never installed by a workflow step or on the host.
+
+**Pin the compiler in one place.** `toolchain` in `package.blood` or `workspace.blood` names the version; no workflow, Makefile, Dockerfile or script pins another one.
+
+CI workflows reference this image directly: `container: image: casjaysdev/blood:latest`.
+
+### Dockerfile Requirements
+
+| Requirement | Value |
+|-------------|-------|
+| Location | `docker/Dockerfile` |
+| **Build type** | **Multi-stage** (builder + runtime) |
+| Builder stage | `casjaysdev/blood:latest` |
+| Runtime stage | `alpine:latest` |
+| Meta labels | All OCI annotations (see below) — never Dockerfile `LABEL` blocks |
+| Required packages | git, curl, bash, tini, tzdata, ca-certificates |
+| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. A missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
+| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container\'s `/api/{api_version}/server/healthz` must then report `healthy` within a fixed 180 seconds |
+| Binary location | `/usr/local/bin/{project_name}` |
+| Entrypoint script | `/usr/local/bin/entrypoint.sh` |
+| Init system | **tini** |
+| Internal port | **80** |
+| **ENV MODE** | **not set** — binary defaults to production; the production compose file sets neither `MODE` nor `DEBUG`, while the dev and test compose files set `MODE: development`. Only the `:devel` image (`Dockerfile.dev`) bakes `ENV MODE=development` |
+
+### Container Runtime Rules
+
+Every production image MUST satisfy:
+
+- **Startup chain `tini → entrypoint.sh → app`** — `ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]`. Never override `ENTRYPOINT` or `CMD` to bypass `tini` or the entrypoint shim. All startup customization goes in `docker/rootfs/usr/local/bin/entrypoint.sh`, which MUST end with `exec "$@"` (or `exec <binary> ... "$@"`) so the application replaces the shell as PID 1 and receives signals directly — without `exec`, tini/Docker signals are delivered to bash, not the app, and graceful shutdown breaks.
+- **`STOPSIGNAL SIGRTMIN+3`** (systemd-compatible clean shutdown; works well with Docker, Podman, Kubernetes; lets the application (which replaces the shell via `exec`) shut down gracefully of all services; avoids race conditions before forced termination)
+- **`HEALTHCHECK`** — every production image declares a `HEALTHCHECK` that exits non-zero when the binary is unhealthy. Image default: start 10m, interval 5m, timeout 15s (conservative fallback for plain `docker run`); compose files override with tighter timings (start 90s, interval 10s, timeout 5s) — the compose values are authoritative for deployments
+- **Privilege drop, not Dockerfile users** — containers start as root with NO `USER` directive and no user/group creation in the Dockerfile. The binary itself creates its dedicated user/group, creates its directories, sets permissions, then drops privileges once initialization completes (see "Privileged Port Binding (<1024)" for the run-mode and drop rules). `entrypoint.sh` may export UID/GID env vars so the binary can match host ownership of mounted volumes. Running permanently as root (never dropping) is the exception and MUST be justified in `IDEA.md`.
+
+### Dockerfile Example (Multi-Stage)
+
+**Location:** `docker/Dockerfile`
+
+```dockerfile
+# =============================================================================
+# Build Stage - Compile the Blood binary
+# =============================================================================
+FROM casjaysdev/blood:latest AS builder
+
+# musl headers for the static release build (the toolchain image is Debian based)
+RUN apt-get update && apt-get install -y --no-install-recommends musl-dev
+
+ARG TARGETARCH
+ARG VERSION=devel
+ARG BUILD_DATE
+ARG BUILD_EPOCH
+ARG COMMIT_ID
+# Optional: set via --build-arg OFFICIAL_SITE=... (empty by default)
+ARG OFFICIAL_SITE
+
+WORKDIR /app
+
+# Copy the manifest and lock first for layer caching
+COPY package.blood package.lock ./
+RUN blood pkg fetch
+
+# Copy source, generate src/gen/ and build
+COPY . .
+RUN case "${TARGETARCH}" in \
+        amd64) target=x86_64-unknown-linux-musl ;; \
+        arm64) target=aarch64-unknown-linux-musl ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    VERSION="${VERSION}" COMMIT_ID="${COMMIT_ID}" BUILD_EPOCH="${BUILD_EPOCH}" OFFICIAL_SITE="${OFFICIAL_SITE}" sh scripts/gen.sh && \
+    blood build {internal_name}.main --release --target "${target}" -o /app/binary/{project_name}
+
+# =============================================================================
+# Runtime Stage - Minimal Alpine image
+# =============================================================================
+FROM alpine:latest
+
+# ARGs for build-time values (set by docker build --build-arg)
+ARG VERSION=devel
+ARG BUILD_DATE
+ARG BUILD_EPOCH
+ARG COMMIT_ID
+ARG PROJECT_ORG
+ARG PROJECT_NAME
+ARG LICENSE=GPL-3.0-or-later
+
+# No LABEL blocks — all image metadata is applied as OCI annotations at build time.
+# Pass --annotation flags to docker buildx build (or use docker/metadata-action
+# annotations: output in GitHub Actions). Annotations attach to the manifest index
+# and are visible on multiarch pulls. LABEL applies only to per-platform layers.
+# See dockerfile_conventions.md → OCI Annotations.
+
+# Install required packages
+# apk upgrade takes security fixes published after the base image was built (the image scan fails on them);
+# BUILD_EPOCH above changes every build, so this layer is never served stale from the cache
+RUN apk upgrade --no-cache && apk add --no-cache \
+    git \
+    curl \
+    bash \
+    tini \
+    tzdata \
+    ca-certificates
+
+# NO directory creation - binary handles ALL setup based on env vars
+# This allows users to override CONFIG_DIR, DATA_DIR, etc.
+# Docker volume mounts auto-create mount points
+
+# Copy binary from builder stage (multi-stage build)
+COPY --from=builder /app/binary/{project_name} /usr/local/bin/{project_name}
+
+# Copy BUILD-TIME overlay (entrypoint.sh) from docker/rootfs/ into image
+# Note: This is docker/rootfs/ (build context), NOT runtime ./volumes/ mounts
+COPY docker/rootfs/ /
+
+# Copy Dockerfile to image (for reference and backup)
+COPY docker/Dockerfile /root/Dockerfile
+
+# Make all binaries/scripts in /usr/local/bin executable (755)
+RUN chmod 755 /usr/local/bin/*
+
+# Set environment
+# DATABASE_DIR: SQLite location (binary auto-detects container, but explicit is clearer)
+# MODE is never baked into the production image — binary defaults to production; the production compose sets neither MODE nor DEBUG, the dev and test compose files set MODE: development (only Dockerfile.dev bakes MODE=development)
+ENV TZ=America/New_York \
+    DATABASE_DIR=/data/db/sqlite
+
+# Expose internal port (always 80)
+EXPOSE 80
+
+# Stop signal for graceful shutdown
+STOPSIGNAL SIGRTMIN+3
+
+# Health check (long start period for services that need initialization)
+HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
+    CMD /usr/local/bin/{project_name} --server system --status || exit 1
+
+# Use tini as init with signal propagation
+# -p SIGTERM: propagate SIGTERM to child processes
+ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
+```
+
+**Multi-Stage Build Benefits:**
+- Self-contained — no pre-built binaries required
+- Layer caching — `package.blood` and `package.lock` copied first for faster rebuilds
+- `TARGETARCH` automatically set by docker buildx (`amd64` or `arm64`)
+- Works perfectly with `docker buildx --platform linux/amd64,linux/arm64`
+
+**Notes:**
+- **NEVER modify ENTRYPOINT or CMD** — all customization goes in `entrypoint.sh`
+- `STOPSIGNAL SIGRTMIN+3` lets the application shut down gracefully: the entrypoint ends with `exec`, so the binary replaces the shell and receives the signal itself
+- `tini -p SIGTERM` propagates SIGTERM to all child processes
+- `docker.yml` workflow needs NO binary build step — just docker buildx
+
+### Entrypoint Script (REQUIRED)
+
+**Location:** `docker/rootfs/usr/local/bin/entrypoint.sh`
+
+**Entrypoint is MINIMAL.** It only does:
+1. Set environment variables/flags
+2. Optionally start helper services in the background
+3. `exec` the server binary (it replaces the shell and handles signals itself)
+
+**Binary handles EVERYTHING else:** directories, permissions, user/group, etc.
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# =============================================================================
+# Container Entrypoint Script - MINIMAL
+# Only: set env, start optional helper services, exec the binary (the binary handles signals)
+# =============================================================================
+
+APP_NAME="{project_name}"
+APP_BIN="/usr/local/bin/${APP_NAME}"
+
+# Export environment defaults (binary reads these)
+export TZ="${TZ:-America/New_York}"
+export CONFIG_DIR="${CONFIG_DIR:-/config/${APP_NAME}}"
+export DATA_DIR="${DATA_DIR:-/data/${APP_NAME}}"
+
+# Track background helper PIDs (only needed when helper services are started below)
+declare -a PIDS=()
+
+log() { echo "[entrypoint] $(date '+%Y-%m-%dT%H:%M:%S%z') $*"; }
+
+# Signal handling for the helper services only: the trap lives until the final exec, after which the binary receives signals directly
+# (with no helper services, omit PIDS, cleanup and the trap entirely)
+cleanup() {
+    log "Shutdown signal received..."
+    for ((i=${#PIDS[@]}-1; i>=0; i--)); do
+        kill -TERM "${PIDS[i]}" 2>/dev/null || true
+    done
+    wait
+    exit 0
+}
+trap cleanup SIGTERM SIGINT SIGQUIT
+
+# =============================================================================
+# Start services (add supervisord, etc. here if needed)
+# =============================================================================
+# Example: Start supervisord for multi-service containers
+# if [ -f /etc/supervisord.conf ]; then
+#     /usr/bin/supervisord -c /etc/supervisord.conf &
+#     PIDS+=($!)
+# fi
+
+# =============================================================================
+# Start main application
+# =============================================================================
+log "Starting ${APP_NAME}..."
+
+# Build flags from environment
+set -f
+FLAGS="--port ${PORT:-80}"
+
+if [ -n "${LISTEN:-}" ]; then FLAGS="--address $LISTEN $FLAGS"; fi
+exec $APP_BIN --server system $FLAGS "$@"
+```
+
+| Feature | Description |
+|---------|--------------|
+| **Environment defaults** | Sets `TZ`, `CONFIG_DIR`, `DATA_DIR` |
+| **Flag building** | Constructs CLI flags from env vars (`LISTEN`, `PORT`); the binary reads `DEBUG` itself |
+| **Signal handling** | The binary handles SIGTERM/SIGINT/SIGQUIT itself after `exec`; the shell traps them only to stop optional helper services before `exec` |
+| **Service startup** | Optional: pre-flight checks before binary exec |
+| **Binary exec** | Runs binary with `exec` (replaces shell) |
+
+**Entrypoint does NOT:** create directories, set permissions, create user/group, or perform any other runtime initialization — the binary does all of this.
+
+**Why `SIGRTMIN+3`:** matches systemd's own clean-shutdown signal, works well with Docker/Podman/Kubernetes, gives the application (which replaces the shell via `exec`) time to shut down gracefully before forced termination.
+
+### Environment Variables (Entrypoint)
+
+| Variable | Default | Description |
+|----------|---------|--------------|
+| `TZ` | `America/New_York` | Timezone for app and scheduler |
+| `MODE` | not set (the binary defaults to `production`) | `production` (`prod`) strict · `development` (`dev`/`devel`) relaxed · `debug` explicit-only |
+| `DEBUG` | `false` | Enable ALL debug features (pprof, expvar, detailed logging) |
+| `LISTEN` | not set (`private`) | Listen scope ("Listen Scope") |
+| `PORT` | `80` | Listen port (update docker-compose ports: to match) |
+
+**MODE vs DEBUG:** `MODE=production` (shortcut `prod` — the default) is strict: minimal logging, full output/log sanitization. `MODE=development` (shortcuts `dev` / `devel`) sits between production and debug: relaxed security, verbose logging, sanitization still fully enforced. `MODE=debug` is explicit opt-in only — NEVER implied or auto-enabled — with minimal sanitization (internals, dumps, stack traces may be exposed); credentials (keys, tokens, passwords, secrets) are ALWAYS redacted in every mode, no exceptions. `DEBUG=truthy` enables the debug endpoints (`/debug/*`) regardless of MODE; nothing else may auto-enable debug. Every mode uses the cache when one is configured — cache use is config-driven, not mode-driven. Development mode uses the same configured rate limits as every other mode; it does not disable or relax abuse controls. Boolean env vars accept all truthy/falsy values (see Boolean Values table in PART 5).
+
+### Mandatory `docker run` Naming Convention
+
+Every `docker run` invocation in this project (CI, scripts, docs, examples) MUST use:
+
+```bash
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  ...
+```
+
+- `--rm` — self-remove on exit (no orphaned containers)
+- `-it` — ONLY for an interactive run with a real TTY (log streaming, signal handling); batch, script and CI runs never use it, because `docker run -it` fails without a TTY
+- `--name "${PROJECT_NAME}-XXXX"` — traceable name; `XXXX` is EXACTLY 8 lowercase hex characters produced by `head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8` (Makefile form: `$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)`)
+
+
+There is no opt-out. Unnamed or persistent build/test containers, and containers without memory and CPU caps, are a spec violation.
+
+### Portability Rule
+
+Never hardcode a project-specific organization, project name, official site, or registry. Registry hosts may use the selected provider default from the platform mapping; registry paths always use dynamic organization and repository values. A custom registry host comes from a project variable, not a source literal:
+
+| Context | Reference |
+|---------|-----------|
+| Dockerfile | `ARG PROJECT_ORG` / `ARG PROJECT_NAME` (passed via `--build-arg`) |
+| GitHub Actions | `${{ github.repository_owner }}` / `${{ github.event.repository.name }}` / `${{ github.event.repository.html_url }}` |
+| GitLab CI | `$CI_REGISTRY_IMAGE`, `$CI_PROJECT_NAMESPACE`, `$CI_PROJECT_NAME` |
+| Gitea / Forgejo | provider-supplied equivalents to the GitHub variables |
+| Jenkinsfile | `${env.JOB_NAME}`, `${env.GIT_URL}` (parse org/name) |
+| Makefile | `PROJECT_ORG ?= $(shell git remote get-url origin \| ...)` |
+
+This rule ensures every workflow, Dockerfile, and Makefile keeps working after a fork without editing values.
+
+### Build-Time vs Runtime Linkage of Display Libraries
+
+The default build is a static musl binary with no link-time dependency on any display library (`libX11`, `libwayland-client`, `libGL`, `libEGL`, `libVulkan`). A GUI artifact may load the platform graphics libraries at run time and nothing else. Use the Blood `ui` package for the GUI; read its current documentation for the targets and libraries it supports before declaring a GUI target. After every release build, `ldd` (and `otool -L` or `dumpbin /dependents` for macOS and Windows artifacts) confirms this.
+
+### CI/CD Workflow Pattern
+
+All Blood CI jobs run inside `casjaysdev/blood:latest`, and every tool is already in the image.
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood check && blood lint && blood test
+      - run: blood build {internal_name}.main --release --target x86_64-unknown-linux-musl -o "$(mktemp -d)/{project_name}"
+```
+
+### X11 and Wayland Forwarding (Mandatory for GUI/Display Testing)
+
+GUI verification uses a virtual display in the container and needs nothing from the host ("GUI verification"). The forwarding below is for a developer who does have a desktop and wants the window on it; those runs use the `gui` compose service (or equivalent `docker run` flags). Both X11 and Wayland forwarding MUST be supported; the spec does not pick one — the container detects what the host provides and forwards accordingly.
+
+**X11 forwarding (host running Xorg or XWayland):**
+
+```bash
+# grant access to current user only; revoke when done
+xhost +SI:localuser:$(id -un)
+
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -e DISPLAY="$DISPLAY" \
+  -e XAUTHORITY=/tmp/.docker.xauth \
+  -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
+  -v "$XAUTHORITY":/tmp/.docker.xauth:ro \
+  --device /dev/dri \
+  -v "$PWD":/work -w /work \
+  "$PROJECT_IMAGE" blood run {internal_name}.main
+
+# revoke after the session
+xhost -SI:localuser:$(id -un)
+```
+
+**Wayland forwarding (host running a Wayland compositor):**
+
+```bash
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
+  -e XDG_RUNTIME_DIR=/tmp/xdg \
+  -e QT_QPA_PLATFORM=wayland \
+  -e GDK_BACKEND=wayland \
+  -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY":"/tmp/xdg/$WAYLAND_DISPLAY" \
+  --device /dev/dri \
+  -v "$PWD":/work -w /work \
+  "$PROJECT_IMAGE" blood run {internal_name}.main
+```
+
+**Rules:**
+- Both forwarding modes MUST be documented and working — pick one based on what the host session exposes
+- `xhost +` (wide open) is forbidden; use scoped grants (`+SI:localuser:…`) and revoke after
+- Do not run the container as root just to make sockets work; map UID/GID instead
+- GPU access (`/dev/dri`) is allowed when the GUI stack benefits from it; keep it opt-in via a compose profile when not always needed
+- Sound/MIDI/input device forwarding is allowed only when IDEA.md justifies it
+- Audio (PulseAudio/PipeWire) forwarding follows the same scoped-socket pattern when needed
+
+### OCI Meta Labels / Annotations (Required)
+
+All images MUST carry these labels — applied as OCI annotations on the manifest index at build time, never as Dockerfile `LABEL` blocks (`LABEL` attaches only to the per-platform layer and is invisible on multiarch pulls; annotations attach to the index and are visible on every platform):
+
+| Label | Value |
+|-------|-------|
+| `maintainer` | `{maintainer_label}` |
+| `org.opencontainers.image.vendor` | `{project_org}` |
+| `org.opencontainers.image.authors` | `{project_org}` |
+| `org.opencontainers.image.title` | `{project_name}` |
+| `org.opencontainers.image.base.name` | `{project_name}` |
+| `org.opencontainers.image.description` | `{project_name} - {brief description}` |
+| `org.opencontainers.image.licenses` | `{distribution_license}`: the binary's license |
+| `org.opencontainers.image.created` | `${BUILD_DATE}` (ARG) |
+| `org.opencontainers.image.version` | `${VERSION}` (ARG) |
+| `org.opencontainers.image.schema-version` | `${VERSION}` (ARG) |
+| `org.opencontainers.image.revision` | `${COMMIT_ID}` (ARG) |
+| `org.opencontainers.image.url` | `{PLATFORM_REPO_URL}` |
+| `org.opencontainers.image.source` | `{PLATFORM_REPO_URL}` |
+| `org.opencontainers.image.documentation` | `{docs_url}` (never the repository root: that is `url` and `source`) |
+| `org.opencontainers.image.vcs-type` | `Git` |
+| `com.github.containers.toolbox` | `false` |
+
+No `LABEL` blocks anywhere in `docker/Dockerfile*`. All metadata is passed at build time via `--annotation` flags on `docker buildx build` (or via `docker/metadata-action` → `annotations:` output in GitHub Actions / Gitea / Forgejo):
+
+```yaml
+- uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+  id: meta
+  with:
+    images: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}
+    annotations: |
+      org.opencontainers.image.description={project_name} description
+      org.opencontainers.image.title={project_name}
+      org.opencontainers.image.licenses={distribution_license}
+
+- uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+  with:
+    annotations: ${{ steps.meta.outputs.annotations }}
+    labels: ""
+    provenance: false
+    tags: ${{ steps.meta.outputs.tags }}
+```
+
+`provenance: false` is REQUIRED on `docker/build-push-action` — it prevents a spurious `unknown/unknown` platform entry in the manifest list (use `actions/attest-build-provenance` for release binary attestation instead).
+
+See `dockerfile_conventions.md` → "OCI Annotations" for the complete list of required annotation keys.
+
+### Container Paths
+
+**Container directory structure — organized by component:**
+
+```
+/config/
+└── {project_name}/                    # App config directory
+    ├── server.yml                    # Main config file
+    ├── ssl/                          # TLS certs and keys
+
+/data/
+├── {project_name}/                    # App data directory
+│   ├── security/                     # Security databases (downloaded)
+│   │   ├── geoip/                   # GeoIP MMDB files
+│   │   └── blocklists/              # IP/domain blocklists
+│   ├── assets/                       # Branding image files ("Image Files")
+│   ├── uploads/                      # User uploads
+│   ├── cache/                        # App cache
+├── db/                               # All database storage
+│   ├── sqlite/                       # SQLite databases
+│   │   └── server.db                # Main app database
+│   └── valkey/                       # Valkey/Redis data (if used)
+├── log/                              # Log files
+│   └── {project_name}/               # App logs
+│       ├── access.log
+│       ├── error.log
+└── backups/                          # Backup archives
+    └── {project_name}/
+```
+
+| Path | Purpose |
+|------|---------|
+| `/config/{project_name}/` | App config (server.yml, ssl/) |
+| `/data/{project_name}/` | App data (uploads, cache) |
+| `/data/db/sqlite/` | SQLite databases (server.db) |
+| `/data/db/valkey/` | Valkey/Redis persistence |
+| `/data/log/{project_name}/` | App logs |
+| `/data/backups/{project_name}/` | Backup archives |
+| `/usr/local/bin/{project_name}` | Application binary |
+
+**Expected host directory structure (auto-created by binary on first run):**
+
+```text
+./volumes/
+├── config/
+│   └── {project_name}/        # App config
+└── data/
+    ├── {project_name}/        # App data
+    ├── db/
+    │   ├── sqlite/           # SQLite databases (server.db)
+    │   └── valkey/           # Valkey (if multi-service)
+    ├── log/
+    └── backups/
+```
+
+**Key principles:**
+- All SQLite databases in `/data/db/sqlite/` (not scattered)
+- Database name is ALWAYS `server.db` (globally consistent)
+- External services (valkey) have their own `/data/db/{service}/` dirs
+- Compose mounts entire `/config` and `/data` — not individual subdirectories
+
+### Container Configuration
+
+| Setting | Value |
+|---------|-------|
+| Internal port | **80** (always) |
+| Config dir | `/config/{project_name}/` (binary's {config_dir}) |
+| Security dir | `/data/{project_name}/security/` |
+| Data dir | `/data/{project_name}/` (binary's {data_dir}) |
+| Database dir | `/data/db/{dbtype}/` (sqlite, valkey) |
+| Log dir | `/data/log/{project_name}/` |
+| Backup dir | `/data/backups/{project_name}/` |
+| Binary | `/usr/local/bin/{project_name}` |
+| HEALTHCHECK | `{project_name} --server system --status` |
+
+**Path Mapping (Container vs Local):**
+
+| Container Path | Local Path | Purpose |
+|----------------|-----------|---------|
+| `/config` | `./volumes/config` | Configuration root (organized by component) |
+| `/data` | `./volumes/data` | Data root (organized by component) |
+| `/config/{project_name}/` | `./volumes/config/{project_name}/` | Binary's config |
+| `/data/{project_name}/` | `./volumes/data/{project_name}/` | Binary's data |
+| `/data/db/` | `./volumes/data/db/` | Database data |
+| `/data/log/` | `./volumes/data/log/` | Log files |
+
+## Docker Compose Requirements
+
+**Locations:** `docker/docker-compose.yml` (production) · `docker/docker-compose.dev.yml` (human development only — AI must never run it) · `docker/docker-compose.test.yml` (automated testing — AI's preferred interface is the project's `tests/` scripts, not invoking this file directly; direct invocation is only a fallback when no `tests/` script exists yet)
+
+| Requirement | Value |
+|-------------|-------|
+| `build:` | **NEVER include** — all three compose files pull registry images |
+| `image:` tag | `:latest` in `docker-compose.yml` (production) · `:devel` in `docker-compose.dev.yml` and `docker-compose.test.yml` |
+| `version:` | **NEVER include** |
+| `name:` | `{project_name}` (production and dev); `${TEST_RUN_NAME:?set by the test script}` in test (per run, `{project_name}-XXXXXXXX`) |
+| `container_name:` | **Always set**, one fixed name per service, the same in production and dev: `{project_name}-app`, `{project_name}-db`, `{project_name}-cache` (only the services that file includes). Dev never runs on a production host, so a clash fails `docker compose up` instead of replacing production; its compose `name:` and network stay identical to production (no `-dev` suffix); the fixed container names are what make a clash fail. Test is the exception, because concurrent test runs must not collide: the test script exports `TEST_RUN_NAME={project_name}-XXXXXXXX` (exactly 8 lowercase hex characters, the disposable-resource convention), and `docker-compose.test.yml` uses it for the compose `name:`, the network name and each container name (`${TEST_RUN_NAME}-app`, `${TEST_RUN_NAME}-cache`); `docker compose down -v --remove-orphans` from the run directory removes exactly that run's containers, network and volumes |
+| Main service name | `{project_name}` (matches project name in every variant) |
+| `pull_policy:` | `always` on every service |
+| `restart:` | `always` (production/dev) · `"no"` (test — services are ephemeral) |
+| `x-logging:` | Anchor for consistent logging (see below); applied to every service via `logging: *default-logging` |
+| Network | Named `{project_name}` in every file — never a `-net`, `-dev`, `-test` or other suffix; `external: false` |
+| Environment variables | **Hardcode sane defaults**; use a `${VAR:-default}` fallback ONLY for values an operator is expected to change (port, domain, paths, image tag). The project never creates or commits a `.env*` file and uses no `env_file:` key; always YAML map style (`KEY: value`), never list style (`- KEY=value`) |
+| **environment: DEBUG/MODE** | `docker-compose.yml` sets **neither** `DEBUG` nor `MODE` (production defaults apply) · `docker-compose.dev.yml` and `docker-compose.test.yml` both set `DEBUG: true` and `MODE: development` |
+| Valkey cache service | Included in `docker-compose.yml` and `docker-compose.test.yml`; **never** in `docker-compose.dev.yml` |
+| `172.17.0.1:` bind | Used in `docker-compose.yml` and `docker-compose.test.yml`; **never** in `docker-compose.dev.yml`, which uses a plain `"{port}:80"` publish |
+| Layout order | `name:` → `x-logging` anchor → `services:` → environment map → `volumes:` → `ports:` → `healthcheck:` → `depends_on:` → `networks:` → top-level `networks:` block |
+
+### Logging Anchor
+
+**Every docker-compose.yml MUST include the x-logging anchor and every service MUST use it:**
+
+```yaml
+x-logging: &default-logging
+  options:
+    # Max 5MB per log file
+    max-size: "5m"
+    # Keep only 1 log file
+    max-file: "1"
+  # JSON format for parsing
+  driver: json-file
+
+services:
+  {project_name}:
+    logging: *default-logging
+```
+
+### Production Compose (`docker/docker-compose.yml`)
+
+The `valkey` service is in the example because the example project uses cache-backed features. A project that does not use them keeps the default `memory` cache or sets `db.cache.type: none`, and removes the `valkey` service and its cache variables: the cache service is never mandatory.
+
+**FOR HUMAN USE ONLY — AI assistants must NEVER use this file.** App + Valkey for persistent session/rate-limit cache. NO `DEBUG`/`MODE` env vars — the binary defaults to production behavior.
+
+```yaml
+# nginx proxy address - http://172.17.0.1:{port}
+# {project_name} - {brief description}
+
+name: {project_name}
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      # Production: strict security, minimal logging (cache use is config-driven via CACHE_URL)
+      # NO DEBUG/MODE - debug must be explicitly set via CLI if needed
+      PORT: 80
+      TZ: America/New_York
+      CACHE_URL: valkey://{project_name}-cache:6379
+      # DOMAIN (optional - auto-detects from reverse proxy headers)
+      # DOMAIN: myapp.com,www.myapp.com
+      # SMTP (optional - autodetects if not set)
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: 587
+      # SMTP_USERNAME: user
+      # SMTP_PASSWORD: pass
+      # For remote libsql/Turso, set DATABASE_URL (first run only; the libsql:// scheme selects the driver)
+      # DATABASE_URL: libsql://your-db.turso.io?authToken={token}
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      - "172.17.0.1:{port}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    pull_policy: always
+    container_name: {project_name}-cache
+    restart: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+**Run:**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.yml "$TEMP_DIR/"
+cd "$TEMP_DIR" && docker compose up -d
+```
+
+### Development Compose (`docker/docker-compose.dev.yml`)
+
+**FOR HUMAN USE ONLY — AI assistants must NEVER use this file.** Single-service, in-process memory cache, debug mode enabled. Uses the `:devel` image.
+
+```yaml
+# nginx proxy address - http://172.17.0.1:{port}
+# {project_name} - development
+
+name: {project_name}
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:devel
+    pull_policy: always
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      DEBUG: true
+      MODE: development
+      TZ: America/New_York
+    volumes:
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      # Development: accessible from all interfaces, no 172.17.0.1 bind
+      - "64580:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+**Run:**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.dev.yml "$TEMP_DIR/docker-compose.yml"
+cd "$TEMP_DIR" && docker compose up -d
+```
+
+### Test Compose (`docker/docker-compose.test.yml`)
+
+**FOR AUTOMATED TESTING.** AI's preferred interface is the project's `tests/` directory scripts (PART 28), which do not use this file. This file is run only by the temp-dir sequence (copy to a temp dir, `./volumes` resolves there) when a test needs the full compose stack; that stack is optional (a project whose verification needs a cache or database sidecar uses it), and the required verification is `tests/docker.sh` and `tests/incus.sh`. Debug enabled for test visibility. Includes an ephemeral Valkey cache service (`tmpfs`, no persistent volume). **MUST be copied to temp directory before direct use — NEVER run from project directory.**
+
+```yaml
+name: ${TEST_RUN_NAME:?set by the test script}
+
+x-logging: &default-logging
+  options:
+    max-size: "5m"
+    max-file: "1"
+  driver: json-file
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:devel
+    pull_policy: always
+    container_name: ${TEST_RUN_NAME:?}-app
+    restart: "no"
+    logging: *default-logging
+    environment:
+      PORT: 80
+      DEBUG: true
+      MODE: development
+      TZ: America/New_York
+      CACHE_URL: valkey://{project_name}-cache:6379
+    volumes:
+      # CRITICAL: ./volumes/ must resolve to $TEMP_DIR/volumes/, NOT project directory
+      # This file MUST be copied to a temp directory before running
+      # AI: NEVER run this from the project directory
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      # host port is chosen at run time by the test script (a free port in 64xxx exported as TEST_HOST_PORT), never a fixed number
+      - "172.17.0.1:${TEST_HOST_PORT}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--server", "system", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    pull_policy: always
+    container_name: ${TEST_RUN_NAME:?}-cache
+    restart: "no"
+    logging: *default-logging
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    # per-run name, removed by docker compose down
+    name: ${TEST_RUN_NAME:?}
+    external: false
+```
+
+**AI/Automated Testing Workflow (REQUIRED — prefer `tests/` scripts; this is the fallback):**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
+export TEST_RUN_NAME="{project_name}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
+# Cleanup after tests: this run's containers, network and volumes only
+docker compose down -v --remove-orphans
+rm -rf "$TEMP_DIR"
+```
+
+### Compose Variants
+
+Three compose files ship in the `docker/` directory:
+
+| File | Image Tag | Cache | `172.17.0.1:` bind | Who runs it |
+|------|-----------|-------|---------------------|--------------|
+| `docker/docker-compose.yml` | `:latest` | Valkey, `{project_name}-cache` (persistent volume) | Yes | Human — production deployment |
+| `docker/docker-compose.dev.yml` | `:devel` | None | No | Human only — AI never runs this |
+| `docker/docker-compose.test.yml` | `:devel` | Valkey, `{project_name}-cache` (ephemeral `tmpfs`) | Yes | AI/automated testing, preferably via `tests/` scripts |
+
+**Build Commands:**
+```bash
+# Standard image (context is project root)
+docker build -t {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest -f docker/Dockerfile .
+
+# Development image (context is project root)
+docker build -t {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:devel -f docker/Dockerfile.dev .
+```
+
+**Service Naming Convention:**
+
+| Service Type | Service Name | Container Name |
+|--------------|---------------|------------------|
+| Main app (production) | `{project_name}` | `{project_name}-app` |
+| Main app (dev) | `{project_name}` | `{project_name}-app` |
+| Main app (test) | `{project_name}` | `{project_name}-app` |
+| Database | `{project_name}-db` | `{project_name}-db` |
+| Cache (Valkey, production) | `{project_name}-cache` | `{project_name}-cache` |
+| Cache (Valkey, test) | `{project_name}-cache` | `{project_name}-cache` |
+| Proxy (Nginx) | `{project_name}-proxy` | `{project_name}-proxy` |
+
+### Build-Time `docker/rootfs/` vs Runtime `./volumes/` (CRITICAL — Understand This)
+
+**There are TWO different filesystem concepts here — do not confuse them:**
+
+| Context | Location | Purpose | In Repo? |
+|---------|----------|---------|----------|
+| **Build-time** | `docker/rootfs/` | Container overlay (entrypoint.sh, service configs) | YES |
+| **Runtime** | `./volumes/` next to the compose file | Volume mounts (config, data) | NEVER |
+
+**Build-time `docker/rootfs/`** (in repo):
+```
+docker/
+├── Dockerfile           # COPY docker/rootfs/ / ← copies into container image
+├── docker-compose.yml
+└── rootfs/              # BUILD overlay - committed to git
+    └── usr/local/bin/
+        └── entrypoint.sh
+```
+
+**Runtime `./volumes/`** (never committed from repo-local runs):
+```
+# Production (operator's choice of location):
+/path/to/deployment/
+├── docker-compose.yml   # copied from repo
+└── volumes/             # RUNTIME - created on server
+    ├── config/
+    └── data/
+
+# AI testing (temp dir):
+$TEMP_DIR/
+├── docker-compose.yml   # copied from repo
+└── volumes/             # RUNTIME - created in temp
+    ├── config/
+    └── data/
+```
+
+**Why this works:** A relative host path in `docker run` is resolved from the CLI's current working directory. In Docker Compose, relative paths are resolved from the parent directory of the first Compose file (`-f`), or from the selected project directory; therefore, copy the Compose file into `$TEMP_DIR` and keep its `./volumes/` tree beside it there. Dockerfile's `COPY docker/rootfs/ /` uses the build context (`.` project root).
+
+### Volume Paths (Local Side)
+
+**Docker-compose.yml uses only 2 volumes:**
+
+| Volume Mount | Purpose |
+|--------------|---------|
+| `./volumes/config:/config:z` | Configuration files (organized by component) |
+| `./volumes/data:/data:z` | All persistent data (organized by component) |
+
+**Container internal structure (organized by component):**
+
+| Container Path | Contents |
+|----------------|----------|
+| `/config/{project_name}/` | Binary's {config_dir} - server.yml, etc. |
+| `/config/{project_name}/ssl/` | TLS certs and keys |
+| `/config/{internal_name}/` | External service configs (valkey, nginx, etc.) |
+| `/data/{project_name}/` | Binary's {data_dir} |
+| `/data/{project_name}/security/` | Security DBs (geoip, blocklists, cve, trivy) |
+| `/data/db/{dbtype}/` | Database data (sqlite, valkey) |
+| `/data/log/{project_name}/` | App logs (access.log, error.log) |
+| `/data/log/{internal_name}/` | Service logs (nginx, caddy, etc.) |
+| `/data/backups/{project_name}/` | Backup files |
+| `/data/{internal_name}/` | External service data (nginx, apache, etc.) |
+
+**Rules:**
+- ALL bind-mount volumes use the `:z` suffix (SELinux shared label) — production, dev, and AI test runs alike; it is a no-op on non-SELinux hosts, so there is no harm in always setting it
+- `docker/rootfs/` is for container overlay (entrypoint.sh, service configs) — NOT for runtime volumes
+- NEVER commit runtime `volumes/` from local runs
+
+### Running Docker Compose (AI / Automated Testing)
+
+**AI must NEVER run `docker-compose.yml` or `docker-compose.dev.yml` — those are human-only.** AI's preferred interface for testing is the project's `tests/` directory scripts (PART 28: `tests/docker.sh` validates the binary in its own Alpine container and does not use this compose file). `docker-compose.test.yml` is run only through the temp-dir copy/run/cleanup sequence below, when a test needs the full compose stack; that stack is optional (a project whose verification needs a cache or database sidecar uses it), and the required verification is `tests/docker.sh` and `tests/incus.sh`.
+
+**When a direct invocation is unavoidable, always use the temp directory workflow:**
+1. Create unique temp dir with `{project_org}` prefix
+2. Copy `docker/docker-compose.test.yml` to temp dir (as `docker-compose.yml`)
+3. Create `volumes/` structure in temp dir
+4. Run docker compose from temp dir
+5. Data lives in temp dir, isolated from project
+
+```bash
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+
+cp "$PROJECT_ROOT/docker/docker-compose.test.yml" "$TEMP_DIR/docker-compose.yml"
+export TEST_RUN_NAME="{project_name}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+
+cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
+
+cd "$TEMP_DIR" && docker compose down -v --remove-orphans
+rm -rf "$TEMP_DIR"
+```
+
+**Example paths:**
+```text
+${TMPDIR:-$HOME/.local/tmp}/netutils/pastebin/
+${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/
+${TMPDIR:-$HOME/.local/tmp}/casapps/linktree/
+```
+
+**Why temp dir:** project directory stays clean; data isolated from source code; multiple instances possible; safe cleanup.
+
+**NEVER:** run `docker-compose.yml` or `docker-compose.dev.yml` as AI — those are human-only; run docker compose in the project directory; run docker compose with `--project-directory` pointing to project root; mount volumes to `{project_root}/volumes/`.
+
+### Port Mapping
+
+| Mode | Format | Example |
+|------|--------|---------|
+| Development (human) | `{randomport}:80` | `64580:80` |
+| Production / Test | `172.17.0.1:{randomport}:80` | `172.17.0.1:64580:80` |
+
+**Rules:**
+- Internal port is always `80` (`PORT: 80` in every compose file; override with `PORT` env var)
+- External port is random unused port in `64xxx` range
+- The automated test compose file follows the same rule: the test script picks a free port in `64xxx` at run time and exports it as `TEST_HOST_PORT` before `compose up`; the test compose file never fixes a host port
+- Production and test bind to Docker bridge IP (`172.17.0.1`) for security
+- Development binds to all interfaces for easier human access
+- If changing internal port, update docker-compose port mapping to match
+
+### Environment Variables (Compose)
+
+**ALL environment variables MUST be hardcoded with sane defaults. NEVER require .env files.**
+
+| Rule | Description |
+|------|--------------|
+| **NEVER** | Use `${VAR}` or `${VAR:-default}` syntax requiring .env |
+| **NEVER** | Create a real `.env` file, or make any code, compose file or script read one (a committed `.env.example` or `.env.sample` of placeholder values is allowed in the repository as documentation, an AI may create it, and nothing ever loads it) |
+| **ALWAYS** | Hardcode values directly in docker-compose.yml |
+| **ALWAYS** | Use sane, working defaults |
+| **ALWAYS** | YAML map style (`KEY: value`), never list style (`- KEY=value`) |
+
+**Why hardcoded defaults?** Works out of the box — no setup required; no confusion about required variables; a committed `.env.example` is documentation that nothing reads; users can override by editing docker-compose.yml directly.
+
+### Container Detection
+
+**Container detection uses multiple methods (see PART 4 for full runtime-mode detection logic):**
+- File checks: `/.dockerenv`, `/run/.containerenv`, `/dev/lxc`
+- Environment: `container`, `KUBERNETES_SERVICE_HOST`
+- Init systems: `tini`, `dumb-init`, `s6-svscan`, `runsv`, `runsvdir`, `catatonit`
+- cgroup: `/proc/1/cgroup` contains `docker`, `kubepods`, `lxc`
+
+| When in Container | Behavior |
+|--------------------|----------|
+| Defaults | Use container-appropriate defaults |
+| Logging | Log to stdout/stderr (captured by container runtime) |
+
+### Image Tags
+
+**Release Tags (Production):**
+
+| Tag | Description | Example |
+|-----|-------------|---------|
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest` | Latest stable release | `ghcr.io/myorg/myapp:latest` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{version}` | Specific version | `ghcr.io/myorg/myapp:1.2.3` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{yymm}` | Year/month tag | `ghcr.io/myorg/myapp:2512` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{commit_id}` | Git commit (7 char) | `ghcr.io/myorg/myapp:abc1234` |
+
+**Development Tags (Local):**
+
+| Tag | Description | Example |
+|-----|-------------|---------|
+| `{project_name}:dev` | Local development build | `myapp:dev` |
+| `{project_name}:test` | Local test build | `myapp:test` |
+
+**Registry:**
+
+| Environment | Registry |
+|-------------|----------|
+| Release | Platform container registry (ghcr.io, registry.gitlab.com, etc.) |
+| Local development (`:dev`, `:test`) | Local Docker daemon only |
+| Rolling devel image (`:devel`) | Platform container registry; published by the `build-devel` job on eligible code-changing pushes to `main` and on the daily schedule; documentation-only pushes are skipped |
+
+**Tag Rules:**
+1. **Release builds** MUST push to `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}`
+2. **Local development builds** (`:dev`, `:test`) MUST use local-only tags (no registry prefix); the rolling `:devel` image is the one development tag that is pushed, by CI only
+3. **NEVER push `:dev` or `:test` tags to production registry**
+4. All release images built for `linux/amd64` AND `linux/arm64`
+
+### Forbidden
+
+- Running `blood` or any built binary on the host
+- Treating Docker as a "CI-only" or "release-only" concern
+- Recommending `go install` on the host to "just try it quickly"
+- `--privileged`, `--net=host` outside of clearly justified, documented profiles
+- `xhost +` without a scoped target
+
+---
+
+# PART 7: VERSION, SITE & BUILD METADATA
+
+## `release.txt` (Local-Build Version, Optional)
+
+- `release.txt` is a single-line version for local Makefile builds when present and non-empty
+- It overrides the devel rule for local builds
+- Use semantic versions (`MAJOR.MINOR.PATCH`) unless the project intentionally uses another documented scheme (see PART 6 → "Release Types" for beta/devel/dev formats)
+- Only the Makefile reads it, for local builds; CI/CD workflows derive VERSION from the tag (release), the commit id (devel) or the timestamp (beta)
+- If missing or empty, the Makefile uses the devel rule (short commit id; build time outside git)
+
+## `site.txt` (Optional Official Site)
+
+- Optional single-line URL file in project root — the official site, homepage, docs root, support page, or update landing page
+- Never guess it — must be explicitly created by the user; never derive it from the project name, org, FQDN or a git remote, and never write an `example.com` or placeholder host into it or into `official_site`. Unset means unset: no key, no file, empty `OFFICIAL_SITE`, empty embedded `OfficialSite`
+- If `site.txt` exists, it is a user-supplied public-site metadata value, embedded as `OfficialSite`; it is the CLI and agent default server when no other source names one ("OfficialSite usage").
+- `site.txt` and IDEA.md `official_site` serve different metadata purposes and may differ; do not update either merely to make them match
+- If no CLI connection URL resolves, the interactive CLI prompts; noninteractive use requires an explicit URL through `--server`, environment, or `cli.yml`
+
+**Illustration only** (`example.com` is a reserved documentation domain; never write it into a project as a value. The one exception is a reserved-name BLOCKLIST, such as the custom-domain `reserved:` list with `*.example`, `*.test`, `*.invalid`, which contains these names precisely to refuse them):
+```
+https://api.example.com
+```
+
+## Metadata Priority Rules
+
+### Version
+1. CI release: pushed tag with a leading `v` or `V` stripped; CI devel: short commit id; CI beta: the pushed `-beta` tag (`YYYYMMDDHHMMSS-beta`, or `MAJOR.MINOR.PATCH-beta` with an optional leading `v` or `V` stripped) (CI never reads `release.txt`)
+2. Local builds: `VERSION` environment variable (user override only; AI never sets it)
+3. `release.txt` (Makefile only, when present and non-empty)
+4. explicit documented fallback (`devel`)
+
+### Official Site
+1. `site.txt` (when present)
+2. `IDEA.md ## Project variables` (`official_site`)
+3. `OFFICIAL_SITE` environment variable / CI secret, used only where documented
+4. empty (self-hosted; users must supply `--server` or equivalent)
+
+Sources are checked in that order — the first one present wins; a later source is never consulted once an earlier one resolves.
+
+## Embedded Build Info
+
+Every binary MUST have these values:
+
+| Constant | Example | Description |
+|----------|---------|-------------|
+| `VERSION` | `1.2.3` | Version resolved by "Version Priority" |
+| `COMMIT_ID` | `a1b2c3d` | Git short commit hash, `N/A` outside git |
+| `BUILD_DATE` | `2025-12-04T13:05:13Z` | RFC 3339 UTC, derived from `BUILD_EPOCH` |
+| `BUILD_EPOCH` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured time source; used by the updater's devel-channel check |
+| `OFFICIAL_SITE` | user-supplied value, or empty | Public-site metadata, and the CLI and agent default server when it is a website URL ("OfficialSite usage") |
+| `AppReset`, `AppResetCutoff` | from `SPEC.md` | The app reset settings of this specification |
+
+**Blood code requirement:** no flag that injects values at build time was found (researched 2026-12; check again first, and use one when it exists), so `scripts/gen.sh` writes them as source. `scripts/gen.sh` is POSIX `sh`, runs inside the toolchain container before every `blood` command, reads `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE` from the environment, reads `SPEC.md` for the reset settings, and writes `src/gen/build_info.blood` (and `src/gen/assets.blood`, see "Embedded Assets"). It fails when a required input is missing, escapes every value it writes into a string, and writes a file only when its content changes. `src/gen/` is ignored by git.
+
+```blood
+pub const VERSION: str = "1.2.3";
+pub const COMMIT_ID: str = "a1b2c3d";
+pub const BUILD_DATE: str = "2025-12-04T13:05:13Z";
+pub const BUILD_EPOCH: str = "1765112713";
+pub const OFFICIAL_SITE: str = "";
+```
+
+Only the composition root reads `package::build_info` for startup metadata and passes it on as configuration.
+
+**OfficialSite usage:** public-site metadata, and the DEFAULT server of the CLI client and the agent. Their server is resolved in the order of "Server Address Resolution" (`--server`, the server environment variable, `DOMAIN` with `PORT`, the config's `server.url`, the discovered cluster nodes, then the embedded `OFFICIAL_SITE`); every candidate must pass the `/api/autodiscover` check, and when none does an interactive CLI opens the setup wizard while noninteractive use and the agent stop with ONE error naming `--server`. A server found through the embedded `OFFICIAL_SITE` is used, never written to `cli.yml` by itself (the setup wizard may offer to save it). `--help` shows it as the default when it is set.
+
+## Blood Package Caching
+
+| Cache | Local Path | Variable in the container |
+|-------|------------|---------------------------|
+| Package cache (`BLOOD_CACHE`) | `$PROJECT_TMP_DIR/blood/pkgs` | `BLOOD_PKG_CACHE` |
+
+- `blood pkg fetch` downloads the packages pinned in `package.lock`; later builds and tests reuse them
+- `BLOOD_OFFLINE` or `--offline` builds without network once the cache is filled
+- Never use a host cache such as `~/.cache/blood`, and never mount over the compiler or standard library in the image
+
+---
 
 # PART 8: SERVER BINARY CLI, TUI & GUI
 
@@ -33404,7 +34999,7 @@ When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, p
 
 **The project directory is for SOURCE CODE ONLY. All runtime/test data goes to the OS temp directory.** A toolchain container may mount the checkout read-only to read and compile source. Commands that produce build/test output or runtime data write only under the project temp directory; a command that must modify source operates on a temporary source copy there. Never use a writable checkout bind mount for testing.
 
-**The checkout contains source and explicitly declared generated source snapshots, never disposable build/test output.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`go/bin` and `go/release`, or `rust/bin` and `rust/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated candidates into the checkout. Build, test, and provider checks generate candidates under the run directory and compare them with declared snapshots without rewriting tracked files. Only an intentional maintainer update may promote reviewed candidates to the documented source paths. CI may stage final artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths.
+**The checkout contains source and explicitly declared generated source snapshots, never disposable build/test output.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`blood/bin` and `blood/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated candidates into the checkout. Build, test, and provider checks generate candidates under the run directory and compare them with declared snapshots without rewriting tracked files. Only an intentional maintainer update may promote reviewed candidates to the documented source paths. CI may stage final artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths.
 
 ## AI Docker Compose Rules
 
