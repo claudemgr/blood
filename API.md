@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311450
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311520
 
 ## Blood Platform Status
 
@@ -29388,7 +29388,7 @@ pub struct IndexPage {
 - GraphiQL interface
 - CLI colored output
 - TUI (Blood TUI package/crossterm)
-- Native GUI (GTK/Cocoa/Win32)
+- Built-in GUI (`pkg/ui`, where supported)
 - ReadTheDocs documentation (if possible)
 - All interactive elements
 
@@ -39258,11 +39258,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -39275,13 +39270,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -39450,11 +39438,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -39467,13 +39450,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -39643,11 +39619,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -39660,13 +39631,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -40329,11 +40293,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -40346,13 +40305,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -40515,11 +40467,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -40532,13 +40479,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -40703,11 +40643,6 @@ jobs:
         if: hashFiles('src/client/**') != ''
         run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 32 "GUI build separation")
-      - name: Build GUI client
-        if: hashFiles('src/client/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
@@ -40720,13 +40655,6 @@ jobs:
         with:
           name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
-      - name: Upload GUI client artifact
-        if: hashFiles('src/client/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
 
 
   release:
@@ -41478,9 +41406,7 @@ build:beta:
     - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
     # Build CLI if exists
     - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-amd64; fi
-    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-amd64; fi
     - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-arm64; fi
-    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-arm64; fi
     # Build Agent if exists
     # Export VERSION via dotenv so release:beta (which creates version.txt,
     # checksums, and the GitLab Release) never recomputes the timestamp - the
@@ -41523,9 +41449,7 @@ build:devel:
     - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
     # Build CLI if exists
     - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-amd64; fi
-    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-amd64; fi
     - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-arm64; fi
-    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-arm64; fi
     # Build Agent if exists
   artifacts:
     paths:
@@ -42149,20 +42073,6 @@ pipeline {
             }
         }
 
-        // Optional GUI client: separate dynamically linked artifact, Linux/macOS/Windows only, never BSD
-        stage('Build GUI client') {
-            when { expression { fileExists('src/client/gui') } }
-            agent { label 'amd64' }
-            steps {
-                sh '''
-                    for pair in amd64:x86_64-unknown-linux-musl arm64:aarch64-unknown-linux-musl; do
-                        arch=${pair%:*}; target=${pair#*:}
-                        docker run --rm -v ${WORKSPACE}:/app -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE -w /app casjaysdev/blood:latest \
-                            sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.client.gui.main --release --target $target -o ${BINDIR}/${PROJECT_NAME}-cli-gui-linux-$arch"
-                    done
-                '''
-            }
-        }
 
         stage('Lint') {
             agent { label 'amd64' }
@@ -50109,13 +50019,13 @@ if env.is_auto_detect_display_mode_gui() {
 }
 ```
 
-**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` blood feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
+**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` blood feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a binary whose IDEA.md declares a GUI and whose target has a GUI backend opens a window ("Built-in GUI"). The server and the agent have no GUI mode and never map.
 
 ### CLI Display Mode Hierarchy
 
 | DisplayMode | Priority | When Auto-Detected | CLI Binary Behavior |
 |-------------|----------|-------------------|---------------------|
-| **DisplayModeGUI** | 1 | Native display, no remote | Launch native GUI (GTK/Cocoa/Win32) |
+| **DisplayModeGUI** | 1 | Native display, no remote | Launch the built-in GUI |
 | **DisplayModeTUI** | 2 | Interactive terminal | Launch Blood TUI package TUI |
 | **DisplayModeCLI** | 3 | Command provided or piped | Text output with colors |
 | **DisplayModeHeadless** | 4 | No display, no TTY and NO command given | Error with the usage text, exit `2` (the interactive app cannot run); when a command is given, a headless run is DisplayModeCLI and prints plain output |
@@ -50188,7 +50098,7 @@ Why CLI needs a setup wizard:
 
 | Requirement | GUI | TUI |
 |-------------|-----|-----|
-| **Professional UI/UX** | Native look (GTK/Cocoa/Win32) | Clean Blood TUI package interface |
+| **Professional UI/UX** | `pkg/ui` where supported | Clean Blood TUI package interface |
 | **Full server functionality** | 100% feature coverage | 100% feature coverage |
 | **Keyboard navigation** | Tab, Enter, Escape | Full keyboard support |
 | **Real-time validation** | Input validation | Input validation |
@@ -50196,7 +50106,7 @@ Why CLI needs a setup wizard:
 | **Accessibility** | Platform a11y support | Every TUI action also exists as a plain CLI command, which is the screen-reader path; the full-screen TUI is not required to work with screen readers (PART 30 → "Screen readers") |
 | **Theming** | Follow system theme | Follow terminal colors |
 
-**What "100% of server functionality" means:** the feature inventory is the CLI command tree (`{project_name}-cli --help`). Every CLI command and subcommand that talks to the server has exactly one view in the TUI, reached from the main menu in the same order as the help output. When the project builds the optional GUI artifact, each such command also has exactly one GUI screen; a project that omits that artifact has no GUI-screen requirement and `gui` mode is unavailable. Machine-only endpoints (the token check, MCP, autodiscover) and server-binary actions (`--service`, `--maintenance`) are not client features in the CLI, the GUI or the TUI. A missing required TUI view or, when GUI is built, GUI screen is a defect, and the test suite lists the applicable views/screens.
+**What "100% of server functionality" means:** the feature inventory is the CLI command tree (`{project_name}-cli --help`). Every CLI command and subcommand that talks to the server has exactly one view in the TUI, reached from the main menu in the same order as the help output. When the project has a GUI, each such command also has exactly one GUI screen; a project without one has no GUI-screen requirement and `gui` mode is unavailable. Machine-only endpoints (the token check, MCP, autodiscover) and server-binary actions (`--service`, `--maintenance`) are not client features in the CLI, the GUI or the TUI. A missing required TUI view or, when GUI is built, GUI screen is a defect, and the test suite lists the applicable views/screens.
 
 **Interaction contract:** every control is reachable with Tab and Shift+Tab, activated with Enter or Space, and dialogs close with Escape; the focused control is always visible; an error opens a modal dialog (TUI: a status line) whose text is the API `message`, which takes focus and returns it to the control that triggered it; an action that changes data on the server shows its result the same way. Where the GUI toolkit has no accessibility API for a control, the CLI commands are the accessible path (the full-screen TUI is not, "Screen readers" in the Accessibility section) and the gap is stated in the README.
 
@@ -50299,7 +50209,7 @@ fn select_setup_mode() -> SetupMode {
 | **Reliability** | TUI works on any terminal, X11 can fail |
 | **Bandwidth** | TUI uses minimal bandwidth vs GUI rendering |
 
-**GUI Setup Wizard (Native - GTK/Cocoa/Win32):**
+**GUI Setup Wizard:**
 
 **One shared setup flow:** the GUI, TUI and inline-prompt wizards expose the same connection and persistence options (server URL, optional API token, Save to configuration, Set as default server). The GUI wizard adds exactly one extra, Start automatically on login (an OS autostart entry), which has no TUI or inline equivalent.
 
@@ -50386,7 +50296,7 @@ User double-clicks {project_name}-cli:
 
 **macOS Finder Note:** Raw binaries don't persist when double-clicked from Finder. Users should either:
 1. Run from Terminal: `./projectname-cli`
-2. Use the `.app` bundle (if GUI build is available)
+2. Use the `.app` bundle (when the project has a GUI)
 3. Install via Homebrew and run from Terminal
 
 **Setup Wizard Implementation:**
@@ -50435,151 +50345,14 @@ pub async fn ensure_configured() -> Result<()> {
 
 ### GUI Mode Requirements
 
-**When GUI mode is available, use NATIVE platform toolkit. No Electron, no web views.**
+**When GUI mode is available, the toolkit is the one below. No Electron, no web views.**
 
-**GUI build separation (REQUIRED).** A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build. The default client `{project_name}-cli-{os}-{arch}` is static, offers CLI and TUI, and reports `gui_unavailable` for an explicitly forced GUI mode, never degrading. The GUI is a separate, OPTIONAL artifact `{project_name}-cli-gui-{os}-{arch}`, built from the `client.gui` entry for Linux, macOS and Windows only, never BSD; it is documented as dynamically linked, its package lists the platform libraries it needs, and an update never replaces one artifact with the other.
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}-cli`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (Blood 0.0.25 source, researched 2026-12-31). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
 
-| Platform | Toolkit | Notes |
-|----------|---------|-------|
-| **Linux** | GTK4 or Qt6 | GTK4 preferred for GNOME, Qt6 for KDE |
-| **macOS** | Cocoa (AppKit) | Native macOS UI via objc package |
-| **Windows** | Win32/WinUI | Native Windows UI |
-| **BSD** | GTK4 or Qt6 | Same as Linux |
-
-```text
-// src/client/gui.blood
-// GUI is conditionally compiled
-// Build with: blood build <entry> --release --target linux-x64 -o "$PROJECT_TMP_DIR/blood/release/{project_name}"
-
-pub fn is_gui_available() -> bool {
-    let env = display::detect_display_env();
-    env.has_display && !env.is_ssh && !env.is_mosh
-}
-
-pub fn launch_gui(config: &Config) -> Error::Result<()> {
-    match std::env::consts::OS {
-        "linux" | "freebsd" | "openbsd" | "netbsd" => launch_gtk_gui(config),
-        "macos" => launch_cocoa_gui(config),
-        "windows" => launch_win32_gui(config),
-        _ => Err(Error::Error!("GUI not supported on this platform"))
-    }
-}
-```
-
-### Platform-Specific GUI Launchers
-
-```text
-// --- gui_linux.blood ---
-// #[cfg(all(target_os = "linux", feature = "gui"))]
-
-use gtk4::prelude::*;
-use gtk4::{Application, ApplicationWindow};
-
-pub fn launch_gtk_gui(config: &Config) -> Error::Result<()> {
-    let app = Application::builder()
-        .application_id("{plist_name}.cli")
-        .build();
-
-    app.connect_activate(|app| {
-        let win = ApplicationWindow::builder()
-            .application(app)
-            .title("{PROJECT_NAME} CLI")
-            .default_width(800)
-            .default_height(600)
-            .build();
-
-        // Build UI from config
-        build_main_window(&win, config);
-
-        win.show();
-    });
-
-    app.run_with_args(&[] as &[&str]);
-    Ok(())
-}
-
-fn build_main_window(win: &ApplicationWindow, config: &Config) {
-    use gtk4::{Box as GtkBox, HeaderBar, Orientation};
-
-    // Main container
-    let box_ = GtkBox::new(Orientation::Vertical, 10);
-    box_.set_margin_top(10);
-    box_.set_margin_bottom(10);
-    box_.set_margin_start(10);
-    box_.set_margin_end(10);
-
-    // Header
-    let header = HeaderBar::new();
-    header.set_show_title_buttons(true);
-    win.set_titlebar(Some(&header));
-
-    // Content area - implement based on CLI functionality
-    // ...
-
-    win.set_child(Some(&box_));
-}
-```
-
-```text
-// --- gui_darwin.blood ---
-// #[cfg(all(target_os = "macos", feature = "gui"))]
-
-pub fn launch_cocoa_gui(config: &Config) -> Error::Result<()> {
-    // macOS native UI via objc2 / cacao packages
-    // Title: "{PROJECT_NAME} CLI", size: 800x600
-    todo!("Implement Cocoa GUI using cacao or objc2 package")
-}
-
-// Objective-C implementation notes:
-// @interface AppDelegate : NSObject <NSApplicationDelegate>
-// @property (strong) NSWindow *window;
-// @end
-//
-// @implementation AppDelegate
-// - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-//     NSRect frame = NSMakeRect(0, 0, 800, 600);
-//     self.window = [[NSWindow alloc] initWithContentRect:frame
-//         styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-//                    NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable)
-//         backing:NSBackingStoreBuffered defer:NO];
-//     [self.window setTitle:@"{PROJECT_NAME} CLI"];
-//     [self.window center];
-//     [self.window makeKeyAndOrderFront:nil];
-// }
-// @end
-```
-
-```text
-// --- gui_windows.blood ---
-// #[cfg(all(target_os = "windows", feature = "gui"))]
-
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::PCWSTR;
-
-const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
-const WS_VISIBLE: u32 = 0x10000000;
-const SW_SHOW: i32 = 5;
-const WM_DESTROY: u32 = 0x0002;
-
-pub fn launch_win32_gui(config: &Config) -> Error::Result<()> {
-    // Register window class and create window
-    // Title: "{PROJECT_NAME} CLI", size: 800x600
-    // Message loop handles WM_DESTROY → PostQuitMessage
-    todo!("Implement Win32 GUI using windows-rs package")
-}
-```
-
-```text
-// --- gui_bsd.blood ---
-// #[cfg(all(any(target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"), feature = "gui"))]
-
-// BSD uses the same GTK implementation as Linux
-pub fn launch_gtk_gui(config: &Config) -> Error::Result<()> {
-    // Same implementation as gui_linux.blood
-    // GTK4 works on BSD systems
-    launch_gtk_gui_impl(config)
-}
-```
+| Platform | Toolkit |
+|----------|---------|
+| **macOS, Windows** | `pkg/ui` |
+| **Linux, BSD** | not supported yet: GUI mode unavailable |
 
 ### SSH/Mosh Detection
 

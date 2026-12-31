@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311450
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311520
 
 ## Blood Platform Status
 
@@ -392,7 +392,7 @@ This specification defines **one Blood application** with a single set of shared
 - Native **CLI/TUI** surfaces in the default single executable and a separate optional **GUI** artifact when IDEA.md declares GUI (per PART 2's Application Model and PART 4's Runtime Mode Selection), and
 - A **full server** — frontend (web UI) and backend (JSON API) together, never referred to as an "API server" or "API-only service" — that both artifacts can run.
 
-One product uses one shared core and runs as one process; the only second program is the optional agent, `{project_name}-agent`, built when IDEA.md declares `Component: agent` (PART 4 → "Agent"). The default single executable contains the CLI/TUI surfaces declared in IDEA.md and the full server. When IDEA.md declares a GUI, the optional GUI artifact is a separate build of the same product and also contains the full server; it is not a split client/server product. Both artifacts use the same CI pipeline.
+One product uses one shared core and runs as one process; the only second program is the optional agent, `{project_name}-agent`, built when IDEA.md declares `Component: agent` (PART 4 → "Agent"). The default single executable contains the CLI/TUI surfaces declared in IDEA.md and the full server. When IDEA.md declares a GUI, it is built into the same binary ("Built-in GUI"), together with the full server; it is not a split client/server product. Both artifacts use the same CI pipeline.
 
 ### CRITICAL: No Host Toolchain or Binary Execution
 
@@ -443,7 +443,7 @@ Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests on
 
 ### Runtime Assets
 
-Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the OS graphics libraries a declared GUI uses on Windows and macOS.
 
 Rust asset macros and packages do not apply to Blood.
 
@@ -1342,9 +1342,9 @@ This is the most important reconciliation in the HYBRID specification: the proje
 
 ## Product Model
 
-`{project_name}` ships with a default Blood executable that contains the declared CLI/TUI surfaces and can run the full server. When IDEA.md declares a GUI, a separate GUI artifact built from the same code can run the same full server:
+`{project_name}` ships with a default Blood executable that contains the declared CLI/TUI surfaces and can run the full server. When IDEA.md declares a GUI, the same binary also offers it over the same full server:
 
-1. **A native application** — the declared CLI/TUI presentation layers in the default single executable, plus the GUI in the separate optional GUI artifact when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
+1. **A native application** — the declared CLI/TUI presentation layers in the default single executable, and the GUI when IDEA.md declares it; all use the project's shared core logic and PART 4's Runtime Mode Selection rules; and
 2. **A full server** — frontend (web UI) and backend (JSON API under `/api/{api_version}/...`) together, sharing the same config, auth, database, and business logic as the native application. Both artifacts can run this server. Never call this persona "an API server" or "an API" in isolation — it is "the server," and it always includes both the web frontend and the API backend (PART 0 § Full Web Application Architecture).
 
 Both personas may make outbound network calls to remote services they consume (as an application would); the server persona additionally *hosts* — it accepts inbound connections and serves both browsers and API clients.
@@ -1357,7 +1357,7 @@ Both personas may make outbound network calls to remote services they consume (a
 
 ## How the Two Personas Coexist
 
-They use the same compiled `internal`/`src` package tree — not separate client and server products. The default executable contains CLI/TUI plus the full server; the optional GUI artifact contains the GUI plus that same server. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
+They use the same compiled `internal`/`src` package tree — not separate client and server products. That one binary contains CLI, TUI, the GUI when declared and the full server. Runtime mode selection (fully specified in PART 4) decides, per-invocation, which persona is active:
 
 - **Interactive start** (a terminal or desktop session is attached) → the binary behaves as the native application: it auto-detects GUI vs. TUI vs. CLI per PART 4's detection rules. A long-running instance also holds `{internal_name}_server.sock` when no instance does, and the holder runs the web UI while `web.enabled` is truthy.
 - **Headless start** (a service manager, or no TTY, no display and no command) → the binary presents no GUI/TUI/CLI session: it holds `{internal_name}_server.sock`, runs the web UI while `web.enabled` is truthy, and shows the status banner/log stream of a long-running service (see Binary-Specific Behavior below). There is no `serve` command; `--server {user|system}` chooses the server (PART 4 → "`--server {user|system}`").
@@ -6115,7 +6115,7 @@ standard library in the image.
 ## Build Rules
 
 - Release builds use `blood build --release --target {triple} -o {path}`; Linux release builds use the musl targets and are static
-- The default artifact is a single self-contained binary per target; it embeds the declared TUI/CLI surfaces and, where the application has one, the server. When IDEA.md declares a GUI, it is compiled into the optional GUI artifact
+- The default artifact is a single self-contained binary per target; it embeds the declared TUI/CLI surfaces and, where the application has one, the server. When IDEA.md declares a GUI, it is compiled into that binary
 - Every runtime asset is inside the binary through the generated module `src/gen/assets.blood` (see "Embedded Assets"); build metadata is in `src/gen/build_info.blood` (see "Embedded Build Info")
 - A static-binary self-check runs as part of CI (`ldd` on Linux artifacts shows "not a dynamic executable" or "statically linked")
 - Project layout is defined in the project structure PART
@@ -6499,7 +6499,7 @@ The image must provide `shellcheck` and `shfmt`; when it does not, that is fixed
 - Include two aggregate checksum manifests covering every release asset except the two manifests themselves — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets, never per-artifact sidecar files; computed LAST, after `version.txt`/source archive/SBOM are added to the binaries directory, over the same pre-captured file list for both manifests
 - Include release notes that describe actual changes
 - Include an SBOM (always — written by `scripts/sbom.sh` from `package.lock`; see PART 24). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
-- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the separate GUI artifact; without GUI, packages wrap the default static binary. Desktop integration metadata lives in `packaging/`
+- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), packages wrap the one binary. Desktop integration metadata lives in `packaging/`
 
 ### Server Binaries
 
@@ -6977,7 +6977,7 @@ This rule ensures every workflow, Dockerfile, and Makefile keeps working after a
 
 ### Build-Time vs Runtime Linkage of Display Libraries
 
-The default build is a static musl binary with no link-time dependency on any display library (`libX11`, `libwayland-client`, `libGL`, `libEGL`, `libVulkan`). A GUI artifact may load the platform graphics libraries at run time and nothing else. Use the Blood `ui` package for the GUI; read its current documentation for the targets and libraries it supports before declaring a GUI target. After every release build, `ldd` (and `otool -L` or `dumpbin /dependents` for macOS and Windows artifacts) confirms this.
+The default build is a static musl binary with no link-time dependency on any display library (`libX11`, `libwayland-client`, `libGL`, `libEGL`, `libVulkan`). On Windows and macOS a declared GUI uses the OS graphics libraries and nothing else. Use the Blood `ui` package for the GUI; read its current documentation for the targets and libraries it supports before declaring a GUI target. After every release build, `ldd` (and `otool -L` or `dumpbin /dependents` for macOS and Windows artifacts) confirms this.
 
 ### CI/CD Workflow Pattern
 
@@ -11383,164 +11383,27 @@ if env.is_auto_detect_display_mode_gui() {
 }
 ```
 
-**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` blood feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, to `DisplayMode::Cli` when an interactive terminal exists and `TERM=dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a build with the `gui` feature opens a window. The server and the agent have no GUI mode and never map.
+**Detection reports the environment; the binary applies what it was built with.** `detect_display_env()` returns `DisplayMode::Gui` whenever a local display exists, whatever the binary can do. A client built without GUI support (the default: no `gui` blood feature) maps that result before it acts: to `DisplayMode::Tui` when an interactive terminal exists and `TERM` is not `dumb`, to `DisplayMode::Cli` when an interactive terminal exists and `TERM=dumb`, and otherwise to `DisplayMode::Headless` (a command given still runs as CLI). `display.mode: gui` in such a binary reports `gui_unavailable` and exits, like a missing display, and never degrades to TUI. Only a binary whose IDEA.md declares a GUI and whose target has a GUI backend opens a window ("Built-in GUI"). The server and the agent have no GUI mode and never map.
 
 #### CLI Display Mode Hierarchy
 
 | DisplayMode | Priority | When Auto-Detected | CLI Binary Behavior |
 |-------------|----------|-------------------|---------------------|
-| **DisplayModeGUI** | 1 | Native display, no remote | Launch native GUI (GTK/Cocoa/Win32) |
+| **DisplayModeGUI** | 1 | Native display, no remote | Launch the built-in GUI |
 | **DisplayModeTUI** | 2 | Interactive terminal | Launch Blood TUI package TUI |
 | **DisplayModeCLI** | 3 | Command provided or piped, or interactive terminal with `TERM=dumb` | Text output; ANSI and emojis only when stdout is a TTY and policy allows them |
 | **DisplayModeHeadless** | 4 | No display, no TTY and no command given | Runs headless (PART 4 → "Headless") |
 
 #### GUI Mode Requirements
 
-**When GUI mode is available, use NATIVE platform toolkit. No Electron, no web views.**
+**When GUI mode is available, the toolkit is the one below. No Electron, no web views.**
 
-**GUI build separation (REQUIRED).** A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build. The default program `{project_name}-{os}-{arch}` is static, offers CLI and TUI, and reports `gui_unavailable` for an explicitly forced GUI mode, never degrading. The GUI is a separate, OPTIONAL artifact `{project_name}-gui-{os}-{arch}`, built from the `client.gui` entry for Linux, macOS and Windows only, never BSD; it is documented as dynamically linked, its package lists the platform libraries it needs, and an update never replaces one artifact with the other.
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (Blood 0.0.25 source, researched 2026-12-31). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
 
-| Platform | Toolkit | Notes |
-|----------|---------|-------|
-| **Linux** | GTK4 or Qt6 | GTK4 preferred for GNOME, Qt6 for KDE |
-| **macOS** | Cocoa (AppKit) | Native macOS UI via objc package |
-| **Windows** | Win32/WinUI | Native Windows UI |
-| **BSD** | GTK4 or Qt6 | Same as Linux |
-
-```text
-// src/ui/gui.blood
-// GUI is conditionally compiled
-// Build with: blood build <entry> --release --target linux-x64 -o "$PROJECT_TMP_DIR/blood/release/{project_name}"
-
-pub fn is_gui_available() -> bool {
-    let env = display::detect_display_env();
-    env.has_display && !env.is_ssh && !env.is_mosh
-}
-
-pub fn launch_gui(config: &Config) -> Error::Result<()> {
-    match std::env::consts::OS {
-        "linux" | "freebsd" | "openbsd" | "netbsd" => launch_gtk_gui(config),
-        "macos" => launch_cocoa_gui(config),
-        "windows" => launch_win32_gui(config),
-        _ => Err(Error::Error!("GUI not supported on this platform"))
-    }
-}
-```
-
-#### Platform-Specific GUI Launchers
-
-```text
-// --- gui_linux.blood ---
-// #[cfg(all(target_os = "linux", feature = "gui"))]
-
-use gtk4::prelude::*;
-use gtk4::{Application, ApplicationWindow};
-
-pub fn launch_gtk_gui(config: &Config) -> Error::Result<()> {
-    let app = Application::builder()
-        .application_id("{plist_name}.cli")
-        .build();
-
-    app.connect_activate(|app| {
-        let win = ApplicationWindow::builder()
-            .application(app)
-            .title("{PROJECT_NAME} CLI")
-            .default_width(800)
-            .default_height(600)
-            .build();
-
-        // Build UI from config
-        build_main_window(&win, config);
-
-        win.show();
-    });
-
-    app.run_with_args(&[] as &[&str]);
-    Ok(())
-}
-
-fn build_main_window(win: &ApplicationWindow, config: &Config) {
-    use gtk4::{Box as GtkBox, HeaderBar, Orientation};
-
-    // Main container
-    let box_ = GtkBox::new(Orientation::Vertical, 10);
-    box_.set_margin_top(10);
-    box_.set_margin_bottom(10);
-    box_.set_margin_start(10);
-    box_.set_margin_end(10);
-
-    // Header
-    let header = HeaderBar::new();
-    header.set_show_title_buttons(true);
-    win.set_titlebar(Some(&header));
-
-    // Content area - implement based on CLI functionality
-    // ...
-
-    win.set_child(Some(&box_));
-}
-```
-
-```text
-// --- gui_darwin.blood ---
-// #[cfg(all(target_os = "macos", feature = "gui"))]
-
-pub fn launch_cocoa_gui(config: &Config) -> Error::Result<()> {
-    // macOS native UI via objc2 / cacao packages
-    // Title: "{PROJECT_NAME} CLI", size: 800x600
-    todo!("Implement Cocoa GUI using cacao or objc2 package")
-}
-
-// Objective-C implementation notes:
-// @interface AppDelegate : NSObject <NSApplicationDelegate>
-// @property (strong) NSWindow *window;
-// @end
-//
-// @implementation AppDelegate
-// - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-//     NSRect frame = NSMakeRect(0, 0, 800, 600);
-//     self.window = [[NSWindow alloc] initWithContentRect:frame
-//         styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-//                    NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable)
-//         backing:NSBackingStoreBuffered defer:NO];
-//     [self.window setTitle:@"{PROJECT_NAME} CLI"];
-//     [self.window center];
-//     [self.window makeKeyAndOrderFront:nil];
-// }
-// @end
-```
-
-```text
-// --- gui_windows.blood ---
-// #[cfg(all(target_os = "windows", feature = "gui"))]
-
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::PCWSTR;
-
-const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
-const WS_VISIBLE: u32 = 0x10000000;
-const SW_SHOW: i32 = 5;
-const WM_DESTROY: u32 = 0x0002;
-
-pub fn launch_win32_gui(config: &Config) -> Error::Result<()> {
-    // Register window class and create window
-    // Title: "{PROJECT_NAME} CLI", size: 800x600
-    // Message loop handles WM_DESTROY → PostQuitMessage
-    todo!("Implement Win32 GUI using windows-rs package")
-}
-```
-
-```text
-// --- gui_bsd.blood ---
-// #[cfg(all(any(target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"), feature = "gui"))]
-
-// BSD uses the same GTK implementation as Linux
-pub fn launch_gtk_gui(config: &Config) -> Error::Result<()> {
-    // Same implementation as gui_linux.blood
-    // GTK4 works on BSD systems
-    launch_gtk_gui_impl(config)
-}
-```
+| Platform | Toolkit |
+|----------|---------|
+| **macOS, Windows** | `pkg/ui` |
+| **Linux, BSD** | not supported yet: GUI mode unavailable |
 
 #### SSH/Mosh Detection
 
@@ -21661,7 +21524,7 @@ Startup (for configured FQDN)
 
 ## Single Executable Asset Rules
 
-Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the OS graphics libraries a declared GUI uses on Windows and macOS.
 
 Rust asset macros and packages do not apply to Blood.
 
@@ -34922,7 +34785,7 @@ All gates execute inside the project Docker container (PART 6 → "Docker Rule")
 | Shell scripts | `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh` |
 | Vulnerability scan | no scanner for Blood packages was found (researched 2026-12; check again first): advisories are reviewed by hand against `package.lock` |
 | License enumeration | by hand from `package.lock` (PART 24 → "Suggested CI Steps") |
-| GUI smoke (X11 and Wayland) | run the built GUI binary against the display socket (PART 6 → "X11 and Wayland Forwarding") |
+| GUI smoke (X11 and Wayland) | run the built binary in GUI mode against the display socket (PART 6 → "X11 and Wayland Forwarding") |
 
 ## Coverage Gate
 
@@ -37043,20 +36906,19 @@ Before running any `rm -rf`:
 
 **macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 6 → "Build Matrix").
 
-> This PART defines the combined application's CI/CD policy, workflow permissions, action pinning, required provider workflows, post-push verification, Docker-wrapped steps, and release integrity. The merged pipeline builds the default static application/server binaries, optional GUI binaries when IDEA.md declares GUI, and the server-mode Docker image from the default binary in the SAME workflow run — there is no separate server-only CI pipeline versus application-only CI.
+> This PART defines the combined application's CI/CD policy, workflow permissions, action pinning, required provider workflows, post-push verification, Docker-wrapped steps, and release integrity. The merged pipeline builds the application/server binaries and the server-mode Docker image from the default binary in the SAME workflow run — there is no separate server-only CI pipeline versus application-only CI.
 
 ## Single Pipeline, Dual Artifact Class
 
-This product has a default static application/server binary and, when IDEA.md declares a GUI, a separate GUI artifact; both use the same core and the same server persona (PART 2 → "Application & Server Model"). The server-mode Docker image is built from the default static artifact. All artifacts are produced, tested, and released from the **same** CI pipeline — there is no separate "server CI" and "app CI". Every stable, beta and devel binary workflow has a test job that runs the complete language test suite; its artifact-build job depends on that test job, and the release job depends on the successful artifact build. Docker image workflows also run the full test suite before either image build. Concretely:
+This product has one application/server binary per target, with a declared GUI built in; it uses the same core and the same server persona (PART 2 → "Application & Server Model"). The server-mode Docker image is built from the default static artifact. All artifacts are produced, tested, and released from the **same** CI pipeline — there is no separate "server CI" and "app CI". Every stable, beta and devel binary workflow has a test job that runs the complete language test suite; its artifact-build job depends on that test job, and the release job depends on the successful artifact build. Docker image workflows also run the full test suite before either image build. Concretely:
 
 | Artifact class | Produced by | Where |
 |---|---|---|
 | Default binaries (static Linux amd64 and arm64; other targets when declared) | `blood build --release --target` (see "Suggested CI Steps" below) | `release.yml` / `beta.yml` / `devel.yml` build job |
-| Optional GUI binaries (when IDEA.md declares GUI; Linux, macOS and Windows) | `blood build` of the `client.gui` entry; dynamically linked to the platform graphics loader | The same release build job |
 | Server-mode Docker image | `docker buildx build` against `docker/Dockerfile` | `docker.yml` |
 | Database schema check | Run the startup schema step against a throwaway DB container, on an empty database and again on the result, before the image is tagged/pushed; fail the job on a schema error (PART 10 → "Database") | `docker.yml` or a dedicated `schema-check` job gating `build-standard` |
 
-The release job MUST NOT publish the Docker image (server-mode artifact) unless the default static binaries from the same commit/tag have passed `test` and `build`; when IDEA.md declares GUI, the GUI artifacts must pass those same gates. A commit that breaks server-mode startup or migrations is exactly as release-blocking as one that breaks the CLI/TUI or declared GUI build.
+The release job MUST NOT publish the Docker image (server-mode artifact) unless the default static binaries from the same commit/tag have passed `test` and `build`. A commit that breaks server-mode startup or migrations is exactly as release-blocking as one that breaks the CLI/TUI or the declared GUI.
 
 ## CI/CD Rules
 
@@ -37825,11 +37687,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -37847,12 +37704,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -38058,11 +37909,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -38080,12 +37926,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -38265,11 +38105,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -38287,12 +38122,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -38988,11 +38817,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -39010,12 +38834,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -39216,11 +39034,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -39238,12 +39051,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -39419,11 +39226,6 @@ jobs:
           if [ -d src/agent ]; then blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}; fi
 
 
-      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 8 "GUI build separation")
-      - name: Build GUI build
-        if: hashFiles('src/ui/gui/**') != ''
-        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
-
       - name: Upload agent artifact
         if: hashFiles('src/agent/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -39441,12 +39243,6 @@ jobs:
           retention-days: 7
 
 
-      - name: Upload GUI build artifact
-        if: hashFiles('src/ui/gui/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ env.PROJECT_NAME }}-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
           # release-job artifacts may use up to 30; build-job CI artifacts use 7
           retention-days: 7
 
@@ -40201,8 +39997,6 @@ build:beta:
     - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
     - if [ -d src/agent ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-arm64; fi
     # Build CLI if exists
-    - if [ -d "src/ui/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-gui-linux-amd64; fi
-    - if [ -d "src/ui/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-gui-linux-arm64; fi
     # Export VERSION via dotenv so release:beta (which only sees predefined CI
     # variables or dotenv-exported ones) can reuse the exact identity embedded
     # by the generator step above, instead of recomputing its own timestamp
@@ -40298,8 +40092,6 @@ build:devel:
     - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
     - if [ -d src/agent ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-arm64; fi
     # Build CLI if exists
-    - if [ -d "src/ui/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-gui-linux-amd64; fi
-    - if [ -d "src/ui/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-gui-linux-arm64; fi
   artifacts:
     paths:
       - binaries/${PROJECT_NAME}-*
@@ -40842,20 +40634,6 @@ pipeline {
             }
         }
 
-        // Optional GUI client: separate dynamically linked artifact, Linux/macOS/Windows only, never BSD
-        stage('Build GUI build') {
-            when { expression { fileExists('src/ui/gui') } }
-            agent { label 'amd64' }
-            steps {
-                sh '''
-                    for pair in amd64:x86_64-unknown-linux-musl arm64:aarch64-unknown-linux-musl; do
-                        arch=${pair%:*}; target=${pair#*:}
-                        docker run --rm -v ${WORKSPACE}:/app -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE -w /app casjaysdev/blood:latest \
-                            sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.client.gui.main --release --target $target -o ${BINDIR}/${PROJECT_NAME}-cli-gui-linux-$arch"
-                    done
-                '''
-            }
-        }
 
         stage('Lint') {
             agent { label 'amd64' }
@@ -45955,12 +45733,12 @@ These are constraints to check against AI.md, IDEA.md, project data and current 
 A compliant Blood project following this specification:
 - is driven by `IDEA.md` project variables while `AI.md` stays read-only
 - preserves the governance/documentation discipline of this specification
-- ships one default Blood executable per target that contains the full server (web frontend, REST API) and the declared CLI/TUI surfaces, plus the separate GUI artifact when IDEA.md declares GUI — never described as merely an "API server"
+- ships one default Blood executable per target that contains the full server (web frontend, REST API) and the declared CLI/TUI surfaces — never described as merely an "API server"
 - ships the optional server admin panel (PART 28) only when IDEA.md declares it, and is complete when it does
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
 - ships exclusively Blood source code (small Docker shell helpers excepted)
-- produces one default Blood executable per target with every asset embedded, plus the separate GUI artifact when IDEA.md declares GUI
+- produces one default Blood executable per target with every asset embedded
 - runs end-to-end without network access or first-run downloads, aside from explicitly opt-in outbound features (updates, GeoIP, Let's Encrypt)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - enforces global `server.operator_token` authentication on protected routes

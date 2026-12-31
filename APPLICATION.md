@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311450
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311516
 
 ## Blood Platform Status
 
@@ -260,7 +260,7 @@ Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests on
 
 ## ⚠️ CRITICAL: Runtime Assets
 
-Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the OS graphics libraries a declared GUI uses on Windows and macOS.
 
 Rust asset macros and packages do not apply to Blood.
 
@@ -446,7 +446,7 @@ The application may make outbound network calls to consume remote services it de
 
 **Network listening sockets (TCP/UDP) are allowed only in daemon mode** — a project that accepts inbound network connections MUST satisfy PART 14; otherwise the application opens no network listening sockets. Unix domain sockets and named pipes are local IPC, not network listening — they are governed by "Local Client/Server (IPC) Mode" below, not by PART 14.
 
-**Distribution model:** one Blood executable per supported target. Every asset is embedded in it ("Runtime Assets"); a GUI artifact may also need the platform graphics libraries.
+**Distribution model:** one Blood executable per supported target. Every asset is embedded in it ("Runtime Assets"); a declared GUI also uses the OS graphics libraries on Windows and macOS.
 
 ## Local Client/Server (IPC) Mode
 
@@ -885,7 +885,7 @@ standard library in the image.
 ## Build Rules
 
 - Release builds use `blood build --release --target {triple} -o {path}`; Linux release builds use the musl targets and are static
-- The default artifact is a single self-contained binary per target; it embeds the declared TUI/CLI surfaces and, where the application has one, the server. When IDEA.md declares a GUI, it is compiled into the optional GUI artifact
+- The default artifact is a single self-contained binary per target; it embeds the declared TUI/CLI surfaces and, where the application has one, the server. When IDEA.md declares a GUI, it is compiled into that binary
 - Every runtime asset is inside the binary through the generated module `src/gen/assets.blood` (see "Embedded Assets"); build metadata is in `src/gen/build_info.blood` (see "Embedded Build Info")
 - A static-binary self-check runs as part of CI (`ldd` on Linux artifacts shows "not a dynamic executable" or "statically linked")
 - Project layout is defined in the project structure PART
@@ -933,33 +933,26 @@ tests/                      # integration tests
 
 The `assets/` directory holds source files (fonts, icons, themes, schemas, locales, default config). `scripts/gen.sh` puts them into the binary; the directory is **never** installed beside the binary on a user's machine.
 
-## GUI Build Separation
+## Built-in GUI
 
-**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to "Single Static Binary".
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (Blood 0.0.25 source, researched 2026-12-31). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
 
-| Artifact | Contents |
-|----------|----------|
-| `{project_name}-{os}-{arch}` | Built from the main entry: static, CLI and TUI; a forced GUI mode reports `gui_unavailable` and never degrades |
-| `{project_name}-gui-{os}-{arch}` | The same program with GUI, TUI and CLI, built from the `client.gui` entry for Linux, macOS and Windows only, never BSD; it may load platform graphics libraries at runtime and its package documents the required platform libraries |
-| `{project_name}-agent-{os}-{arch}{.ext}` | Separate agent process, only when IDEA.md declares an agent; it is not built from the GUI entry |
-
-- Every release job and every release target of the Makefile that builds the default artifact also builds the GUI artifact when GUI code exists, and uploads it beside the default one with the same checksums
-- A project whose IDEA.md declares the GUI as its only surface ships the GUI artifact as its deliverable
-- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps the GUI artifact
-- An update never replaces one artifact with the other
+- A project whose IDEA.md declares the GUI as its only surface ships the same single binary
+- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps that binary
+- A forced GUI mode with no display or no backend reports `gui_unavailable` and never degrades
 
 ## Release Artifacts
 
-- The default primary binary follows the naming schema `{project_name}-{os}-{arch}{.ext}` (the asset suffix terms: `linux/darwin/windows`, `amd64/arm64`; `.exe` for windows) — one statically linked file, no platform-alias translations. A declared GUI also publishes the separately named GUI artifact below.
+- The default primary binary follows the naming schema `{project_name}-{os}-{arch}{.ext}` (the asset suffix terms: `linux/darwin/windows`, `amd64/arm64`; `.exe` for windows) — one statically linked file, no platform-alias translations.
 - When IDEA.md declares an agent, publish `{project_name}-agent-{os}-{arch}{.ext}` for each supported agent target; the default application binary remains `{project_name}-{os}-{arch}{.ext}` and does not gain a `-cli` suffix.
 - Each release MUST publish `{project_name}-linux-amd64` and `{project_name}-linux-arm64`, plus the artifact of every other target IDEA.md declares (see "Platform Support")
-- A static-linkage verification step checks every default artifact: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against the platform allowlist (kernel vDSO, Apple system frameworks, Windows system DLLs). A GUI artifact is checked separately against its documented platform runtime libraries; undeclared or third-party dynamic dependencies fail the release.
+- A static-linkage verification step checks every default artifact: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against the platform allowlist (kernel vDSO, Apple system frameworks, Windows system DLLs). A declared GUI adds only OS libraries on Windows and macOS and nothing on Linux; any other dynamic dependency fails the release.
 - If an agent is declared, verify its artifact for every supported target, including its renamed-executable help/version output and its declared runtime dependencies.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include aggregate `sha256.txt` and `sha512.txt` manifests covering every other published asset, uploaded as release assets alongside the binaries; neither manifest is included in either list, and both use the same pre-captured asset list
 - Include release notes that describe actual changes
 - Include an SBOM (always — written by `scripts/sbom.sh` from `package.lock`; see PART 10 → "Suggested CI Steps"). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
-- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the GUI artifact ("GUI Build Separation"), or the static binary for a package without a GUI, plus desktop integration metadata; package metadata lives in `packaging/`
+- Packages (MSI, DMG, AppImage, deb, rpm, etc.) wrap the one binary, plus desktop integration metadata; package metadata lives in `packaging/`
 
 ## Docker Rule
 
@@ -1078,7 +1071,7 @@ This rule ensures every workflow, Dockerfile, and Makefile keeps working after a
 
 ### Build-Time vs Runtime Linkage of Display Libraries
 
-The default build is a static musl binary with no link-time dependency on any display library (`libX11`, `libwayland-client`, `libGL`, `libEGL`, `libVulkan`). A GUI artifact may load the platform graphics libraries at run time and nothing else. Use the Blood `ui` package for the GUI; read its current documentation for the targets and libraries it supports before declaring a GUI target. After every release build, `ldd` (and `otool -L` or `dumpbin /dependents` for macOS and Windows artifacts) confirms this.
+The default build is a static musl binary with no link-time dependency on any display library (`libX11`, `libwayland-client`, `libGL`, `libEGL`, `libVulkan`). On Windows and macOS a declared GUI uses the OS graphics libraries and nothing else. Use the Blood `ui` package for the GUI; read its current documentation for the targets and libraries it supports before declaring a GUI target. After every release build, `ldd` (and `otool -L` or `dumpbin /dependents` for macOS and Windows artifacts) confirms this.
 
 ### CI/CD Workflow Pattern
 
@@ -1926,7 +1919,7 @@ All gates execute inside the project Docker container (PART 5 → "Docker Rule")
 | Shell scripts | `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh` |
 | Vulnerability scan | no scanner for Blood packages was found (researched 2026-12; check again first): advisories are reviewed by hand against `package.lock` |
 | License enumeration | by hand from `package.lock` (PART 10 → "Suggested CI Steps") |
-| GUI smoke (X11 and Wayland) | run the built GUI binary against the display socket (PART 5 → "X11 and Wayland Forwarding") |
+| GUI smoke (X11 and Wayland) | run the built binary in GUI mode against the display socket (PART 5 → "X11 and Wayland Forwarding") |
 
 ## Coverage Gate
 
