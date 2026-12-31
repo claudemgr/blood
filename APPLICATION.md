@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311212
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311323
 
 ## Blood Platform Status
 
@@ -248,8 +248,7 @@ package manifests, Rust toolchain files, `build.rs`, Rust module trees or Cargo 
 ## ⚠️ CRITICAL: Single Executable and Linkage
 
 Build a Blood executable from its declared package entry. Verify each artifact
-for its selected target and record any required runtime libraries and external
-assets. Do not promise static linkage where the Blood target guide does not
+for its selected target and record any required runtime libraries. Do not promise static linkage where the Blood target guide does not
 support it.
 
 Linkage and runtime library requirements follow Blood's current target rules. Windows is
@@ -261,10 +260,9 @@ Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests on
 
 ## ⚠️ CRITICAL: Runtime Assets
 
-Keep source assets in the project and use a Blood-supported asset mechanism
-only after confirming it against the selected compiler. Rust asset macros and
-packages do not apply to Blood. Use compile-time asset inclusion only when the selected Blood compiler documents it; otherwise ship runtime assets explicitly. If the compiler cannot embed a required asset, install or serve it as a
-separate file and update the product's packaging and runtime requirements.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
+
+Rust asset macros and packages do not apply to Blood.
 
 ## Licensing & Features
 
@@ -361,7 +359,7 @@ Getting code correct on the first try is much harder than iterating with feedbac
 | TUI binary | Run in the container; verify rendering, keyboard input, and screen redraw on resize/exit |
 | GUI binary | Run in the container; verify the rendered window under BOTH X11 AND Wayland forwarding (per the X11/Wayland mandate); confirm input events reach the app |
 | single executable requirement | Confirm the executable and required packaged assets or libraries match the selected target guide and run without the source tree |
-| Asset handling | Confirm embedded assets use a documented Blood mechanism; confirm runtime assets are packaged at their documented paths and work without the source tree |
+| Asset handling | Confirm every asset is in the generated module ("Embedded Assets") and the binary works without the source tree |
 | Performance change | Measure before AND after — don't assume parallelism, caching, or "cleaner" code is faster |
 | Bug fix | Reproduce the bug FIRST so you have a failing signal, then verify the fix makes it disappear; add a regression test where feasible |
 | Configuration / settings | Start the binary with the new config; verify defaults; verify validation rejects bad input with a useful error |
@@ -448,7 +446,7 @@ The application may make outbound network calls to consume remote services it de
 
 **Network listening sockets (TCP/UDP) are allowed only in daemon mode** — a project that accepts inbound network connections MUST satisfy PART 14; otherwise the application opens no network listening sockets. Unix domain sockets and named pipes are local IPC, not network listening — they are governed by "Local Client/Server (IPC) Mode" below, not by PART 14.
 
-**Distribution model:** one Blood executable per supported target. Package every runtime asset explicitly; use embedded assets only through a Blood mechanism verified for the selected compiler. The executable may also require runtime files or libraries.
+**Distribution model:** one Blood executable per supported target. Every asset is embedded in it ("Runtime Assets"); a GUI artifact may also need the platform graphics libraries.
 
 ## Local Client/Server (IPC) Mode
 
@@ -483,7 +481,7 @@ Use **one shared core application layer** and thin presentation adapters:
 ```text
 src/
 ├── main.blood                 # auto-detects GUI/TUI/CLI mode unless explicitly overridden
-├── assets/                    # source assets; use verified Blood embedding when available, otherwise package runtime files
+├── assets/                    # source assets; embedded at build time ("Embedded Assets")
 ├── app/                    # shared domain/application logic
 ├── config/                 # configuration loading + defaults
 ├── platform/               # OS/platform integration
@@ -512,9 +510,9 @@ separate `{project_name}-agent` entry is optional and exists only when IDEA.md
 declares an agent; it is not a separate CLI entry.
 
 A release artifact is one executable for one declared Blood target. Static
-linkage and shipped assets are target-specific capabilities, not global
-assumptions. Verify each artifact and document any runtime libraries or external
-assets that its target needs.
+linkage is a target-specific capability, not a global
+assumption; assets are embedded on every target. Verify each artifact and
+document any runtime libraries that its target needs.
 
 ## GUI/TUI/CLI Capability Rule
 
@@ -1473,7 +1471,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 - CLI override wins over env; env wins over config; config wins over defaults
 - Secrets must not be stored in world-readable files
 - **Unknown keys are removed:** a key neither this specification nor IDEA.md defines is deleted from the config file when it is loaded, with a `.bak` copy beside it, an atomic rewrite and kept comments
-- **No migrations:** there is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version. The application records the `%Y%m%d%H%M` of this specification's title line as `spec_version` in its config file (the build constant `{PROJECT_NAME}_SPEC_VERSION`; a first run writes the later of it and a reached `reset_cutoff`, whether or not the reset is on, and an existing install gets it written only by a reset); only when `SPEC.md` sets `app_reset` (below) does step 0 of startup act, and then only when the recorded value is missing or older than the cutoff in force (the reset cutoff `202612311211`, or a later `reset_cutoff` of `SPEC.md`): it deletes everything in the application's config, data, cache, log and backup directories except, when they exist, its `ssl/`, `tor/` and `i2p/` directories and the audit log (never following a symbolic link), and never outside the directories the application owns: a configured path elsewhere is left untouched and named in one WARN); the audit log and backup directories count only where the application has them, and an updater's copy of the previous binary beside the installed one is not install data and stays with one WARN naming both versions, after which startup runs as an ordinary first run
+- **No migrations:** there is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version. The application records the `%Y%m%d%H%M` of this specification's title line as `spec_version` in its config file (the build constant `{PROJECT_NAME}_SPEC_VERSION`; a first run writes it whether or not the reset is on, as the later of it and a reached `reset_cutoff`, which counts only while `app_reset` is truthy, and an existing install gets it written only by a reset); only when `SPEC.md` sets `app_reset` (below) does step 0 of startup act, and then only when the recorded value is missing or older than the cutoff in force (the reset cutoff `202612311211`, or a later `reset_cutoff` of `SPEC.md`): it deletes everything in the application's config, data, cache, log and backup directories except, when they exist, its `ssl/`, `tor/` and `i2p/` directories and the audit log (never following a symbolic link), and never outside the directories the application owns: a configured path elsewhere is left untouched and named in one WARN); the audit log and backup directories count only where the application has them, and an updater's copy of the previous binary beside the installed one is not install data and stays with one WARN naming both versions, after which startup runs as an ordinary first run
 - **Existing migrations are removed:** a project that carries migration code deletes all of it (migration files, tools and commands, data conversions, legacy key, path and format handling, schema rebuilds, and their tests and documentation); every schema is written in its final form
 - **The reset is destructive and asks for no confirmation.** When `SPEC.md` turns it on, it overrides the confirmation rules for destructive actions. The project's README and documentation say so plainly: what is deleted, what is kept, and that there is no backup to restore afterwards.
 - **The reset is off unless `SPEC.md` turns it on (NON-NEGOTIABLE).** These rules delete data, so they apply to a project only when its `SPEC.md` holds this override, and never otherwise:
@@ -1896,7 +1894,7 @@ This rule governs the entire spec — it is not restricted to the Color Palette 
 
 ## Required Quality Gates
 
-All gates execute inside the project Docker container (PART 6 → "Docker Rule"). The "Logical Command" column shows the Blood invocation; the actual command is Docker-wrapped, and `sh scripts/gen.sh && blood pkg fetch` runs first.
+All gates execute inside the project Docker container (PART 5 → "Docker Rule"). The "Logical Command" column shows the Blood invocation; the actual command is Docker-wrapped, and `sh scripts/gen.sh && blood pkg fetch` runs first.
 
 | Gate | Logical Command |
 |------|-----------------|
@@ -1905,8 +1903,8 @@ All gates execute inside the project Docker container (PART 6 → "Docker Rule")
 | Tests | `blood test` |
 | Shell scripts | `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh` |
 | Vulnerability scan | no scanner for Blood packages was found (researched 2026-12; check again first): advisories are reviewed by hand against `package.lock` |
-| License enumeration | by hand from `package.lock` (PART 24 → "Suggested CI Steps") |
-| GUI smoke (X11 and Wayland) | run the built GUI binary against the display socket (PART 6 → "X11 and Wayland Forwarding") |
+| License enumeration | by hand from `package.lock` (PART 10 → "Suggested CI Steps") |
+| GUI smoke (X11 and Wayland) | run the built GUI binary against the display socket (PART 5 → "X11 and Wayland Forwarding") |
 
 ## Coverage Gate
 
@@ -2915,11 +2913,11 @@ The generated region is regenerated on every dependency change. The hand-written
 
 Embedded license data MUST be reachable by the user at runtime, not just shipped in the source repo:
 
-- **CLI**: `--licenses` (alias: `--credits`) prints the full `LICENSE.md` from a verified embedded resource or the documented packaged runtime asset to stdout
+- **CLI**: `--licenses` (alias: `--credits`) prints the full `LICENSE.md` from the embedded copy to stdout
 - **TUI**: a "Licenses" / "Credits" entry in the help / about screen, scrollable
 - **GUI**: an "About → Open Source Licenses" entry that opens a scrollable view of the full text
 
-All three surfaces read the same `LICENSE.md` content, embedded only through a verified Blood asset mechanism or loaded from the documented packaged runtime asset (PART 0 → "Runtime Assets"). The version, commit ID, and build date (derived from `BUILD_EPOCH` via `build_date()`, PART 6) are shown alongside.
+All three surfaces read the same `LICENSE.md` content, embedded in the binary (PART 0 → "Runtime Assets"). The version, commit ID, and build date (derived from `BUILD_EPOCH` via `build_date()`, PART 6) are shown alongside.
 
 ### CI Gate (mandatory)
 
@@ -2957,7 +2955,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] If GUI is in scope, X11 and Wayland forwarding sample commands are documented and work against real Xorg/XWayland and Wayland sessions
 - [ ] `Blood toolchain pin in package.blood` pins the toolchain; `documented Blood release flags` remaps paths and sets the documented release flags for each supported target; do not assume static linkage
 - [ ] build uses only release options documented for the selected Blood version
-- [ ] Repo has `assets/` (build-time source) and a Blood-supported asset handling (verified embedding when supported or explicit runtime assets) wiring it into the binary
+- [ ] Repo has `assets/` (build-time source) and a generator step that embeds it in the binary ("Embedded Assets")
 - [ ] No source files in any language other than Blood contribute to the binary (small Docker shell helpers excepted)
 - [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `clean`, `help`
 - [ ] `LICENSE.md` contains the manually reviewed third-party attribution section
@@ -2979,12 +2977,12 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] Privilege escalation is optional and explicit-request only
 - [ ] Config/data/cache/log paths use per-user defaults unless system scope was explicitly requested
 - [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; build, test, and CI reuse the canonical Blood caches, and run-specific children are removed after use
-- [ ] All required runtime assets are packaged for offline use; embed them only through a Blood mechanism verified for the selected compiler
-- [ ] Dependencies are pure Blood where a viable pure-Blood package exists (PART 5 → "Pure-Blood Library Stack"); native FFI boundaries are justified in IDEA.md and reviewed
+- [ ] Every asset is embedded, for offline use
+- [ ] Dependencies are pure Blood where a viable pure-Blood package exists (PART 5 → "Dependencies and Security"); native FFI boundaries are justified in IDEA.md and reviewed
 - [ ] `blood pkg info <package>` was reviewed — no surprise transitive `*-sys` dependencies
 - [ ] Every AGPL code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 11 → "License Compliance")
-- [ ] Each declared interactive surface exposes licenses: CLI `--licenses`, TUI "Licenses" entry, GUI "About → Open Source Licenses" — all reading the same `LICENSE.md` content through verified embedding or its documented packaged runtime path
-- [ ] App runs end-to-end without network access or first-run downloads, with every required runtime asset packaged for the target
+- [ ] Each declared interactive surface exposes licenses: CLI `--licenses`, TUI "Licenses" entry, GUI "About → Open Source Licenses" — all reading the same `LICENSE.md` content from the embedded copy
+- [ ] App runs end-to-end without network access or first-run downloads, with every asset embedded
 - [ ] No plugin or runtime extension loading from disk unless IDEA.md defines a hardened plugin contract
 - [ ] `release.txt` / `site.txt` precedence is preserved
 - [ ] Docs and examples use blood/Blood terminology — wrapped in Docker invocations
@@ -3044,9 +3042,9 @@ rerun the lint gate until it passes.
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
 - [ ] Aggregate `sha256.txt` and `sha512.txt` manifests are published as release assets, covering every other artifact and excluding both manifests from their lists
-- [ ] Each release includes the Blood executable and every required runtime asset or library documented for its target
+- [ ] Each release includes the Blood executable, with every asset embedded, and any runtime library documented for its target
 - [ ] When IDEA.md declares an agent, each supported target includes the separate `{project_name}-agent` executable; no separate CLI executable is published
-- [ ] Target dependencies and required runtime assets were inspected with tools supported by the selected Blood target guide
+- [ ] Target dependencies were inspected with tools supported by the selected Blood target guide
 - [ ] `LICENSE.md` regenerated and committed if `package.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames identify the project and exact documented target without stripping ABI or vendor information
@@ -3077,7 +3075,7 @@ A compliant Blood project following this specification:
 - ships exclusively Blood source code (small Docker shell helpers excepted)
 - produces one default Blood application executable per target with the declared surfaces, including GUI/TUI/CLI together when IDEA.md declares a GUI; it adds a separate `{project_name}-agent` executable only when IDEA.md declares an agent
 - includes a separate `{project_name}-agent` executable only when IDEA.md declares an agent
-- runs end-to-end without network access or first-run downloads, with every required runtime asset packaged for the target
+- runs end-to-end without network access or first-run downloads, with every asset embedded
 - supports both X11 and Wayland on Linux/BSD when GUI is in scope
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - auto-selects GUI, then TUI, then CLI using environment-aware detection

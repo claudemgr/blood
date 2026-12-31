@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311254
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311323
 
 ## Blood Platform Status
 
@@ -594,7 +594,7 @@ make release
 
 **Rules:**
 - Machine-specific values are NEVER written to config files during build
-- Machine-specific values are NEVER available through verified embedding or packaged runtime files
+- Machine-specific values are NEVER embedded
 - All detection happens at application startup on the target machine
 - Config files only contain user-defined overrides, not auto-detected values
 - Default values in config are placeholders, not dev machine values
@@ -1220,7 +1220,7 @@ src/
 | **Store/DB** (`store.blood`) | ~400-600 lines | CRUD operations, split by entity if larger |
 | **Middleware** | ~200-300 lines | Each middleware should be focused |
 | **Generated code** | No limit | Auto-generated files can be any size |
-| **Embedded assets** | No limit | Runtime assets are packaged explicitly; verified Blood embedding is optional |
+| **Embedded assets** | No limit | Every asset is embedded in the binary ("Embedded Assets") |
 | **Test modules** | ~500-800 lines | Tests can be verbose, split by feature if unwieldy |
 
 **Split based on COHESION, not just line count:**
@@ -1751,7 +1751,7 @@ Purpose:
 2. Does this follow the spec EXACTLY? (If unsure → check spec)
 3. Am I guessing or do I KNOW from the spec? (If guessing → read spec)
 4. Would this pass the compliance checklist? (AI.md FINAL section)
-5. Have I inventoried the WHOLE topic? Grep every term, synonym, file name, number and limit of the rule across code, tests, docs, config, i18n, examples, checklists and `.claude/rules/*.md`, read every hit, change every place that states it, then grep again, and confirm every table, file, key, route and ordering my new text names against its definition (AI.md PART 0, "Search and read before every change")
+5. Have I inventoried the WHOLE topic? Grep every term, synonym, file name, number and limit of the rule across code, tests, docs, config, i18n, examples, checklists and `.claude/rules/*.md`, read every hit, change every place that states it, then grep again, and confirm every table, file, key, route and ordering my new text names against its definition (AI.md "Search and read before every change")
 
 **WHEN IN DOUBT: READ THE SPEC. DO NOT GUESS.** (A UI detail the spec does not define is decided by "UI/UX When a Detail Is Not Defined", not asked.)
 
@@ -3167,7 +3167,7 @@ Purpose: {inferred from code/config}
 - SPEC.md overrides AI.md for project-specific rules only
 - IDEA.md is the project PLAN — must be SPEC compliant
 - If IDEA.md conflicts with AI.md, AI.md wins — fix IDEA.md
-- No SPEC.md (or an empty one) → AI.md alone is the authority; IDEA.md non-goals only scope the template's optional capabilities (see PART 0 → "IDEA.md Is the WHAT, AI.md Is the HOW" and "IDEA.md Alignment (WHAT vs HOW)")
+- No SPEC.md (or an empty one) → AI.md alone is the authority; IDEA.md non-goals only scope the template's optional capabilities (see "IDEA.md Is the WHAT, AI.md Is the HOW" and "IDEA.md Alignment (WHAT vs HOW)")
 
 ## Mandatory Compliance Schedule
 
@@ -5252,7 +5252,7 @@ curl -q -LSsf https://YOUR_SERVER/server/healthz
 
 **{fqdn} - Embedded Code URLs**
 
-For code that runs in the application, NEVER use bare `/path` where an ABSOLUTE URL is needed (emails, notifications, JSON fields, redirects, Swagger, `security.txt`, canonical and `og:*` tags, links shown as text). Always build a full absolute URL via `build_url()` there (request-aware, reads reverse-proxy headers — PART 8 → "build_url"). Same-origin links, form actions and asset URLs inside a rendered HTML page are the one exception: they are ORIGIN-RELATIVE paths produced by the `path()` template helper (`{baseurl}` + path, where `{baseurl}` is the detected or configured prefix, empty for `/`), so they stay correct on the clearnet, `.onion` and `.i2p` origins and behind a reverse-proxy prefix. Examples in this spec write `href="/server/x"` as shorthand for `{{ path("/server/x") }}` when `{baseurl}` is `/`.
+For code that runs in the application, NEVER use bare `/path` where an ABSOLUTE URL is needed (emails, notifications, JSON fields, redirects, Swagger, `security.txt`, canonical and `og:*` tags, links shown as text). Always build a full absolute URL via `build_url()` there (request-aware, reads reverse-proxy headers — PART 8 → "Smart FQDN Detection (Live Reload)"). Same-origin links, form actions and asset URLs inside a rendered HTML page are the one exception: they are ORIGIN-RELATIVE paths produced by the `path()` template helper (`{baseurl}` + path, where `{baseurl}` is the detected or configured prefix, empty for `/`), so they stay correct on the clearnet, `.onion` and `.i2p` origins and behind a reverse-proxy prefix. Examples in this spec write `href="/server/x"` as shorthand for `{{ path("/server/x") }}` when `{baseurl}` is `/`.
 
 | Context | ❌ Wrong | ✅ Correct |
 |---------|----------|------------|
@@ -5284,7 +5284,7 @@ let link = format!("https://{}/api/{}/items/{}", cfg.fqdn, api_version, item_id)
 // ❌ WRONG — proxy-blind helper; physically cannot read X-Forwarded-* headers
 // See PART 8 → build_url / URL Variable Resolution for the full request-aware implementation.
 
-// ✅ CORRECT — request-aware; reverse-proxy headers first (PART 8 → "build_url")
+// ✅ CORRECT — request-aware; reverse-proxy headers first (PART 8 → "Smart FQDN Detection (Live Reload)")
 let link = build_url(req.headers(), &format!("/api/{}/items/{}", api_version, item_id));
 ```
 
@@ -7555,7 +7555,7 @@ This applies to:
 - Empty string or unset → use default value
 - **Never hardcode a boolean:** every boolean that is read (configuration, environment, flag, form field, cookie, query, prompt reply) goes through these truthy/falsey words; never compare it with a literal `yes`, `no`, `1`, `0`, `true`, `false` or `on`.
 - **`ask` is neither truthy nor falsey:** it means ask the user. A setting that offers `ask` beside the boolean words prompts, and the reply is parsed with these words; an empty reply takes the prompt's default and any other unrecognized reply asks again. Where nobody can be asked (no TTY, a service, a non-interactive run) the prompt's default applies. On a setting that does not offer it, `ask` is an invalid value.
-- Invalid value → depends on the input class. CONFIGURATION input (config files, environment variables, flags that configure the server) never errors: `ParseBoolOrDefault` warns once and ignores that layer's value, so the next lower layer applies (the built-in default last) and startup never stops (PART 5 "Invalid → default"). REQUEST input (API query parameters, form fields, JSON body fields) is an error: `ParseBool` returns it and the handler answers a validation error (`422`), never a silent default
+- Invalid value → depends on the input class. CONFIGURATION input (config files, environment variables, flags that configure the server) never errors: `ParseBoolOrDefault` warns once and ignores that layer's value, so the next lower layer applies (the built-in default last) and startup never stops (PART 12 "Invalid → default"). REQUEST input (API query parameters, form fields, JSON body fields) is an error: `ParseBool` returns it and the handler answers a validation error (`422`), never a silent default
 
 **Blood Implementation (`src/config/bool.blood`):**
 
@@ -8405,7 +8405,7 @@ These values are constants in code, never settings. A key of this name in a conf
 - **Handling what an operator writes today is not a migration.** Moving a credential written in `server.yml` or a drop-in (a URL token included) into `secrets.yml`, and encrypting a credential written in plain text, are current features that run at every version ("Secrets File").
 - The title line of this specification ends with its version, `{major}.{minor}.{%Y%m%d%H%M}`.
 - The **reset cutoff** is `202612311211`. It moves only when a change to this specification alters a setting or the database schema. This specification's cutoff is never later than the timestamp of its title line, so an install made from this version is never below it; a project's `reset_cutoff` may be later, a future time included.
-- At first run the server records the title line's `%Y%m%d%H%M` as `server.spec_version` in `server.yml` and in the `server_state` table of `server.db` (`srv_server_state` in a remote database). The value is the build constant `{PROJECT_NAME}_SPEC_VERSION`, and a test fails when it disagrees with the title line of `AI.md`. The value actually written is the later of it and a `reset_cutoff` of `SPEC.md` that has been reached. A first run is a start that finds neither a record nor a database; it writes the record whether or not `app_reset` is on. An install that already exists gets a record written only by a reset, so with the reset off a missing or older record stays as it is and a later enabled reset still finds it.
+- At first run the server records the title line's `%Y%m%d%H%M` as `server.spec_version` in `server.yml` and in the `server_state` table of `server.db` (`srv_server_state` in a remote database). The value is the build constant `{PROJECT_NAME}_SPEC_VERSION`, and a test fails when it disagrees with the title line of `AI.md`. The value actually written is the later of it and a `reset_cutoff` of `SPEC.md` that has been reached; like every use of that line, it counts only while `app_reset` is truthy. A first run is a start that finds neither a record nor a database; it writes the record whether or not `app_reset` is on. An install that already exists gets a record written only by a reset, so with the reset off a missing or older record stays as it is and a later enabled reset still finds it.
 - **The reset is off unless `SPEC.md` turns it on (NON-NEGOTIABLE).** These rules delete data, so they apply to a project only when its `SPEC.md` holds this override, and never otherwise:
 
   ```markdown
@@ -8510,7 +8510,7 @@ These values are constants in code, never settings. A key of this name in a conf
 | **Query options** | Driver options in the query (`sslmode`, `database`, `encrypt`, `tls`, ...) are read and passed to the driver; the TLS ones are mapped as in "TLS" below. An option in the URL wins over the matching separate field. Exception, libSQL: its driver accepts NO query option in the URL (it refuses `tls`, the token names and every parameter it does not know), so a libSQL URL is used without a query: a token in it (`authToken`, `auth_token`, `jwt`) is moved to the `token` key ("libSQL token in a URL"), and any other parameter is removed from the saved URL with one warning that names it |
 | **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value), or a native string with a `Password`/`password` key, is a secret: it lives in `secrets.yml` under the same key (`db.url`, `db.cache.url`) and the server moves it there from `server.yml` or a drop-in at the next start ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
 | **Never shown** | Logs, `--maintenance config show` output and error messages show only the redacted form `scheme://user:********@host:port/name?authToken=********` (a native string: its `Password=********`/`password=********`). The full URL is never logged, never returned by an API and never part of a health response (PART 11) |
-| **Backup** | A backup holds the URL (and so its credential) through `secrets.yml` and `server.yml`, and the TLS files named by the six file keys, even without `--include-ssl` (PART 22 → "Backup Contents"). The seeded connection is saved at first run, so it is part of every later backup |
+| **Backup** | A backup holds the URL (and so its credential) through `secrets.yml` and `server.yml`, and the TLS files named by the six file keys, even without `--include-ssl` (PART 21 → "Backup Contents"). The seeded connection is saved at first run, so it is part of every later backup |
 | **References** | `${NAME}` and `${NAME:-default}` inside any string value are replaced from the environment after the files are merged and are never written back. `url: ${DATABASE_URL}` therefore keeps the URL tied to the environment on every start, which `DATABASE_URL` alone does not do (it is init-only, read on the first run only). An unset name without a default becomes an empty string. A reference is read at every load, so it keeps a value tied to the environment |
 
 **Accepted forms** (placeholders in braces; replace them with the real values, typed as they are):
@@ -10094,7 +10094,7 @@ impl DisplayEnv {
         if self.terminal_type == "dumb" {
             return DisplayMode::Cli;
         }
-        // The environment allows a GUI: a client built without GUI support maps this result (PART 33 "Display Environment Detection (CLI-Specific)")
+        // The environment allows a GUI: a client built without GUI support maps this result (PART 32 "Display Environment Detection (CLI-Specific)")
         if self.has_display && !self.is_ssh && !self.is_mosh {
             return DisplayMode::Gui;
         }
@@ -10696,7 +10696,7 @@ terminal:
   emoji: false
 ```
 
-**Note:** For disabling ANSI color and terminal-control sequences, use `NO_COLOR` or `TERM=dumb`; only `--color=on` may restore color under `TERM=dumb`, and nothing restores it under `NO_COLOR`. See PART 7 "TERM=dumb Handling".
+**Note:** For disabling ANSI color and terminal-control sequences, use `NO_COLOR` or `TERM=dumb`; only `--color=on` may restore color under `TERM=dumb`, and nothing restores it under `NO_COLOR`. See PART 8 "NO_COLOR Support".
 
 **Testing:**
 ```bash
@@ -12136,7 +12136,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log(target_type, target_id)
 -- ----------------------------------------------------------------------------
 -- Scheduler (background task tracking)
 -- ----------------------------------------------------------------------------
--- SQLite names; in a remote database the same tables are srv_scheduler_tasks and srv_scheduler_history (PART 10 "Table names")
+-- SQLite names; in a remote database the same tables are srv_scheduler_tasks and srv_scheduler_history (PART 5 "Table names")
 CREATE TABLE IF NOT EXISTS scheduler_tasks (
     -- Task name: "backup_daily", "backup_hourly", "geoip_update", "cleanup"
     id          TEXT PRIMARY KEY,
@@ -13456,7 +13456,7 @@ use publicsuffix::{List, Psl, Type};
 // The Mozilla Public Suffix List, committed next to this file (public_suffix_list.dat, refreshed from
 // https://publicsuffix.org/list/public_suffix_list.dat by the release script) and embedded at build time:
 // the package fetches nothing, so validation works offline and in the single executable.
-static PUBLIC_SUFFIX_DATA: &[u8] = Blood-supported asset inclusion;
+// PUBLIC_SUFFIX_DATA is the list's bytes from the generated asset module (see "Embedded Assets")
 
 fn public_suffix_list() -> &'static List {
     static LIST: OnceLock<List> = OnceLock::new();
@@ -19313,7 +19313,7 @@ pub struct StatsInfo {
 |------|-----------|--------|
 | **GeoIP** | `geoip_{database}` (e.g. `geoip_country`, `geoip_city_ipv4`, `geoip_city_ipv6`, `geoip_asn`); City IPv4 and IPv6 are separate checks | One check per GeoIP database file the app loads |
 | **Blocklists** | `blocklist_{id}` | One check per blocklist (IP, domain, user-agent, ...) the app loads or fetches |
-| **Data files** | `data_{id}` | One check per data set (a structured data file, or a directory of many files such as `man/`) — both embedded files (`src/data`, embedded via `verified Blood embedding or explicit runtime asset packaging`) and external files (downloaded, updated, or operator-supplied) |
+| **Data files** | `data_{id}` | One check per data set (a structured data file, or a directory of many files such as `man/`) — both embedded files (`src/data`, embedded through `src/gen/assets.blood` ("Embedded Assets")) and external files (downloaded, updated, or operator-supplied) |
 | **Other dependencies** | `{kind}_{id}` | Anything else the app loads and cannot run correctly without (certificates, lookup tables, rule sets, templates fetched at runtime). The vulnerability databases are this kind: `cve_nvd` and `trivy_db`, never `data_{id}` |
 
 | Rule | Detail |
@@ -21137,7 +21137,7 @@ fn render_no_js_html(data: &impl data::Serialize) -> String {
 | **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision, or a removal that would leave an empty name, keeps the verb (an operationId of just `get` is the field `get`). **Health exception:** every public health read (`/healthz`, `/api/{api_version}/server/healthz` and their aliases, whatever their operationIds) is the ONE `health` field, whose result is the bare health payload of `GET /api/{api_version}/server/healthz` (the health response has no `{ "ok", "data" }` envelope, so nothing is unwrapped) with `checks` and `stats` as the entry lists described above; no other field is derived from a health route. **State-changing GET exception:** the sanctioned GETs that write the visitor's preference cookies (`GET /server/preferences/sync/import` and its API mirror) are never fields, because a GraphQL query never mutates. **Personalized read exception:** a GET whose result depends on the requesting visitor's own cookies (`GET /server/preferences`, `GET /server/preferences/sync` and their API mirrors) is never a field, because GraphQL carries public data only and its responses are cached as `public`. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase; a map whose keys are data rather than a fixed schema, OpenAPI `additionalProperties`, is a list of `{ key, value }` entries in key order, `key: String!` and `value` typed from the map's value schema, the same pattern as the health `checks` and `stats` lists; no JSON scalar is used). **Scalars:** an OpenAPI `integer` of format `int64` or `uint64` is the output-only custom scalar `Int64` or `UInt64`, serialized as a JSON number (a 32-bit GraphQL `Int` would overflow); `int32` and an unformatted integer are `Int`; `number` is `Float`. **Open or mixed schemas:** an OpenAPI schema of `any`, free-form `object` or a heterogeneous array is never exposed through a JSON scalar: the response is normalized to one fixed OpenAPI model first, and a `oneOf` of object schemas that the document declares with a discriminator becomes a GraphQL union; a read whose result stays arbitrary JSON is a `Document` row, not a field. The `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here (a template read that matches one of the reasons below, such as `GET /server/contact`, or the OpenAPI JSON, is not a field); each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth, `Internal`, `Authenticated` (an owner, operator or token-gated read, which GraphQL never carries), `Transport` (the GraphQL endpoint's own GET route, which is the transport itself and has no field) `Cookie write` (a sanctioned GET that writes preference cookies) `Personalized` (a read whose result depends on the visitor's own cookies) `Redirect` (a GET whose only documented response is a `3xx` redirect, a project route that only redirects; the trailing-slash `/api/{api_version}/` is not a route at all, PART 16 normalization answers it, and `GET /api/{api_version}` itself returns data and IS a field), `Document` (an API description document, the OpenAPI JSON and the GraphQL schema, whose content is a schema of arbitrary JSON rather than typed data), `Compatibility` (a third-party compatibility path, whose body is the other service's native format) or `Stateful` (a read that issues a one-use value such as a form token or a CAPTCHA challenge, which is never cacheable as `public`, for example `GET /server/contact`)). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
-| **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets packaged for runtime; never edit them by hand |
+| **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded in the binary; never edit them by hand |
 | **Build-time generation** | Every build, test, and provider workflow generates candidates under `$PROJECT_TMP_DIR/runs/{run-id}/generated-api/` and compares them with the committed snapshots using `cmp`; drift fails the check without modifying the checkout |
 | **Optional routes** | The embedded build-time spec is the full SUPERSET of routes, and every route that depends on a flag or a setting (the root aliases, optional well-known files, optional features) carries `x-mounted-when` naming its condition (for example the setting that enables the feature); a PAGE-class root alias (`/healthz`) is in no OpenAPI document, so it declares its condition through the route inventory instead, exactly as "Template route inventory" defines: it takes the `x-mounted-when` of the versioned API route it aliases, or the condition its own inventory row names; INTERNAL routes (metrics, `/debug/*`, the local-CLI control routes) are never in the OpenAPI document, embedded or served. At startup the server derives the SERVED spec from the embedded one by removing every operation whose condition is false for this run and every operation marked `x-listed: false` (an operator-only or `service` API route: the embedded superset keeps it so the drift test compares every API route, and no public document or Swagger UI lists it), so the spec a client reads always matches the routes that are actually mounted. The drift test compares the superset with the route table |
 | **JSON only** | OpenAPI spec uses JSON format only (NO YAML) |
@@ -24622,7 +24622,7 @@ The `.btn-sm`, `.btn-lg`, `.btn-xl` sizes, the busy state and the print and forc
 - Theme cycling and language choice: a form POST sets the cookie and the server renders the class. JavaScript never writes the cookie or `localStorage` and never reads `matchMedia`; its only part is the optional in-place enhancement of that same POST, which also recomputes the next mode from the live class (the "Theme switch without a reload" row).
 - Loading translations: strings reach the page rendered, or as `data-*` attributes of the element that needs them.
 - Building markup with `innerHTML`, template literals or string concatenation: render on the server, or clone a `<template>` element and set `textContent`.
-- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. Only two pages refresh on a timer: the Logs page while its auto-refresh link is on (PART 17; a meta refresh the same link stops) and `/server/healthz`, where its accessible, pausable 30-second refresh is defined by PART 15 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
+- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. Only two pages refresh on a timer: the Logs page while its auto-refresh link is on (PART 17; a meta refresh the same link stops) and `/server/healthz`, where its accessible, pausable 30-second refresh is defined by PART 13 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
 - Form validation that HTML does (`required`, `pattern`, `min`, `max`, `type`, `:user-invalid`), accordions (`<details name>`), tabs (`:target`), tooltips and menus (`popover`, `:focus-within`), sticky and scroll effects (`position: sticky`, `scroll-snap`), counters (`counter-reset`), smooth scrolling, dark mode (`prefers-color-scheme`, `light-dark()`), parent styling from a child state (`:has()`).
 
 **Budget.** The shared features above total at most 600 lines; the whole `app.js` is at most 1,500 non-blank, non-comment lines. The lint counts them and fails above that. Each scoped file has its own budget of at most 300 non-blank, non-comment lines ("Scoped JavaScript files"). Over a budget means a feature on the "Never" list is in the file: move it, do not raise the number. The "Never in JavaScript" list applies to every JavaScript file of the project, scoped files included.
@@ -25475,8 +25475,8 @@ This rule governs the entire spec — it is not restricted to buttons, not restr
 | Template engine | Askama templates (`askama` package) |
 | CSS | Custom properties + BEM |
 | JavaScript | Vanilla ES modules (no bundler required) |
-| Static files | `Blood HTTP middleware::services::ServeDir` |
-| Embedded assets | `verified Blood embedding or explicit runtime asset packaging` |
+| Static files | Served from the embedded assets ("Embedded Assets") |
+| Embedded assets | `src/gen/assets.blood` |
 | JSON | `serde_json` |
 | HTTP client | `Blood HTTP client` |
 | HTML sanitizer | `ammonia` |
@@ -28358,7 +28358,7 @@ pub async fn recover_middleware(request: Request, next: Next) -> Response {
 // themed error template itself fails to render, or a panic is recovered
 // here. It MUST NOT depend on the template engine, theme system, or any
 // state that could itself panic or fail — plain strings only.
-// It is the ONE page exempt from the shared page shell and chrome (PART 16 "Same chrome everywhere"):
+// It is the ONE page exempt from the shared page shell and chrome (PART 16 "Page Shell, Hubs and Uniformity"):
 // a constant with no header, footer, consent banner or theme, and no translation lookup (its text is fixed English, `http.StatusText` and "Home", because it runs when the template and i18n machinery itself failed), used only when the themed page cannot be
 // rendered. It is still valid HTML: a doctype, a title, one main and one h1, and a link home.
 fn render_fallback_error(status: StatusCode, wants_json: bool) -> Response {
@@ -29233,20 +29233,7 @@ src/server/templates/components/
 
 **Embedding Templates :**
 
-All templates and static assets MUST be packaged with the application. Use embedding only when the selected Blood compiler documents and verifies it; otherwise install explicit runtime assets:
-
-```text
-use rust_embed::BloodEmbed;
-
-#[derive(BloodEmbed)]
-#[folder = "src/server/templates/"]
-#[include = "*.html"]
-struct TemplateAssets;
-
-#[derive(BloodEmbed)]
-#[folder = "src/server/static/"]
-struct StaticAssets;
-```
+All templates and static assets MUST be embedded in the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets").
 
 Askama compiles every template into the binary at build time — each page/layout is a Blood struct deriving `Template`, and template variables/paths are type-checked at compile time (no runtime template loading):
 
@@ -29289,7 +29276,7 @@ pub struct IndexPage {
 
 ### Embedded vs External Assets
 
-| Type | Verified Embedded Asset | External or Packaged Runtime Asset |
+| Type | Embedded Asset | Downloaded or Created at Run Time |
 |------|-------------------|----------------------|
 | Templates (`.html`) | YES | NO |
 | CSS files | YES | NO |
@@ -29431,7 +29418,7 @@ pub struct IndexPage {
 | Swagger theming | `src/swagger/theme.blood` | Swagger UI theme application |
 | GraphQL theming | `src/graphql/theme.blood` | GraphiQL theme application |
 | WebUI theming | `templates/` | HTML template theme classes |
-| CSS variables | `static/css/common.css`, in its `:root {}` block (packaged through verified Blood embedding or installed as runtime assets) | Runtime CSS variable declarations: shared role values mirror the authoritative Blood palette; page-only web role values are owned here. Never copy variables into templates; there is no separate `variables.css` |
+| CSS variables | `static/css/common.css`, in its `:root {}` block (embedded in the binary) | Runtime CSS variable declarations: shared role values mirror the authoritative Blood palette; page-only web role values are owned here. Never copy variables into templates; there is no separate `variables.css` |
 | **TUI theming** | `src/client/tui/styles.blood` | Blood TUI package styles from palette |
 | **CLI colors** | `src/client/cli/output.blood` | ANSI colors from palette |
 | **GUI theming** | `src/client/gui/theme.blood` | Native widget theming |
@@ -29695,7 +29682,7 @@ seo:
 | **Defaults** | No branding key set means the built-in defaults (the title is `{project_name}`); the first run seeds only `APPLICATION_NAME` and `APPLICATION_TAGLINE` when they are set (init-only) |
 | **Writes** | Only the operator writes these keys (API projects have no admin panel); the file watcher applies a change |
 | **Images** | `logo`, `favicon` and `seo.opengraph.image` take an `https://` URL, a `data:` URI or a file name in `{data_dir}/assets/` ("Image Files"); empty means the packaged default |
-| **SEO tags** | `{canonical_url}` is `seo.canonical_url` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 5 → "Invalid → default") |
+| **SEO tags** | `{canonical_url}` is `seo.canonical_url` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 12 → "Invalid → default") |
 | **Accent** | `branding.accent` is a 6-digit hex color (`#RRGGBB`), the base of `--color-primary` (links, buttons, focus ring) and of its `--color-primary-bg` tint. No single color reaches 4.5:1 against both a dark and a light background, so the server derives one color per theme: the base itself when it already reaches 4.5:1 against that theme's `--color-bg` (`#282a36` dark, `#ffffff` light), otherwise the same hue and saturation with the lightness moved (up on dark, down on light) in 1% steps until it does. `--color-primary-bg` is that color at 15% alpha (dark) or 12% (light). A value that is not valid hex is ignored, the built-in color is used, and one warning names the key. A valid accent causes the server to include its derived variables in `/static/css/runtime.css`, the one generated runtime stylesheet (layer `tokens`, linked right after `common.css`, never inline), with the dark default (`:root`), `html.theme-light` and `html.theme-auto` variables. The file is ALWAYS generated and linked, because it also carries the toast durations (`--toast-duration`, `--toast-duration-warning`); with no valid accent it simply has no accent rules. |
 
 ### Page Content (`branding.content`)
@@ -29929,12 +29916,7 @@ seo:
 | `/favicon.ico` | Browser favicon | Packaged default, customizable |
 | `/.well-known/*` | Standards/discovery/verification endpoints only | Mix of dynamic, config-backed, embedded, or feature-gated |
 
-Serve static assets with `Blood HTTP middleware::services::ServeDir` (over the embedded FS):
-
-```text
-use tower_http::services::ServeDir;
-router.nest_service("/static", ServeDir::new("static"))
-```
+Static assets are served from the embedded assets ("Embedded Assets").
 
 ### Sitemap.xml
 
@@ -32212,7 +32194,7 @@ Email templates allow operators to customize ALL notification messages (system a
 
 | Type | Location |
 |------|----------|
-| Default templates | Packaged runtime defaults from `src/server/template/email/` |
+| Default templates | Embedded defaults from `src/server/template/email/` |
 | Custom templates | `{config_dir}/template/email/` |
 
 **Behavior:**
@@ -33105,7 +33087,7 @@ Every project MUST include these scheduled tasks:
 |------|----------|
 | **Mode-bound tasks** | Any task for a feature that is off (`tor_health` without Tor, `i2p_health` without I2P) is NOT registered: it never runs and never logs. GeoIP support and lookup are always active. The `geoip_update` task may be disabled to stop scheduled database refreshes only; the existing database remains in use and health reports staleness normally. |
 | **Run logging** | A successful run is logged at DEBUG; a failed run at WARN (ERROR when its retries are exhausted; the dataset tasks `geoip_update`, `blocklist_update` and `cve_update` stay at WARN for their first two consecutive failed scheduled runs). A task that runs more often than every 5 minutes (`notification_queue`, project pollers) never logs success above DEBUG. Startup logs ONE INFO line listing the registered tasks |
-| **Timezone** | Use a Blood-supported IANA timezone implementation when documented. If timezone data must ship separately, package it as an explicit runtime asset; do not claim it is embedded unless the build verifies that. Unknown zones produce one warning and use the configured default; an unusable default falls back to UTC. |
+| **Timezone** | Use a Blood-supported IANA timezone implementation when documented. Timezone data the implementation needs is embedded like any other asset ("Embedded Assets"). Unknown zones produce one warning and use the configured default; an unusable default falls back to UTC. |
 | **DST** | Cron expressions are evaluated in that timezone. A local time that does not exist (the spring-forward gap) runs once at the first valid instant after the gap; a local time that occurs twice (the autumn overlap) runs once, at its first occurrence. `@every` and UTC schedules are unaffected |
 | **Task deadline** | Every run has a deadline, the SMALLER of `1h` and half the gap between the task's runs (never below 10 seconds): `tor_health` and `i2p_health` (every 10 minutes) get 5 minutes, `health_probe` (every 30 seconds) 15 seconds, `token_cleanup` (every 15 minutes) 7 minutes 30 seconds; a daily or weekly task such as a backup or a dataset refresh keeps `1h`, and a project task that needs longer declares its deadline in IDEA.md `## Business logic` (a project-defined value, never a key). When the deadline passes, the run's context is cancelled, the run is recorded `failed` with the error `task exceeded its {timeout} deadline` (the deadline in force), and the lock is released at once (the lease only covers a node that died). A task never waits longer than its own interval, so a task that hangs cannot hide for an hour A retry is a new run with its own deadline, and the delay before it is outside every run's deadline |
 | **Calls inside a task** | Every network, process and database call a task makes takes the run's context AND has its own timeout shorter than the deadline (a dial, a probe and a health request at most 30 seconds each; a restart waits for its readiness check for at most the bootstrap time of its service; `tor_health` and `i2p_health` ask the service manager for the restart and return, and never wait for the manager's own restart backoff). A task that ends only because its deadline passed has a missing call timeout: that is a defect of the task, not of the deadline |
@@ -33426,7 +33408,7 @@ Task activity is logged to log files only — the scheduler NEVER prints to the 
 
 **ALL server-capable projects MUST have built-in GeoIP support using sapics/ip-location-db.**
 
-GeoIP is always active and has no enabled/disabled setting. Its databases are never available through verified embedding or packaged runtime files; they are downloaded on first run and maintained by the built-in scheduler (PART 18). The request country-blocking lists and per-country content restrictions are empty by default, so every country is allowed and no content is restricted. Each content restriction key is `{resource_type}:{canonical_id}` for a project-defined, durable, user-addressable public content record with its own canonical public route; resource types are lowercase registered types, and IDs are immutable primary keys. Transient search results, private or personal records, accounts, admin records, infrastructure and derived records are excluded; URLs, titles and mutable slugs are never IDs. If a project declares no eligible public content resource, `content_restrictions` stays empty and the project adds no synthetic content records or routes for GeoIP.
+GeoIP is always active and has no enabled/disabled setting. Its databases are never embedded; they are downloaded on first run and maintained by the built-in scheduler (PART 18). The request country-blocking lists and per-country content restrictions are empty by default, so every country is allowed and no content is restricted. Each content restriction key is `{resource_type}:{canonical_id}` for a project-defined, durable, user-addressable public content record with its own canonical public route; resource types are lowercase registered types, and IDs are immutable primary keys. Transient search results, private or personal records, accounts, admin records, infrastructure and derived records are excluded; URLs, titles and mutable slugs are never IDs. If a project declares no eligible public content resource, `content_restrictions` stays empty and the project adds no synthetic content records or routes for GeoIP.
 
 ## GeoIP Is a Risk Signal — Never the Sole Access Gate (NON-NEGOTIABLE)
 
@@ -36921,7 +36903,7 @@ The generated OpenRC script sets `HOME` to the resolved `{data_dir}` for the ser
 ```sh
 #!/sbin/openrc-run
 # Service identity comes from {internal_name} so config_dir/data_dir paths stay
-# stable across binary renames (see PART 0 → "Why `{internal_name}` exists separately from `{project_name}`").
+# stable across binary renames (see "Why a separate `{internal_name}`").
 
 name="{internal_name}"
 description="{app_name}"
@@ -45834,7 +45816,7 @@ make test
 
 | Rule | Detail |
 |------|--------|
-| **Supported = has a complete locale file** | A language is supported if and only if a locale file whose message keys exactly match `en.json` (plural messages by key, categories per "Plural key parity") is available through verified embedding or packaged runtime files (the build-time key check applies to it). No locale file = not supported, anywhere |
+| **Supported = has a complete locale file** | A language is supported if and only if a locale file whose message keys exactly match `en.json` (plural messages by key, categories per "Plural key parity") is embedded in the binary (the build-time key check applies to it). No locale file = not supported, anywhere |
 | **One registry** | The supported set comes from ONE registry (code, native name, direction, CLDR plural categories) that is checked at build time against the embedded locale files: registry entries, locale files and the runtime default list MUST be the same set. No separate hardcoded language list in config defaults, the language selector, `Accept-Language` matching or `isSupported` |
 | **Defaults** | The runtime default enabled languages are the required minimum six plus every extra locale the project embeds and registers (step 3 adds it to the default of `i18n.available_languages`); "configured" means enabled, so a locale that is embedded but not listed is not offered; an operator may narrow the list but never below the six |
 | **Documentation** | README, `--help` and the language selector list only supported languages, derived from or verified against the registry; the stated count MUST equal the number of locale files. Claiming a language with no locale file (for example a README listing Korean without `ko.json`) is a defect |
@@ -45929,7 +45911,7 @@ pub async fn language_middleware(
 
 ### Translation File Format
 
-**Location:** `src/common/i18n/locales/{lang}.json` (embedded in all binaries via verified embedding when supported or explicit runtime assets)
+**Location:** `src/common/i18n/locales/{lang}.json` (embedded in all binaries through `src/gen/assets.blood` ("Embedded Assets"))
 
 **Every key in `en.json` MUST exist in all other language files.** Build-time validation enforces this. **Every message key that a rule, a code example or a template of this specification names (`errors.bad_request` in the middleware examples, `health.check.{key}`, `health.check_kind.{kind}`, `health.degraded_reasons.{reason}`) is part of the shipped `en.json` and of every other locale file**; the Spanish file below shows the common `errors.*` keys, it is not the complete list, and a key an example uses that `en.json` lacks fails the build-time validation.
 
@@ -45939,15 +45921,7 @@ pub async fn language_middleware(
 
 **ALL binaries (server, CLI) embed the SAME translation files.** Translations are a shared `src/common/i18n` module — not duplicated, not subsetted.
 
-```text
-// src/common/i18n.blood
-use rust_embed::BloodEmbed;
-
-// Embeds src/common/i18n/locales/*.json (path is relative to this module)
-#[derive(BloodEmbed)]
-#[folder = "src/common/i18n/locales/"]
-pub struct LocaleFS;
-```
+The build writes every file of `src/common/i18n/locales/` into the generated module `src/gen/assets.blood` ("Embedded Assets"), and every binary reads its translations from it.
 
 | Rule | Description |
 |------|-------------|
@@ -45955,7 +45929,7 @@ pub struct LocaleFS;
 | **All binaries embed all locales** | Server and CLI both import `common/i18n` and get the same translations |
 | **Same supported languages** | If the server supports `es`, the CLI also supports `es` — no partial support |
 | **Same translation keys** | All binaries use the same key namespace — CLI help text and server errors all in one file per language |
-| **Locale files use embedded data only when supported; otherwise packaged runtime assets are allowed** | Translations are loaded through verified embedding when available or from explicitly installed runtime files |
+| **Locale files are embedded** | Translations are loaded from the embedded assets, never from installed files |
 | **WebUI strings** | The server renders every string into the page, or into a `data-*` attribute of the element that needs it; no JavaScript loader and no `/locales/{lang}.json` route ("Never in JavaScript") |
 
 ```json
@@ -46786,7 +46760,7 @@ LANG=es_ES.UTF-8 {project_name}-cli --help
 3. Register the language: add it to the language registry (code, native name, direction, CLDR plural categories) and to `i18n.available_languages`
 4. Language automatically appears in the language selector (WebUI) and `--lang` flag (CLI)
 5. Run `make test` (or the raw Docker command below) to verify all keys are present
-6. Rebuild ALL binaries — server and CLI both get the new language via `verified Blood embedding or explicit runtime asset packaging`
+6. Rebuild ALL binaries — server and CLI both get the new language through `src/gen/assets.blood` ("Embedded Assets")
 7. Update the project's README language list and `docs/translating.md` credits (the count MUST equal the number of locale files)
 
 ### Translating (Guide for Translators)
@@ -50000,7 +49974,7 @@ display:
 |--------------|----------|
 | `auto` (default) | Detect in priority order: GUI if a display is available (and GUI support is built in), else TUI if an interactive terminal, else error |
 | `gui` | Force GUI mode (reports `gui_unavailable` and exits if no display is available or the GUI is not built into the binary — never degrades to TUI) |
-| `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 7 "TERM=dumb Handling"; never degrades to CLI output) |
+| `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 8 "NO_COLOR Support"; never degrades to CLI output) |
 
 **Why config override exists:**
 - User prefers TUI even when GUI available (power users)
@@ -50442,6 +50416,8 @@ pub async fn ensure_configured() -> Result<()> {
 ### GUI Mode Requirements
 
 **When GUI mode is available, use NATIVE platform toolkit. No Electron, no web views.**
+
+**GUI build separation (REQUIRED).** A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build. The default client `{project_name}-cli-{os}-{arch}` is static, offers CLI and TUI, and reports `gui_unavailable` for an explicitly forced GUI mode, never degrading. The GUI is a separate, OPTIONAL artifact `{project_name}-cli-gui-{os}-{arch}`, built from the `client.gui` entry for Linux, macOS and Windows only, never BSD; it is documented as dynamically linked, its package lists the platform libraries it needs, and an update never replaces one artifact with the other.
 
 | Platform | Toolkit | Notes |
 |----------|---------|-------|
@@ -53074,7 +53050,7 @@ Is your target user comfortable in a terminal?
 2. `## Project variables` — `key: value` lines that provide the canonical values AI.md resolves for `project_name`, `project_org`, `internal_name`, etc.
 3. `## Business logic` — the seven required subsections (scope and non-goals, roles, data model and sensitivity, trust boundaries, threat model, security decisions, API routes): WHAT, not HOW
 
-**See PART 0 → "IDEA.md Required Layout" for the authoritative rules: variable-key naming, the stable `internal_name` rule, the missing-value setup flow, and the migration procedure for legacy free-form IDEA.md files.**
+**See "IDEA.md Required Layout" for the authoritative rules: variable-key naming, the stable `internal_name` rule, the missing-value setup flow, and the migration procedure for legacy free-form IDEA.md files.**
 
 ---
 
@@ -53158,7 +53134,7 @@ maintainer_email: {maintainer_email — or empty; used only if set}
 
 - Routes appear only under `### API routes` (API routes) and `### Page routes` (server-rendered pages and form actions), and only the routes the project defines beyond the template's own (AI.md PART 14 defines the template routes); everywhere else describe the behavior ("Get random joke"), not the path.
 - The data model is described in words (entities, fields, sensitivity and product ownership), never as DDL or schema code. Physical table names, table ownership and placement in `users.db`/`server.db`, SQL schemas, and migrations are implementation contracts documented in `SPEC.md`; `IDEA.md` never specifies them. If a project needs a placement exception, its SPEC.md identifies the owning entity, user-owned or project-wide scope, database file/prefix, and export, deletion and backup boundary; otherwise PART 10 rules determine placement.
-- The examples below are condensed: they omit some of the required `## Business logic` subsections for brevity, and a real IDEA.md MUST contain all seven (PART 0 → "IDEA.md Required Layout").
+- The examples below are condensed: they omit some of the required `## Business logic` subsections for brevity, and a real IDEA.md MUST contain all seven ("IDEA.md Required Layout").
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTS 0–32 define HOW.
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (database → PART 10, security → PART 11, scheduler → PART 18, etc.).
 
@@ -53594,7 +53570,7 @@ make docker
 
 **PART 7: Binary Requirements**
 - [ ] single executable, no exceptions
-- [ ] Single executable with all required assets packaged; use embedding only when verified
+- [ ] Single executable with every asset embedded (`src/gen/assets.blood` ("Embedded Assets"))
 - [ ] No external runtime dependencies beyond the documented overlay daemons (`tor`, `i2pd`: used only when present, the server runs without them)
 - [ ] Builds for declared Blood targets (Linux x64 and arm64, plus verified optional Blood targets)
 - [ ] Binary handles ALL initialization (no setup scripts)
@@ -53715,7 +53691,7 @@ make docker
 - [ ] Redirect HTTP to HTTPS option
 
 **PART 16: Web Frontend**
-- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The only timed page refreshes are the Logs page's own auto-refresh (PART 17) and `/server/healthz` under PART 15 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
+- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The only timed page refreshes are the Logs page's own auto-refresh (PART 17) and `/server/healthz` under PART 13 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
 - [ ] Labels and tile captions are at least `min(8rem, 100%)` wide and never break inside a word
 - [ ] On Tor and I2P hosts an external clearnet link in an operator body renders as plain text; relative and same-overlay links stay links
 - [ ] Homepage at `/`
@@ -53882,7 +53858,7 @@ make docker
   - [ ] docs/development.md
   - [ ] docs/translating.md
 - [ ] The documentation builds: `mkdocs build` passes locally, Read the Docs builds when its project exists, and `docs.yml` builds on GitHub; with no docs host configured `docs host not configured` is reported as an owner follow-up
-- [ ] Documentation badge in README.md links to the docs host that answers, else to the repository's `docs/`; omitted only for a private repository with no docs host (PART 29, "Docs Badge - Avoid unknown")
+- [ ] Documentation badge in README.md links to the docs host that answers, else to the repository's `docs/`; omitted only for a private repository with no docs host (PART 1, "Docs Badge - Avoid unknown")
 
 **PART 30: I18N & A11Y**
 - [ ] Internationalization framework (if applicable)
@@ -54498,7 +54474,7 @@ make docker
 ### Binary Parity
 
 - [ ] `src/common/i18n/` package is imported by server and CLI
-- [ ] Locale files embedded into every binary via verified embedding when supported or explicit runtime assets
+- [ ] Locale files embedded into every binary (`src/gen/assets.blood` ("Embedded Assets"))
 - [ ] Server and CLI support the SAME set of languages
 - [ ] `--lang` flag works on all binaries (server, CLI)
 - [ ] `LANG` / `LC_ALL` env var detection works on all binaries

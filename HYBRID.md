@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311254
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311323
 
 ## Blood Platform Status
 
@@ -431,8 +431,7 @@ package manifests, Rust toolchain files, `build.rs`, Rust module trees or Cargo 
 ### Single Executable and Linkage
 
 Build a Blood executable from its declared package entry. Verify each artifact
-for its selected target and record any required runtime libraries and external
-assets. Do not promise static linkage where the Blood target guide does not
+for its selected target and record any required runtime libraries. Do not promise static linkage where the Blood target guide does not
 support it.
 
 Linkage and runtime library requirements follow Blood's current target rules. Windows is
@@ -444,10 +443,9 @@ Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests on
 
 ### Runtime Assets
 
-Keep source assets in the project and use a Blood-supported asset mechanism
-only after confirming it against the selected compiler. Rust asset macros and
-packages do not apply to Blood. Use compile-time asset inclusion only when the selected Blood compiler documents it; otherwise ship runtime assets explicitly. If the compiler cannot embed a required asset, install or serve it as a
-separate file and update the product's packaging and runtime requirements.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
+
+Rust asset macros and packages do not apply to Blood.
 
 ### Licensing & Features
 
@@ -1401,7 +1399,7 @@ Use **one shared core layer** with thin adapters for each surface — the GUI/TU
 ```text
 src/
 ├── main.blood                 # entry point — resolves runtime mode (PART 4): GUI/TUI/CLI app, or server daemon
-├── assets.blood                # UI and web assets; package for runtime unless verified Blood embedding is available
+├── assets.blood                # access to the embedded UI and web assets ("Embedded Assets")
 ├── app/                     # shared domain/application logic (used by both the app surfaces and the server)
 ├── config/                  # configuration loading + defaults (server.yml — see PART 5)
 ├── platform/                # OS/platform integration
@@ -1417,7 +1415,7 @@ src/
 └── support/                 # logging, errors, utilities
 ```
 
-(See PART 6 → "Project Layout" for the full repository tree, including `docker/`, `assets/`, `packaging/`, `xtask/`, etc.; see PART 3 for the canonical project structure.)
+(See PART 3 → "Directory Structure" for the full repository tree, including `docker/`, `assets/`, `packaging/`, `xtask/`, etc.; see PART 3 for the canonical project structure.)
 
 **Rules:**
 - Core behavior MUST live in shared modules, not be duplicated across GUI/TUI/CLI or between frontend and backend
@@ -1434,9 +1432,9 @@ structure and runtime behavior are documented there. When IDEA.md declares
 (`src/agent/main.blood`).
 
 A release artifact is one executable for one declared Blood target. Static
-linkage and shipped assets are target-specific capabilities, not global
-assumptions. Verify each artifact and document any runtime libraries or external
-assets that its target needs.
+linkage is a target-specific capability, not a global
+assumption; assets are embedded on every target. Verify each artifact and
+document any runtime libraries that its target needs.
 
 ## GUI/TUI/CLI Capability Rule
 
@@ -1452,7 +1450,7 @@ A HYBRID project's application persona may implement one, two, or all three of G
 | Optional targets | Only targets listed in Blood's current target guide and verified by CI |
 | Output | One executable per declared entry and target, written with `-o` |
 | Static linkage | Verify per target; do not promise it globally |
-| Assets | Embed only through a verified Blood facility; otherwise package runtime files |
+| Assets | Embedded in the binary through the generated module ("Embedded Assets") |
 | Toolchain | `casjaysdev/blood:latest` |
 | Checks | `blood check`, `blood lint`, and `blood test` |
 
@@ -1733,8 +1731,8 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │   ├── state/                  # shared runtime state
 │   ├── support/                # cross-cutting helpers
 │   ├── vendor/                 # OPTIONAL: vendored or patched packages ([patch.packages-io] path), never a root vendor/
-│   └── assets/                    # source assets; use verified Blood embedding when available, otherwise package runtime files
-├── assets/                  # source assets; runtime packaging unless Blood embedding is verified
+│   └── assets/                    # source assets; embedded at build time ("Embedded Assets")
+├── assets/                  # source assets; embedded at build time
 ├── deps/                    # OPTIONAL: committed, project-specific support files not part of build/release output (e.g. scripts or Dockerfiles for building a dependency) — never a cache or temp/output dir
 ├── packaging/               # installer/manifests/bundle metadata
 ├── scripts/                 # Production/install scripts + host-side Docker wrapper scripts; MUST NOT contain application logic
@@ -1783,7 +1781,7 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 - Local release output: `$PROJECT_TMP_DIR/blood/release/` (outside checkout)
 - `volumes/` - Runtime volume data (if created locally)
 
-**Note:** `docker/rootfs/` (build-time container overlay) is COMMITTED, never gitignored. `assets/` (build-time source assets packaged for runtime unless Blood embedding is verified) is COMMITTED and is **never** shipped or installed alongside the binary on a user's machine — it only exists at compile time.
+**Note:** `docker/rootfs/` (build-time container overlay) is COMMITTED, never gitignored. `assets/` (build-time source assets embedded at build time) is COMMITTED and is **never** shipped or installed alongside the binary on a user's machine — it only exists at compile time.
 
 ### .gitignore (REQUIRED)
 
@@ -2000,7 +1998,7 @@ docs/
 | `Blood toolchain pin in package.blood`, `documented Blood release flags` | Toolchain pin, and the documented Blood release flags - required |
 | `docker/` | Dockerfile and compose files - required |
 | `docker/rootfs/` | Build-time overlay files (entrypoint.sh, service configs) |
-| `assets/` | Source assets packaged for runtime unless Blood embedding is verified |
+| `assets/` | Source assets embedded at build time |
 | `xtask/` | Build/release automation package - required if invoked inside Docker |
 
 **RULE: Keep the base directory organized and clean - no clutter!**
@@ -4256,7 +4254,7 @@ This applies to:
 - Empty string or unset → use default value
 - **Never hardcode a boolean:** every boolean that is read (configuration, environment, flag, form field, cookie, query, prompt reply) goes through these truthy/falsey words; never compare it with a literal `yes`, `no`, `1`, `0`, `true`, `false` or `on`.
 - **`ask` is neither truthy nor falsey:** it means ask the user. A setting that offers `ask` beside the boolean words prompts, and the reply is parsed with these words; an empty reply takes the prompt's default and any other unrecognized reply asks again. Where nobody can be asked (no TTY, a service, a non-interactive run) the prompt's default applies. On a setting that does not offer it, `ask` is an invalid value.
-- Invalid value → depends on the input class. CONFIGURATION input (config files, environment variables, flags that configure the server) never errors: `ParseBoolOrDefault` warns once and ignores that layer's value, so the next lower layer applies (the built-in default last) and startup never stops (PART 5 "Invalid → default"). REQUEST input (API query parameters, form fields, JSON body fields) is an error: `ParseBool` returns it and the handler answers a validation error (`422`), never a silent default, except `POST /server/preferences` and `POST /server/preferences/sync`: their web forms drop invalid boolean fields and return `303` by the explicit preferences contract; their JSON API counterparts remain strict and return `422`
+- Invalid value → depends on the input class. CONFIGURATION input (config files, environment variables, flags that configure the server) never errors: `ParseBoolOrDefault` warns once and ignores that layer's value, so the next lower layer applies (the built-in default last) and startup never stops (PART 12 "Invalid → default"). REQUEST input (API query parameters, form fields, JSON body fields) is an error: `ParseBool` returns it and the handler answers a validation error (`422`), never a silent default, except `POST /server/preferences` and `POST /server/preferences/sync`: their web forms drop invalid boolean fields and return `303` by the explicit preferences contract; their JSON API counterparts remain strict and return `422`
 
 **Blood Implementation (`src/config/bool.blood`):**
 
@@ -5092,7 +5090,7 @@ These values are constants in code, never settings. A key of this name in a conf
 - **Handling what an operator writes today is not a migration.** Moving a credential written in `server.yml` or a drop-in (a URL token included) into `secrets.yml`, and encrypting a credential written in plain text, are current features that run at every version ("Secrets File").
 - The title line of this specification ends with its version, `{major}.{minor}.{%Y%m%d%H%M}`.
 - The **reset cutoff** is `202612311211`. It moves only when a change to this specification alters a setting or the database schema. This specification's cutoff is never later than the timestamp of its title line, so an install made from this version is never below it; a project's `reset_cutoff` may be later, a future time included.
-- At first run the server records the title line's `%Y%m%d%H%M` as `server.spec_version` in `server.yml` and in the `server_state` table of `server.db` (`srv_server_state` in a remote database). The value is the build constant `{PROJECT_NAME}_SPEC_VERSION`, and a test fails when it disagrees with the title line of `AI.md`. The value actually written is the later of it and a `reset_cutoff` of `SPEC.md` that has been reached. A first run is a start that finds neither a record nor a database; it writes the record whether or not `app_reset` is on. An install that already exists gets a record written only by a reset, so with the reset off a missing or older record stays as it is and a later enabled reset still finds it.
+- At first run the server records the title line's `%Y%m%d%H%M` as `server.spec_version` in `server.yml` and in the `server_state` table of `server.db` (`srv_server_state` in a remote database). The value is the build constant `{PROJECT_NAME}_SPEC_VERSION`, and a test fails when it disagrees with the title line of `AI.md`. The value actually written is the later of it and a `reset_cutoff` of `SPEC.md` that has been reached; like every use of that line, it counts only while `app_reset` is truthy. A first run is a start that finds neither a record nor a database; it writes the record whether or not `app_reset` is on. An install that already exists gets a record written only by a reset, so with the reset off a missing or older record stays as it is and a later enabled reset still finds it.
 - **The reset is off unless `SPEC.md` turns it on (NON-NEGOTIABLE).** These rules delete data, so they apply to a project only when its `SPEC.md` holds this override, and never otherwise:
 
   ```markdown
@@ -7981,7 +7979,7 @@ terminal:
   emoji: false
 ```
 
-**Note:** For disabling ANSI color and terminal-control sequences, use `NO_COLOR` or `TERM=dumb`; only `--color=on` may restore color under `TERM=dumb`, and nothing restores it under `NO_COLOR`. See PART 7 "TERM=dumb Handling".
+**Note:** For disabling ANSI color and terminal-control sequences, use `NO_COLOR` or `TERM=dumb`; only `--color=on` may restore color under `TERM=dumb`, and nothing restores it under `NO_COLOR`. See PART 5 "NO_COLOR Support".
 
 **Testing:**
 ```bash
@@ -9390,7 +9388,7 @@ CREATE INDEX IF NOT EXISTS idx_learned_origins_observed ON learned_origins(obser
 -- ----------------------------------------------------------------------------
 -- Scheduler (background task tracking)
 -- ----------------------------------------------------------------------------
--- SQLite names; in a remote database the same tables are srv_scheduler_tasks and srv_scheduler_history (PART 10 "Table names")
+-- SQLite names; in a remote database the same tables are srv_scheduler_tasks and srv_scheduler_history (PART 5 "Table names")
 CREATE TABLE IF NOT EXISTS scheduler_tasks (
     -- Scheduler row id: global tasks use the task name; local tasks use `<task_name>@<node_id>` (for example `backup_daily@node-1`)
     id          TEXT PRIMARY KEY,
@@ -9966,7 +9964,7 @@ fn started_elevated() -> bool {
 // HOME set to {data_dir}, so a $HOME fallback would nest user-style dirs
 // inside /var/lib/{internal_org}/{internal_name}/.
 // User mode: system backup dir if writable, else user backup dir.
-// A default recorded by an earlier backup wins over the choice below (PART 21 "Backup Directory Fallback")
+// A default recorded by an earlier backup wins over the choice below (PART 20 "Backup Directory Fallback")
 fn get_backup_dir(flag_value: &str, data_dir: &str) -> String {
     if !flag_value.is_empty() {
         return flag_value.to_string();
@@ -10627,7 +10625,7 @@ use publicsuffix::{List, Psl, Type};
 // The Mozilla Public Suffix List, committed next to this file (public_suffix_list.dat, refreshed from
 // https://publicsuffix.org/list/public_suffix_list.dat by the release script) and embedded at build time:
 // the package fetches nothing, so validation works offline and in the single executable.
-static PUBLIC_SUFFIX_DATA: &[u8] = Blood-supported asset inclusion;
+// PUBLIC_SUFFIX_DATA is the list's bytes from the generated asset module (see "Embedded Assets")
 
 fn public_suffix_list() -> &'static List {
     static LIST: OnceLock<List> = OnceLock::new();
@@ -10972,7 +10970,7 @@ display:
 |--------------|----------|
 | `auto` (default) | Detect in priority order: GUI if a display is available (and GUI support is built in), else TUI if an interactive terminal, else error |
 | `gui` | Force GUI mode (reports `gui_unavailable` and exits if no display is available or the GUI is not built into the binary — never degrades to TUI) |
-| `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 7 "TERM=dumb Handling"; never degrades to CLI output) |
+| `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 5 "NO_COLOR Support"; never degrades to CLI output) |
 
 **Why config override exists:**
 - User prefers TUI even when GUI available (power users)
@@ -11379,6 +11377,8 @@ if env.is_auto_detect_display_mode_gui() {
 #### GUI Mode Requirements
 
 **When GUI mode is available, use NATIVE platform toolkit. No Electron, no web views.**
+
+**GUI build separation (REQUIRED).** A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build. The default program `{project_name}-{os}-{arch}` is static, offers CLI and TUI, and reports `gui_unavailable` for an explicitly forced GUI mode, never degrading. The GUI is a separate, OPTIONAL artifact `{project_name}-gui-{os}-{arch}`, built from the `client.gui` entry for Linux, macOS and Windows only, never BSD; it is documented as dynamically linked, its package lists the platform libraries it needs, and an update never replaces one artifact with the other.
 
 | Platform | Toolkit | Notes |
 |----------|---------|-------|
@@ -12072,7 +12072,7 @@ When launched with no arguments in an interactive terminal:
 | `debug` | `false` | `--debug` | `{PROJECT_NAME}_DEBUG` | Debug output |
 | `defaults.lang` | `auto` | `--lang` | - | Output language; `auto` detects it from `LC_ALL`, then `LANG` |
 | `defaults.{flag}` | per flag | the project flag of that name | - | The default of a project-specific flag (`defaults.public`, `defaults.expire`, `defaults.limit`); a project adds one row per flag |
-| `web.pref.{key}` | per key | - | - | A preference of the signed-in web UI that no flag covers (PART 16 "Client-Side Preferences") |
+| `web.pref.{key}` | per key | - | - | A preference of the signed-in web UI that no flag covers (PART 15 "Client-Side Preferences") |
 
 **Rules for this table:**
 - A key without a flag has no flag, and a key without an environment variable has none: the environment table in "cli.yml Configuration" is the complete list.
@@ -14494,7 +14494,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | Default | Why |
 |---------|-----|
 | HTTPS preferred everywhere — `http://` upgrade on first visit | One config (cert) and TLS just works (PART 14 → Let's Encrypt) |
-| CSRF always on for frontend forms | No setting weakens or disables it; the rules are in PART 16 → "CSRF Protection" |
+| CSRF always on for frontend forms | No setting weakens or disables it; the rules are in PART 15 → "CSRF Protection" |
 | CSP on by default with sensible per-directive allow-list | "Just works" for typical apps; auto-detects own domain (PART 11 → CSP) |
 | CORS on by default, credential-aware | "Just works" for public APIs and authenticated apps (PART 15 → CORS) |
 | Rate limit on by default | Per-IP + per-identifier on auth endpoints; configurable but non-zero by default |
@@ -18382,7 +18382,7 @@ pub struct StatsInfo {
 |------|-----------|--------|
 | **GeoIP** | `geoip_{database}` (e.g. `geoip_country`, `geoip_city_ipv4`, `geoip_city_ipv6`, `geoip_asn`); City IPv4 and IPv6 are separate checks | One check per GeoIP database file the app loads |
 | **Blocklists** | `blocklist_{id}` | One check per blocklist (IP, domain, user-agent, ...) the app loads or fetches |
-| **Data files** | `data_{id}` | One check per data set (a structured data file, or a directory of many files such as `man/`) — both embedded files (`src/data`, embedded via `verified Blood embedding or explicit runtime asset packaging`) and external files (downloaded, updated, or operator-supplied) |
+| **Data files** | `data_{id}` | One check per data set (a structured data file, or a directory of many files such as `man/`) — both embedded files (`src/data`, embedded through `src/gen/assets.blood` ("Embedded Assets")) and external files (downloaded, updated, or operator-supplied) |
 | **Other dependencies** | `{kind}_{id}` | Anything else the app loads and cannot run correctly without (certificates, lookup tables, rule sets, templates fetched at runtime). The vulnerability databases are this kind: `cve_nvd` and `trivy_db`, never `data_{id}` |
 
 | Rule | Detail |
@@ -18963,7 +18963,7 @@ CREATE TABLE IF NOT EXISTS health_request_buckets (
 
 - Stable: Semantic versioning `MAJOR.MINOR.PATCH` (e.g., `1.0.0`); the git tag is the version with an optional leading `v` or `V`
 - Beta: `YYYYMMDDHHMMSS-beta` (e.g., `20251205143022-beta`) or `MAJOR.MINOR.PATCH-beta` (e.g., `0.0.9-beta`); the git tag is the version, and the SemVer form may carry a leading `v` or `V`
-- Devel: git tag is always the literal rolling tag `devel` (deleted and recreated nightly); the VERSION available through verified embedding or packaged runtime files is the short commit id (`git rev-parse --short=7 HEAD`, e.g., `a1b2c3d`) — never `release.txt` and never a timestamp
+- Devel: git tag is always the literal rolling tag `devel` (deleted and recreated nightly); the embedded VERSION is the short commit id (`git rev-parse --short=7 HEAD`, e.g., `a1b2c3d`) — never `release.txt` and never a timestamp
 
 ### Sources (Priority Order)
 
@@ -21641,14 +21641,11 @@ Startup (for configured FQDN)
 
 ## Single Executable Asset Rules
 
-Do not rely on Rust asset macros or crates. Blood asset embedding may be used
-only when the selected compiler documents the mechanism and the build verifies
-it. Otherwise package the required templates, stylesheets, images, fonts,
-locales, and schemas as runtime assets and document their installation paths.
+Every asset the program needs (templates, stylesheets, scripts, images, fonts, locales, schemas, default files) is inside the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets"); no asset is installed or served as a separate file. Data the program downloads or the user creates is not an asset and is never embedded. The only libraries loaded at run time beside the binary are the platform graphics libraries of a GUI artifact.
 
-The program must report a clear startup error when a required external asset is
-missing. The project must not claim that an executable is self-contained unless
-the release artifact has been inspected and tested without the source checkout.
+Rust asset macros and packages do not apply to Blood.
+
+The release artifact is inspected and tested without the source checkout before it is called self-contained.
 
 ## Optional-Feature Gating
 
@@ -22934,7 +22931,7 @@ The `.btn-sm`, `.btn-lg`, `.btn-xl` sizes, the busy state and the print and forc
 - Theme cycling and language choice: a form POST sets the cookie and the server renders the class. JavaScript never writes the cookie or `localStorage` and never reads `matchMedia`; its only part is the optional in-place enhancement of that same POST, which also recomputes the next mode from the live class (the "Theme switch without a reload" row).
 - Loading translations: strings reach the page rendered, or as `data-*` attributes of the element that needs them.
 - Building markup with `innerHTML`, template literals or string concatenation: render on the server, or clone a `<template>` element and set `textContent`.
-- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. Only two pages refresh on a timer: the Logs page while its auto-refresh link is on (PART 17; a meta refresh the same link stops) and `/server/healthz`, where its accessible, pausable 30-second refresh is defined by PART 15 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
+- Client-side routing, polling a page that the server can render, and `localStorage` as the source of truth for anything the server already knows are prohibited. A declared feature that updates live (for example, chat or a job log) uses server pushes over EventSource or its documented WebSocket and falls back to the server-rendered page with a manual refresh action; it never uses `<meta http-equiv="refresh">`. Only two pages refresh on a timer: the Logs page while its auto-refresh link is on (PART 17; a meta refresh the same link stops) and `/server/healthz`, where its accessible, pausable 30-second refresh is defined by PART 12 → "Refresh contract", and without JavaScript it exposes the manual `Refresh` link. The service-worker update check is the other allowed timer; it revalidates `/sw.js` and does not fetch or render page data.
 - Form validation that HTML does (`required`, `pattern`, `min`, `max`, `type`, `:user-invalid`), accordions (`<details name>`), tabs (`:target`), tooltips and menus (`popover`, `:focus-within`), sticky and scroll effects (`position: sticky`, `scroll-snap`), counters (`counter-reset`), smooth scrolling, dark mode (`prefers-color-scheme`, `light-dark()`), parent styling from a child state (`:has()`).
 
 **Budget.** The shared features above total at most 600 lines; the whole `app.js` is at most 1,500 non-blank, non-comment lines. The lint counts them and fails above that. Each scoped file has its own budget of at most 300 non-blank, non-comment lines ("Scoped JavaScript files"). Over a budget means a feature on the "Never" list is in the file: move it, do not raise the number. The "Never in JavaScript" list applies to every JavaScript file of the project, scoped files included.
@@ -24757,16 +24754,10 @@ textarea:user-invalid {
 | **Background Sync** | Queue actions when offline, sync when online | OPTIONAL: only when IDEA.md defines a feature that must work offline |
 | **App Updates** | Detect the new SW version, prompt the user, activate it only on their approval (a first install activates at once) | Keep app current |
 
-The Blood HTTP package server serves the manifest and service worker as static files via `tower_http::services::ServeDir` or embedded with `verified Blood embedding or explicit runtime asset packaging`. The `/manifest.json` and `/sw.js` routes are registered on the router:
+The Blood HTTP package server serves the manifest and service worker as static files from the embedded assets ("Embedded Assets"). The `/manifest.json` and `/sw.js` routes are registered on the router:
 
 ```text
 use http::{Router, routing::get};
-use rust_embed::BloodEmbed;
-
-#[derive(BloodEmbed)]
-#[folder = "src/server/static/"]
-struct StaticAssets;
-
 pub fn pwa_routes() -> Router {
     Router::new()
         .route("/manifest.json", get(serve_manifest))
@@ -26758,7 +26749,7 @@ pub async fn recover_middleware(request: Request, next: Next) -> Response {
 // themed error template itself fails to render, or a panic is recovered
 // here. It MUST NOT depend on the template engine, theme system, or any
 // state that could itself panic or fail — plain strings only.
-// It is the ONE page exempt from the shared page shell and chrome (PART 15 "Same chrome everywhere"):
+// It is the ONE page exempt from the shared page shell and chrome (PART 15 "Page Shell, Hubs and Uniformity"):
 // a constant with no header, footer, consent banner or theme, and no translation lookup (its text is fixed English, `http.StatusText` and "Home", because it runs when the template and i18n machinery itself failed), used only when the themed page cannot be
 // rendered. It is still valid HTML: a doctype, a title, one main and one h1, and a link home.
 fn render_fallback_error(status: StatusCode, wants_json: bool) -> Response {
@@ -27629,20 +27620,7 @@ src/server/templates/components/
 
 **Embedding Templates:**
 
-All templates and static assets MUST be packaged with the application. Use embedding only when the selected Blood compiler documents and verifies it; otherwise install explicit runtime assets:
-
-```text
-use rust_embed::BloodEmbed;
-
-#[derive(BloodEmbed)]
-#[folder = "src/server/templates/"]
-#[include = "*.html"]
-pub struct TemplateAssets;
-
-#[derive(BloodEmbed)]
-#[folder = "src/server/static/"]
-pub struct StaticAssets;
-```
+All templates and static assets MUST be embedded in the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets").
 
 **Template Usage with Askama:**
 ```html
@@ -27672,7 +27650,7 @@ pub struct StaticAssets;
 
 ### Embedded vs External Assets
 
-| Type | Verified Embedded Asset | External or Packaged Runtime Asset |
+| Type | Embedded Asset | Downloaded or Created at Run Time |
 |------|-------------------|----------------------|
 | Templates (`.html`) | YES | NO |
 | CSS files | YES | NO |
@@ -27813,7 +27791,7 @@ Full CSS rules (custom properties, theming, layout): see "CSS Rules" earlier in 
 | **Common palette** | `src/common/theme/colors.blood` | Shared colors (single source of truth) |
 | Theme core logic | `src/server/theme.blood` | Theme detection, switching, persistence |
 | WebUI theming | `templates/` | HTML template theme classes |
-| CSS variables | `static/css/common.css`, in its `:root {}` block (packaged through verified Blood embedding or installed as runtime assets) | Theme-specific CSS custom properties: the one canonical location, never copied into templates; there is no separate `variables.css` |
+| CSS variables | `static/css/common.css`, in its `:root {}` block (embedded in the binary) | Theme-specific CSS custom properties: the one canonical location, never copied into templates; there is no separate `variables.css` |
 | **TUI theming** | `src/ui/tui/styles.blood` | Blood TUI package styles from palette |
 | **CLI colors** | `src/ui/cli/output.blood` | ANSI colors from palette |
 | **GUI theming** | `src/ui/gui/theme.blood` | Native widget theming |
@@ -29582,7 +29560,7 @@ pub fn tracking_script(headers: &HeaderMap, cfg: &Config) -> askama::MarkupDispl
 
 ### Homepage Rendering (`/`)
 
-**The homepage is the project's front door: a lead block, then the sections IDEA.md declares, in order. Its layout is the project's choice; every visible block is drawn with catalog components or declared project components, never an unstyled block.** It renders the homepage content IDEA.md declares in `### Homepage` (PART 0 → "IDEA.md Required Layout"). Every block below is OPTIONAL except the lead's `<h1>`; a project uses the ones it needs, in this markup (class names exact, ids from the stable section and item ids):
+**The homepage is the project's front door: a lead block, then the sections IDEA.md declares, in order. Its layout is the project's choice; every visible block is drawn with catalog components or declared project components, never an unstyled block.** It renders the homepage content IDEA.md declares in `### Homepage` ("IDEA.md Required Layout"). Every block below is OPTIONAL except the lead's `<h1>`; a project uses the ones it needs, in this markup (class names exact, ids from the stable section and item ids):
 
 ```html
 <main id="main-content" class="site-main page-home">
@@ -30621,7 +30599,7 @@ Email templates allow operators to customize ALL notification messages (system a
 
 | Type | Location |
 |------|----------|
-| Default templates | Packaged runtime defaults from `src/server/template/email/` |
+| Default templates | Embedded defaults from `src/server/template/email/` |
 | Custom templates | `{config_dir}/template/email/` |
 
 **Behavior:**
@@ -31498,7 +31476,7 @@ Every project MUST include these scheduled tasks:
 |------|----------|
 | **Mode-bound tasks** | Any task for a feature that is off is NOT registered: it never runs and never logs. |
 | **Run logging** | A successful run is logged at DEBUG; a failed run at WARN (ERROR when its retries are exhausted; the dataset tasks `geoip_update`, `blocklist_update` and `cve_update` stay at WARN for their first two consecutive failed scheduled runs). A task that runs more often than every 5 minutes (`notification_queue`, project pollers) never logs success above DEBUG. Startup logs ONE INFO line listing the registered tasks |
-| **Timezone** | Use a Blood-supported IANA timezone implementation when documented. If timezone data must ship separately, package it as an explicit runtime asset; do not claim it is embedded unless the build verifies that. Unknown zones produce one warning and use the configured default; an unusable default falls back to UTC. |
+| **Timezone** | Use a Blood-supported IANA timezone implementation when documented. Timezone data the implementation needs is embedded like any other asset ("Embedded Assets"). Unknown zones produce one warning and use the configured default; an unusable default falls back to UTC. |
 | **DST** | Cron expressions are evaluated in that timezone. A local time that does not exist (the spring-forward gap) runs once at the first valid instant after the gap; a local time that occurs twice (the autumn overlap) runs once, at its first occurrence. `@every` and UTC schedules are unaffected |
 | **Task deadline** | Every run has a deadline, the SMALLER of `1h` and half the gap between the task's runs (never below 10 seconds): `health_probe` (every 30 seconds) 15 seconds, `token_cleanup` (every 15 minutes) 7 minutes 30 seconds; a daily or weekly task such as a backup or a dataset refresh keeps `1h`, and a project task that needs longer declares its deadline in IDEA.md `## Business logic` (a project-defined value, never a key). When the deadline passes, the run's context is cancelled, the run is recorded `failed` with the error `task exceeded its {timeout} deadline` (the deadline in force), and the lock is released at once (the lease only covers a node that died). A task never waits longer than its own interval, so a task that hangs cannot hide for an hour A retry is a new run with its own deadline, and the delay before it is outside every run's deadline |
 | **Calls inside a task** | Every network, process and database call a task makes takes the run's context AND has its own timeout shorter than the deadline (a dial, a probe and a health request at most 30 seconds each; a restart waits for its readiness check for at most the bootstrap time of its service. A task that ends only because its deadline passed has a missing call timeout: that is a defect of the task, not of the deadline |
@@ -31818,7 +31796,7 @@ Shutdown complete
 
 **ALL server-capable projects MUST have built-in GeoIP support using sapics/ip-location-db.**
 
-GeoIP is always active and has no enable/disable setting. Its databases are NEVER available through verified embedding or packaged runtime files — they are downloaded on first run and kept updated via the built-in scheduler (see PART 17: SCHEDULER). Defaults are `allow_countries: []` (allow all), `deny_countries: []` (deny none), and `content_restrictions: {}` (no geographic content restrictions). Each key is `{resource_type}:{canonical_id}` for any project-defined public content record with its own public route; a resource type is the lowercase singular name of a public record type that IDEA.md declares together with its public route (the template defines none, and a key whose type IDEA.md does not declare is invalid and ignored with one warning), and IDs are immutable primary keys. Account, admin, infrastructure and derived records are excluded; URLs, titles and mutable slugs are never IDs. The `geoip_update.enabled` scheduler setting controls database refreshes only; it never gates GeoIP processing. First run works with zero config.
+GeoIP is always active and has no enable/disable setting. Its databases are NEVER embedded — they are downloaded on first run and kept updated via the built-in scheduler (see PART 17: SCHEDULER). Defaults are `allow_countries: []` (allow all), `deny_countries: []` (deny none), and `content_restrictions: {}` (no geographic content restrictions). Each key is `{resource_type}:{canonical_id}` for any project-defined public content record with its own public route; a resource type is the lowercase singular name of a public record type that IDEA.md declares together with its public route (the template defines none, and a key whose type IDEA.md does not declare is invalid and ignored with one warning), and IDs are immutable primary keys. Account, admin, infrastructure and derived records are excluded; URLs, titles and mutable slugs are never IDs. The `geoip_update.enabled` scheduler setting controls database refreshes only; it never gates GeoIP processing. First run works with zero config.
 
 ## GeoIP Is a Risk Signal — Never the Sole Access Gate (NON-NEGOTIABLE)
 
@@ -34584,7 +34562,7 @@ WantedBy=multi-user.target
 ```sh
 #!/sbin/openrc-run
 # Service identity comes from {internal_name} so config_dir/data_dir paths stay
-# stable across binary renames (see PART 0 → "Why `{internal_name}` exists separately from `{project_name}`").
+# stable across binary renames (see "Why a separate `{internal_name}`").
 
 name="{internal_name}"
 description="{app_name}"
@@ -41504,11 +41482,11 @@ The generated region is regenerated on every dependency change. The hand-written
 
 Embedded license data MUST be reachable by the user at runtime, not just shipped in the source repo:
 
-- **CLI**: `--licenses` (alias: `--credits`) prints the full `LICENSE.md` from a verified embedded resource or the documented packaged runtime asset to stdout
+- **CLI**: `--licenses` (alias: `--credits`) prints the full `LICENSE.md` from the embedded copy to stdout
 - **TUI**: a "Licenses" / "Credits" entry in the help / about screen, scrollable
 - **GUI**: an "About → Open Source Licenses" entry that opens a scrollable view of the full text
 
-All three surfaces read the same `LICENSE.md` content, embedded only through a verified Blood asset mechanism or loaded from the documented packaged runtime asset (PART 0 → "Runtime Assets"). The version, commit ID, and build date (PART 7) are shown alongside.
+All three surfaces read the same `LICENSE.md` content, embedded in the binary (PART 0 → "Runtime Assets"). The version, commit ID, and build date (PART 7) are shown alongside.
 
 ### CI Gate (mandatory)
 
@@ -42416,7 +42394,7 @@ make test
 
 | Rule | Detail |
 |------|--------|
-| **Supported = has a complete locale file** | A language is supported if and only if a locale file whose message keys exactly match `en.json` (plural messages by key, categories per "Plural key parity") is available through verified embedding or packaged runtime files (the build-time key check applies to it). No locale file = not supported, anywhere |
+| **Supported = has a complete locale file** | A language is supported if and only if a locale file whose message keys exactly match `en.json` (plural messages by key, categories per "Plural key parity") is embedded in the binary (the build-time key check applies to it). No locale file = not supported, anywhere |
 | **One registry** | The supported set comes from ONE registry (code, native name, direction, CLDR plural categories) that is checked at build time against the embedded locale files: registry entries, locale files and the runtime default list MUST be the same set. No separate hardcoded language list in config defaults, the language selector, `Accept-Language` matching or `isSupported` |
 | **Defaults** | The runtime default enabled languages are the required minimum six plus every extra locale the project embeds and registers (step 3 adds it to the default of `i18n.available_languages`); "configured" means enabled, so a locale that is embedded but not listed is not offered; an operator may narrow the list but never below the six |
 | **Documentation** | README, `--help` and the language selector list only supported languages, derived from or verified against the registry; the stated count MUST equal the number of locale files. Claiming a language with no locale file (for example a README listing Korean without `ko.json`) is a defect |
@@ -42511,7 +42489,7 @@ pub async fn language_middleware(
 
 ### Translation File Format
 
-**Location:** `src/common/i18n/locales/{lang}.json` (embedded in all binaries via verified embedding when supported or explicit runtime assets)
+**Location:** `src/common/i18n/locales/{lang}.json` (embedded in all binaries through `src/gen/assets.blood` ("Embedded Assets"))
 
 **Every key in `en.json` MUST exist in all other language files.** Build-time validation enforces this. **Every message key that a rule, a code example or a template of this specification names (`errors.bad_request` in the middleware examples, `health.check.{key}`, `health.check_kind.{kind}`, `health.degraded_reasons.{reason}`) is part of the shipped `en.json` and of every other locale file**; the Spanish file below shows the common `errors.*` keys, it is not the complete list, and a key an example uses that `en.json` lacks fails the build-time validation.
 
@@ -42521,15 +42499,7 @@ pub async fn language_middleware(
 
 **ALL binaries (server, CLI) embed the SAME translation files.** Translations are a shared `src/common/i18n` module — not duplicated, not subsetted.
 
-```text
-// src/common/i18n.blood
-use rust_embed::BloodEmbed;
-
-// Embeds src/common/i18n/locales/*.json (path is relative to this module)
-#[derive(BloodEmbed)]
-#[folder = "src/common/i18n/locales/"]
-pub struct LocaleFS;
-```
+The build writes every file of `src/common/i18n/locales/` into the generated module `src/gen/assets.blood` ("Embedded Assets"), and every binary reads its translations from it.
 
 | Rule | Description |
 |------|-------------|
@@ -42537,7 +42507,7 @@ pub struct LocaleFS;
 | **All binaries embed all locales** | Server and CLI both import `common/i18n` and get the same translations |
 | **Same supported languages** | If the server supports `es`, the CLI also supports `es` — no partial support |
 | **Same translation keys** | All binaries use the same key namespace — CLI help text and server errors all in one file per language |
-| **Locale files use embedded data only when supported; otherwise packaged runtime assets are allowed** | Translations are loaded through verified embedding when available or from explicitly installed runtime files |
+| **Locale files are embedded** | Translations are loaded from the embedded assets, never from installed files |
 | **WebUI strings** | The server renders every string into the page, or into a `data-*` attribute of the element that needs it; no JavaScript loader and no `/locales/{lang}.json` route ("Never in JavaScript") |
 
 ```json
@@ -43254,7 +43224,7 @@ LANG=es_ES.UTF-8 {project_name} --help
 3. Register the language: add it to the language registry (code, native name, direction, CLDR plural categories) and to `i18n.available_languages`
 4. Language automatically appears in the language selector (WebUI) and `--lang` flag (CLI)
 5. Run `make test` (or the raw Docker command below) to verify all keys are present
-6. Rebuild ALL binaries — server and CLI both get the new language via `verified Blood embedding or explicit runtime asset packaging`
+6. Rebuild ALL binaries — server and CLI both get the new language through `src/gen/assets.blood` ("Embedded Assets")
 7. Update the project's README language list and `docs/translating.md` credits (the count MUST equal the number of locale files)
 
 ### Translating (Guide for Translators)
@@ -44943,7 +44913,7 @@ Every `Setting` below is a key of the "Configuration Key Reference" (the full do
 | `limit.rate.write.requests` | Number | `10` | No | Write (POST/PUT/PATCH/DELETE) requests per window, per IP |
 | `limit.rate.health.requests` | Number | `120` | No | Health/status requests per window, per IP |
 | `limit.rate.per_client_max` | Number | `240` | No | Absolute ceiling across all endpoint types per client identity (per IP anonymous, per token authenticated) |
-| `web.cors` | Text | `*` | No | The ONE CORS setting (PART 16 "CORS"): `*` (the default: allow all origins, nothing narrows it), a comma-separated list of origins, or empty to disable CORS. There is no separate enable switch or methods setting: the allowed methods are those of the matched route |
+| `web.cors` | Text | `*` | No | The ONE CORS setting (PART 15 "CORS Allow-list Resolution Order"): `*` (the default: allow all origins, nothing narrows it), a comma-separated list of origins, or empty to disable CORS. There is no separate enable switch or methods setting: the allowed methods are those of the matched route |
 | `web.hsts.max_age` | Duration | `63072000` (seconds; 2 years) | No | HSTS max age in seconds; `0` disables HSTS and the page shows the startup warning, below `31536000` makes the site preload-ineligible |
 
 #### Account Lockout Section
@@ -45822,9 +45792,9 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that package is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Blood-Only Application")
 - [ ] the `toolchain` field in `package.blood` pins the compiler; build documented targets with supported Blood flags and verify runtime requirements
 - [ ] The release build uses only options documented for the selected Blood compiler version
-- [ ] Repo has `assets/` (build-time source) and a Blood-supported asset handling (verified embedding when supported or explicit runtime assets) wiring it into the binary
-- [ ] Web frontend templates, static CSS/JS, and locale files live under `src/` and use a Blood-supported embedding mechanism only if verified; otherwise package runtime assets explicitly
-- [ ] Database schema/migration files (if any) are packaged for runtime loading; embedding is optional only when verified
+- [ ] Repo has `assets/` (build-time source) and a generator step that embeds it in the binary ("Embedded Assets")
+- [ ] Web frontend templates, static CSS/JS, and locale files live under `src/` and are embedded in the binary
+- [ ] Database schema files (if any) are embedded in the binary
 - [ ] No source files in any language other than Blood contribute to the binary (small Docker shell helpers excepted)
 - [ ] `LICENSE.md` contains the manually reviewed third-party attribution section
 - [ ] no scanner or SBOM generator is assumed to be pre-installed in the build image
@@ -45839,12 +45809,12 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 - [ ] Privilege escalation is optional and explicit-request only
 - [ ] Config/data/cache/log paths follow the OS-specific rules for root vs. per-user contexts
 - [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; build, test, E2E, and CI reuse each language's single canonical cache paths, and only run-specific children are removed after use
-- [ ] All server-side assets (web frontend templates, static CSS/JS, locale files, default config, schemas, database migrations) use documented embedding when supported or are shipped at documented runtime paths
-- [ ] Dependencies are pure Blood where a viable pure-Blood package exists (PART 6 → "Pure-Blood Library Stack"); native FFI boundaries are justified in IDEA.md and reviewed
+- [ ] All server-side assets (web frontend templates, static CSS/JS, locale files, default config, schemas) are embedded in the binary
+- [ ] Dependencies are pure Blood where a viable pure-Blood package exists (PART 3 → "Blood Package Stack"); native FFI boundaries are justified in IDEA.md and reviewed
 - [ ] `blood pkg info <package>` was reviewed — no surprise transitive `*-sys` dependencies
 - [ ] Every AGPL code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 25 → "License Compliance")
-- [ ] User-visible licenses surface exists: CLI `--licenses`, web frontend "About → Open Source Licenses" page — both read the same `LICENSE.md` content through verified embedding or its documented packaged runtime path
-- [ ] Server runs end-to-end without network access or first-run downloads, with required runtime assets packaged; opt-in updates/GeoIP/Let's Encrypt may use the network
+- [ ] User-visible licenses surface exists: CLI `--licenses`, web frontend "About → Open Source Licenses" page — both read the same `LICENSE.md` content from the embedded copy
+- [ ] Server runs end-to-end without network access or first-run downloads, with every asset embedded; opt-in updates/GeoIP/Let's Encrypt may use the network
 - [ ] No plugin or runtime extension loading from disk unless IDEA.md defines a hardened plugin contract
 - [ ] `release.txt` / `site.txt` precedence is preserved
 - [ ] Docs and examples use blood/Blood terminology — wrapped in Docker invocations
@@ -45863,7 +45833,7 @@ SSL `GET` and `PATCH` use the schema above (writable `enabled`, `letsencrypt.*` 
 
 ## Settled Rules Checklist
 
-- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The only timed page refreshes are the Logs page's own auto-refresh (PART 17) and `/server/healthz` under PART 15 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
+- [ ] JavaScript is `static/js/app.js` plus declared scoped files only; live-updating features use EventSource or their documented WebSocket instead of polling. The only timed page refreshes are the Logs page's own auto-refresh (PART 17) and `/server/healthz` under PART 12 → "Refresh contract"; without JavaScript it has a manual `Refresh` link. The service-worker update check only revalidates `/sw.js`.
 - [ ] Log files carry no decoration; a configured format keeps its own punctuation; `Server-Timing` is sent in debug mode only (never when the project turns it off, "Project-Defined Values")
 - [ ] `Auto-Submitted` is `auto-generated` on notifications and system email (a Sieve notification excepted), `auto-replied` on a direct answer to a received email, `auto-notified` (never `auto-generated`) on a Sieve notification of a project that implements Sieve, never `auto-generated` on a DSN or MDN
 - [ ] A staged update carries the version selector `{project_name}.new.version`, deleted at the swap, on failure and before a new staging
@@ -45891,7 +45861,7 @@ All gates run inside the project Docker image — never on the host.
 - [ ] `blood pkg lock` validates the pinned package graph (Docker-wrapped)
 - [ ] `manual license inventory review` output matches the generated region of `LICENSE.md` (Docker-wrapped diff check)
 - [ ] `make test` passes with zero i18n validation errors (if i18n is in scope — PART 26)
-- [ ] Web frontend assets are available through verified embedding or explicit runtime packaging; verify the release artifact with source assets absent and confirm the installed runtime assets still render
+- [ ] Web frontend assets are embedded; verify the release artifact with source assets absent and confirm every page still renders
 - [ ] Browser E2E suite (PART 23) exists and covers every IDEA.md feature with project-scoped scenarios across all three tiers (SSR, no-JS, full-JS) — run on demand for beta testing, never part of the commit gate
 - [ ] Tests cover every new or changed observable behavior required by the spec; no test or gate is skipped or weakened to make it pass
 - [ ] If a GUI surface is in scope: smoke test exercised under both X11 and Wayland forwarding, and the documented X11 (Xorg/XWayland) and Wayland forwarding sample commands both work against a real session (PART 6 → "X11 and Wayland Forwarding")
@@ -45935,8 +45905,8 @@ All gates run inside the project Docker image — never on the host.
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
 - [ ] Checksums (SHA-256) are published for every artifact
-- [ ] Each release package includes the Blood executable and every required runtime asset or library documented for its target; no undeclared frontend build artifact is required
-- [ ] Target dependencies and required runtime assets were inspected with tools supported by the selected Blood target guide
+- [ ] Each release package includes the Blood executable, with every asset embedded, and any runtime library documented for its target; no undeclared frontend build artifact is required
+- [ ] Target dependencies were inspected with tools supported by the selected Blood target guide
 - [ ] `LICENSE.md` regenerated and committed if `package.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
@@ -45970,7 +45940,7 @@ A compliant Blood project following this specification:
 - registers every running instance on the per-user socket registry and offers web instance switching scoped to the authenticated system user (PARTs 2, 4, 8, 15)
 - in system service mode, serves every system user from a single root-started listener (single/dual port) that routes to per-user instances through per-user relays — never per-user port binds (PART 4 → "System Service Mode")
 - ships exclusively Blood source code (small Docker shell helpers excepted)
-- produces one default Blood executable per target with required assets embedded where documented or packaged at documented runtime paths, plus the separate GUI artifact when IDEA.md declares GUI
+- produces one default Blood executable per target with every asset embedded, plus the separate GUI artifact when IDEA.md declares GUI
 - runs end-to-end without network access or first-run downloads, aside from explicitly opt-in outbound features (updates, GeoIP, Let's Encrypt)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - enforces global `server.operator_token` authentication on protected routes
