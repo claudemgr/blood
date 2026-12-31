@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310940
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310943
 
 ## Blood Platform Status
 
@@ -41445,6 +41445,27 @@ whenever a package is added, removed, or updated.
 - A test checks that every asset file has an entry whose bytes match.
 - The release check runs the built binary from an empty directory.
 
+### LICENSE.md Layout
+
+`LICENSE.md` has two regions:
+
+```markdown
+<!-- HAND-WRITTEN: the three parts of "Licensing Policy", upstream NOTICE files, embedded asset notices -->
+
+# 1. Source Code
+
+(MIT text here)
+
+# 2. Built Binaries
+
+(GPL-3.0-or-later statement, source location and GPL-3.0 text)
+
+# 3. Attributions
+
+## Embedded Assets
+
+(font / icon / locale attributions here)
+
 ## Upstream NOTICE Files
 
 (verbatim NOTICE / COPYING from any vendored C dependency)
@@ -42050,7 +42071,7 @@ pymdown-extensions>=10.0
 
 #### docs/index.md
 
-```markdown
+````markdown
 # {PROJECT_NAME}
 
 {Brief project description}
@@ -42092,11 +42113,11 @@ Documentation is hosted away from the running server, so a root-relative `/serve
 ## License
 
 Source: MIT. Binaries: GPL-3.0-or-later. See [LICENSE.md]({PLATFORM_REPO_URL}/blob/main/LICENSE.md)
-```
+````
 
 #### docs/installation.md
 
-```markdown
+````markdown
 # Installation
 
 ## Docker (Recommended)
@@ -42133,7 +42154,7 @@ sudo systemctl enable {project_name}
 ## Configuration
 
 See [Configuration](configuration.md) for all options.
-```
+````
 
 #### docs/configuration.md
 
@@ -42259,7 +42280,7 @@ Document:
 
 #### docs/development.md
 
-```markdown
+````markdown
 # Development Guide
 
 ## Prerequisites
@@ -42304,7 +42325,7 @@ make test
 - Follow Blood standard formatting
 - Add tests for new features
 - Update documentation
-```
+````
 
 ---
 

@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310940
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310943
 
 ## Blood Platform Status
 
@@ -2852,6 +2852,27 @@ whenever a package is added, removed, or updated.
 - The application reads assets only through that module, never from the source tree.
 - A test checks that every asset file has an entry whose bytes match.
 - The release check runs the built binary from an empty directory.
+
+### LICENSE.md Layout
+
+`LICENSE.md` has two regions:
+
+```markdown
+<!-- HAND-WRITTEN: the three parts of "Licensing Policy", upstream NOTICE files, embedded asset notices -->
+
+# 1. Source Code
+
+(MIT text here)
+
+# 2. Built Binaries
+
+(GPL-3.0-or-later statement, source location and GPL-3.0 text)
+
+# 3. Attributions
+
+## Embedded Assets
+
+(font / icon / locale attributions here)
 
 ## Upstream NOTICE Files
 

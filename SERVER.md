@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310940
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310943
 
 ## Blood Platform Status
 
@@ -1558,7 +1558,7 @@ For complete details, see AI.md PART 0, 1, 37
 
 **Example Rules File Content (frontend-rules.md):**
 
-```markdown
+````markdown
 # Frontend Rules (PART 16, 17)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
@@ -1637,7 +1637,7 @@ Apply to: IPv6, API tokens, hashes, UUIDs, Base64 — values with no adjacent co
 
 ---
 For complete details, see AI.md PART 16, 17
-```
+````
 
 **Claude Code Project Memory (.claude/memory/):**
 
@@ -5605,7 +5605,7 @@ if cfg.server.healthz.root.enabled {
 
 **Use the appropriate badges and URLs for your platform (see above).**
 
-```markdown
+````markdown
 # {project_name}
 
 {PLATFORM_BUILD_BADGE}
@@ -5760,7 +5760,7 @@ make test
 
 ### Project Structure
 
-```
+````
 src/           # Source code
 tests/         # Test files
 $PROJECT_TMP_DIR/blood/bin/  # Local build output (outside checkout)
@@ -6175,7 +6175,7 @@ See PART 27: DOCKER for complete annotation requirements.
 | Missing embedded licenses | License violation | Include ALL dependency licenses |
 | Adding a dependency without a license check | A license the policy denies, or obligations the release does not meet | Check the license against "Licensing Policy" before adding the dependency |
 | Outdated license attributions | Inaccurate legal compliance | Update when dependencies change |
-| Only listing library names | Incomplete attribution | Preserve copyright notices; follow Option A/B format rules (full text only where the license requires it, e.g. Apache 2.0 NOTICE) |
+| Only listing library names | Incomplete attribution | Preserve copyright notices; follow the "Embedded License Format" rules (full text only where the license requires it, e.g. Apache 2.0 NOTICE) |
 | Mixing incompatible licenses | Legal conflicts | Verify compatibility |
 | No automation | Manual errors | Use CI checks |
 
@@ -36438,7 +36438,9 @@ fn validate_admin_path(new_path: &str, registered_routes: &[String]) -> Result<(
    c. Frontend shows "Reloading..." overlay
    d. Server triggers graceful reload
    e. After reload, frontend redirects to new path
-```**Frontend JavaScript:**
+```
+
+**Frontend JavaScript:**
 ```javascript
 async function changeAdminPath(newPath) {
     const response = await fetch(`/api/{api_version}/server/{admin_path}/settings`, {
