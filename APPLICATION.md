@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310943
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311018
 
 ## Blood Platform Status
 
@@ -131,7 +131,7 @@ security assumptions, and any exceptions.)
 - Order of work: read the spec sections, make ALL the related changes together with the tests that assert what the spec says, then run the gate ONCE over the whole change set; never a test, build or lint run after each file or edit. A test asserts the new behavior, so it would fail on the old code
 - A test asserts the behavior the spec defines, never whatever the code currently does; a test copied from the code's current output freezes its bugs in place
 - When code and a test disagree, the spec decides: fix the code to match the spec; change a test only when the spec changed
-- Every ordered sequence, checklist item and MUST/NEVER rule in this spec with observable behavior has a test that fails when it is violated. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test
+- Every ordered sequence, checklist item and MUST/NEVER rule in this spec with observable behavior has a test that fails when it is violated. Example: the spec orders loading the settings before the UI reads them; a start that reads first fails the test
 - Details: "Spec-Driven Tests" in the testing PART
 
 ## Attribution
@@ -1905,7 +1905,7 @@ No code-coverage tool for Blood was found (researched 2026-12; check again befor
 
 | Spec element | Required test |
 |--------------|---------------|
-| Ordered sequence (startup and shutdown, first-run steps, migrations) | Assert the order, not only the end state. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test. A unit test records the named steps with fakes; the integration or instrumented test confirms the real result |
+| Ordered sequence (startup and shutdown, first-run steps) | Assert the order, not only the end state. Example: the spec orders loading the settings before the UI reads them; a start that reads first fails the test. A unit test records the named steps with fakes; the integration or instrumented test confirms the real result |
 | Checklist item (`□`, `- [ ]`) that describes observable behavior | One test per item that fails when the item is violated; an item no test can observe (wording, documentation) is checked in review |
 | MUST / NEVER rule | A positive and a negative test (a POST-only action rejects any other method; a value that must never be logged never appears in the log) |
 | Defined error, status, exit code or message | A test that triggers it and asserts the exact code and message |
