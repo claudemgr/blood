@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310859
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310901
 
 ## Blood Platform Status
 
@@ -6518,7 +6518,7 @@ Use Blood's first-party packages when the required capability exists. `blood pkg
 
 When researched (2026-12) Blood had no default crypto or TLS backend. An application provides `crypto.awslc` and `tls.awslc` (AWS-LC through FFI, `allow_ffi: true`, Argon2 included), or `tls.Disabled` when it serves no TLS. The pure-Blood `*.Unaudited` packages and `std.crypto` are unaudited and are used in tests only; no release ships them, and nothing claims an audit the project does not have.
 
-**Not found when researched (2026-12), so research again ("Blood Capability Research"):** MySQL/MariaDB and SQL Server drivers, and a libSQL client. libSQL can be reached over its HTTP protocol with the `http` client. While a driver a project needs is still missing after that research, the server reports it as unavailable, naming it, and never substitutes another database.
+**Databases not supported yet:** MySQL/MariaDB and SQL Server (no driver when researched, 2026-12), and a native libSQL client (libSQL can be reached over its HTTP protocol with the `http` client). This is not an error, a defect or a gap to report: a Blood project does not offer them yet, wherever this specification names them, and supports each one as Blood adds it ("Blood Capability Research").
 
 # PART 4: OS-SPECIFIC PATHS
 
