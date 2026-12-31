@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310939
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310940
 
 ## Blood Platform Status
 
@@ -5872,6 +5872,36 @@ updated.
 
 The Blood package lock does not verify licenses or known vulnerabilities.
 
+## README.md License Badge (REQUIRED)
+
+**Every README.md MUST include a license badge:**
+
+```markdown
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
+```
+
+This badge should appear in the badges section near the top of README.md.
+
+## Docker Annotations (REQUIRED)
+
+**License metadata is applied as an OCI annotation at build time — no LABEL in Dockerfile:**
+
+Pass `--annotation "org.opencontainers.image.licenses={distribution_license}"` to `docker buildx build`.
+
+See PART 26: DOCKER for complete annotation requirements.
+
+## Common Mistakes (AVOID)
+
+| Mistake | Why It's Wrong | Correct Approach |
+|---------|----------------|------------------|
+| No LICENSE.md file | Legally ambiguous | Always include LICENSE.md |
+| Missing embedded licenses | License violation | Include ALL dependency licenses |
+| Adding a dependency without a license check | A license the policy denies, or obligations the release does not meet | Check the license against "Licensing Policy" before adding the dependency |
+| Outdated license attributions | Inaccurate legal compliance | Update when dependencies change |
+| Only listing library names | Incomplete attribution | Preserve copyright notices; follow Option A/B format rules (full text only where the license requires it, e.g. Apache 2.0 NOTICE) |
+| Mixing incompatible licenses | Legal conflicts | Verify compatibility |
+| No automation | Manual errors | Use CI checks |
+
 ## Embedded Datasets and Content (Provenance Before Embedding)
 
 **Provenance applies to licensed works, not to data.** A licensed work is something distributed under its own license or terms that the project ships: a font, an icon set, an image, sound or video asset, a GeoIP-style database, a published dataset or corpus, a third-party translation catalogue, or code. Only a licensed work has provenance to document. Everything else is used as given (`src/data/**`, test fixtures, sample data and any content the owner supplies, copied or exported from web pages included): no provenance record, license or permission check, ownership question or `source` key, ever. The owner supplying it is the authorization, and the AI never asks about it.
@@ -5887,6 +5917,32 @@ The Blood package lock does not verify licenses or known vulnerabilities.
 | **Unknown or unusable terms** | A licensed work the AI would obtain itself, whose license is unknown or forbids redistribution, is not used: the AI takes another or writes original content |
 | **Generated content** | Content the AI writes at the owner's direction is the owner's, is listed under "Original content" on the attribution surface, and names no third party and never an invented source |
 | **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, I18N & A11Y → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
+
+## License Compatibility Matrix
+
+This is guidance, not a blanket license determination. Evaluate the exact work and how it is used: code copied into or linked with the application can create a combined work; a collection of independent manuals, data, or assets can retain separate licenses when the terms permit that distribution and the works remain independent. Preserve each work's required notices and conditions. Attribution alone never grants permission.
+
+| Use | Rule |
+|-----|------|
+| MIT project code + code dependencies | Source code is MIT and every built binary is GPL-3.0-or-later; third-party parts keep their own licenses, and an AGPL dependency is allowed only when IDEA.md names it ("Licensing Policy") |
+| MIT project + separate bundled work | May coexist only when redistribution is permitted, each work remains identifiable under its own license, and all conditions are met; do not relicense it as MIT |
+
+**Code dependency exception (AGPL):** used only after `IDEA.md` records its exact module, version, license, integration method, rationale and obligations, and the check is given a scoped exception ("Licensing Policy"). A denied license has no exception.
+
+**When in doubt:** Identify the exact license and integration terms before copying, linking, modifying, or distributing the work.
+
+## Resources
+
+- MIT License Template: https://opensource.org/licenses/MIT
+- License Compatibility: https://www.gnu.org/licenses/license-compatibility.html
+- Blood packages: https://github.com/anomalyco/blood
+- OSI Approved Licenses: https://opensource.org/licenses
+
+---
+
+**License Rules:** `LICENSE.md` is required in the root and must preserve every required third-party notice and license. Attribution does not replace permission or other license conditions. Apply the code-dependency policy to linked or copied code; review independent bundled content under its own license and record its provenance. Update records when dependencies or content change; automate checks where practical.
+
+---
 
 # PART 3: PROJECT STRUCTURE
 
@@ -38872,7 +38928,7 @@ rm -rf "$TEMP_DIR"
 
 **No `vuln-scan` job:** no dependency vulnerability scanner for Blood packages was found (researched 2026-12; check again first). Add the job, with this name, when one exists; until then advisories are reviewed by hand against `package.lock`, and `image-scan` covers the image.
 
-**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 26 → "Build Matrix").
+**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 25 → "Build Matrix").
 
 **Every project ships CI/CD workflow files for ALL five providers (GitHub, GitLab, Gitea, Forgejo, Jenkins); the provider that hosts the repository is the one that runs them.** The one exception is `.github/workflows/docs.yml` (GitHub Pages deploy, PART 30), which has no twin on the other providers because GitHub Pages exists only on GitHub.
 

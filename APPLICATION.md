@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310939
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310940
 
 ## Blood Platform Status
 
@@ -2001,7 +2001,7 @@ No hidden telemetry. Any analytics, crash reporting, or update pings must be doc
 
 **No `vuln-scan` job:** no dependency vulnerability scanner for Blood packages was found (researched 2026-12; check again first). Add the job, with this name, when one exists; until then advisories are reviewed by hand against `package.lock`, and `image-scan` covers the image.
 
-**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 26 → "Build Matrix").
+**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 5 → "Target Matrix").
 
 ## CI/CD Rules
 

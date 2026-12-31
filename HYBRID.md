@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310939
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310940
 
 ## Blood Platform Status
 
@@ -37023,7 +37023,7 @@ Before running any `rm -rf`:
 
 **No `vuln-scan` job:** no dependency vulnerability scanner for Blood packages was found (researched 2026-12; check again first). Add the job, with this name, when one exists; until then advisories are reviewed by hand against `package.lock`, and `image-scan` covers the image.
 
-**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 26 → "Build Matrix").
+**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 6 → "Build Matrix").
 
 > This PART defines the combined application's CI/CD policy, workflow permissions, action pinning, required provider workflows, post-push verification, Docker-wrapped steps, and release integrity. The merged pipeline builds the default static application/server binaries, optional GUI binaries when IDEA.md declares GUI, and the server-mode Docker image from the default binary in the SAME workflow run — there is no separate server-only CI pipeline versus application-only CI.
 
