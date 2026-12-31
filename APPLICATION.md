@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612301451
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310625
 
 ## Blood Platform Status
 
@@ -897,6 +897,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 - Secrets must not be stored in world-readable files
 - **Unknown keys are removed:** a key neither this specification nor IDEA.md defines is deleted from the config file when it is loaded, with a `.bak` copy beside it, an atomic rewrite and kept comments
 - **No migrations:** there is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version. The application records the `%Y%m%d%H%M` of this specification's title line as `template_version` in its config file; at start, a config or database whose recorded value is missing or older than the reset cutoff `202612301451` is recreated with defaults, with one WARN naming both versions
+- **Existing migrations are removed:** a project that carries migration code deletes all of it (migration files, tools and commands, data conversions, legacy key, path and format handling, schema rebuilds, and their tests and documentation); every schema is written in its final form
 
 ## Logging & Log Rotation
 
