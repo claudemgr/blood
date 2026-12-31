@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310909
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310920
 
 ## Blood Platform Status
 
@@ -33635,7 +33635,7 @@ metric:
 | **Database** | Queries, duration, connections, errors | Database performance |
 | **Cache** | Hits, misses, evictions, size | Cache effectiveness |
 | **Scheduler** | Tasks run, duration, failures | Background task health |
-| **System** | CPU, memory, disk | System resources (`include_system`) |
+| **System** | CPU, memory, disk | System resources, always collected |
 | **Business** | Domain counters (requests, jobs, items) | Application-specific |
 
 ## Metric Naming Conventions
@@ -33717,8 +33717,8 @@ metric:
 |----------|-----------------|
 | **Cache metrics** | If using cache (Redis, in-memory) |
 | **Scheduler metrics** | If using background scheduler (PART 18) |
-| **System metrics** | If `include_system: true` in config |
-| **Runtime metrics** | If `include_runtime: true` in config |
+| **System metrics** | Always |
+| **Runtime metrics** | Always |
 | **Business metrics** | App-specific (domain counters — requests, jobs, items, etc.) |
 
 ## Complete Metrics Reference
@@ -33840,7 +33840,7 @@ metric:
 
 **Cardinality note:** `per_ip` is a `limit` label *value*, never a per-address label. Never use a raw client IP as a metric label — per-IP labels are unbounded-cardinality and a memory-DoS vector. The rate limiter must cap the set of tracked IPs (e.g., a fixed-size LRU) or aggregate; never emit one label value per unique client IP. Log per-IP details to structured logs instead; metrics answer "how many?" while logs answer "which IPs?"
 
-### System Metrics (if `include_system: true`)
+### System Metrics
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
@@ -33852,7 +33852,7 @@ metric:
 | `system_disk_used_bytes` | Gauge | `path` | Disk space used |
 | `system_disk_total_bytes` | Gauge | `path` | Total disk space |
 
-### Blood Runtime Metrics (if `include_runtime: true`)
+### Blood Runtime Metrics
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
