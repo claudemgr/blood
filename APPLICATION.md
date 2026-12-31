@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311323
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311337
 
 ## Blood Platform Status
 
@@ -1282,7 +1282,7 @@ BUILD_SET = build_set() { \
 	}
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker test lint clean help
 
 # =============================================================================
 # BUILD - Development binaries (local platform and every release target)
@@ -1345,6 +1345,20 @@ docker:
 	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
 
 # =============================================================================
+# LINT - Static analysis and format checks in Docker, no tests
+# =============================================================================
+lint:
+	@mkdir -p $(BLOOD_CACHE)
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		blood check; \
+		blood lint; \
+		shellcheck scripts/*.sh; shfmt -d -i 2 -ci scripts/*.sh; \
+		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi'
+
+# =============================================================================
 # TEST - Checks, lint and tests in Docker, then the binary checks
 # =============================================================================
 test:
@@ -1375,6 +1389,7 @@ help:
 	@echo "Targets:"
 	@echo "  build    Development binaries to $(BINDIR)/"
 	@echo "  test     Check, lint, unit tests, then the binary checks (start, --help, --version, CLI)"
+	@echo "  lint     Static analysis and format checks, no tests"
 	@echo "  release  Production binaries, source archive and checksums to $(RELDIR)/"
 	@echo "  docker   Container image for the local platform (no push)"
 	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
@@ -2957,7 +2972,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] build uses only release options documented for the selected Blood version
 - [ ] Repo has `assets/` (build-time source) and a generator step that embeds it in the binary ("Embedded Assets")
 - [ ] No source files in any language other than Blood contribute to the binary (small Docker shell helpers excepted)
-- [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `clean`, `help`
+- [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `lint`, `clean`, `help`
 - [ ] `LICENSE.md` contains the manually reviewed third-party attribution section
 - [ ] no scanner or SBOM generator is assumed to be pre-installed in the build image
 - [ ] `package.blood` follows the current Blood manifest schema; repository and license metadata are recorded in repository files

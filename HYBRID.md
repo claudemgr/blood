@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311323
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311337
 
 ## Blood Platform Status
 
@@ -6184,12 +6184,13 @@ No FreeBSD target was listed when researched (2026-12). Read the current Blood t
 
 ## Makefile
 
-**Six targets (`build`, `test`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` removes only `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/`; `help` lists the targets (the default goal); neither builds anything. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none. A restricted build helper or scanner data that a project's `SPEC.md` requires is built by `make build` (a step of its recipe, output under `$PROJECT_TMP_DIR`), never by a seventh target such as `build-helper`.
+**Seven targets (`build`, `test`, `lint`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` removes only `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/`; `help` lists the targets (the default goal); neither builds anything. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none. A restricted build helper or scanner data that a project's `SPEC.md` requires is built by `make build` (a step of its recipe, output under `$PROJECT_TMP_DIR`), never by a seventh target such as `build-helper`.
 
 | Target | Purpose | Output Location | When to Use |
 |--------|---------|-----------------|-------------|
 | `build` | Development binaries, local platform and every release target (symbols kept) | `$PROJECT_TMP_DIR/blood/bin/` | Active coding, debugging, cross-platform verification |
 | `test` | `blood check`, `blood lint`, shell checks, `blood test`, then the binary checks (start, `--help`, `--version`, CLI) | Test report | Before every commit |
+| `lint` | `blood check`, `blood lint` and the shell lint, with no tests | stdout | While working; `test` runs it too |
 | `release` | Production binaries for every release target (optimized), source archive and checksums; never tags or publishes | `$PROJECT_TMP_DIR/blood/release/` | Checking the production artifacts locally |
 | `docker` | Build the container image for the local platform (no push: CI/CD publishes) | `$REGISTRY` tags | Container deployment |
 | `clean` | Remove `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/` | none | Fresh start |
@@ -6278,7 +6279,7 @@ BUILD_SET = build_set() { \
 	}
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker test lint clean help
 
 # =============================================================================
 # BUILD - Development binaries (local platform and every release target)
@@ -6341,6 +6342,20 @@ docker:
 	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
 
 # =============================================================================
+# LINT - Static analysis and format checks in Docker, no tests
+# =============================================================================
+lint:
+	@mkdir -p $(BLOOD_CACHE)
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		blood check; \
+		blood lint; \
+		shellcheck scripts/*.sh; shfmt -d -i 2 -ci scripts/*.sh; \
+		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi'
+
+# =============================================================================
 # TEST - Checks, lint and tests in Docker, then the binary checks
 # =============================================================================
 test:
@@ -6371,6 +6386,7 @@ help:
 	@echo "Targets:"
 	@echo "  build    Development binaries to $(BINDIR)/"
 	@echo "  test     Check, lint, unit tests, then the binary checks (start, --help, --version, CLI)"
+	@echo "  lint     Static analysis and format checks, no tests"
 	@echo "  release  Production binaries, source archive and checksums to $(RELDIR)/"
 	@echo "  docker   Container image for the local platform (no push)"
 	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
@@ -41308,7 +41324,7 @@ DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
 
 Before proceeding, confirm you understand:
 - [ ] Docker uses tini as init, Alpine base
-- [ ] Makefile has exactly 6 targets (build, test, release, docker, clean, help); no `all`
+- [ ] Makefile has exactly 7 targets (build, test, lint, release, docker, clean, help); no `all`
 - [ ] Binary naming: NEVER include -musl suffix
 - [ ] Linux amd64 and arm64 builds required, plus every other declared target ("Build Matrix")
 
