@@ -13,7 +13,7 @@ projects to Blood's TLS and cryptography packages where required and identify
 those components as unaudited, consistent with Blood's current upstream
 security status. Blood is pre-alpha, so its syntax, APIs, package manifests,
 and target support can change. Check each template's upstream references
-against the compiler version selected by the project.
+against the latest Blood release.
 
 The code blocks identified as pseudocode or behavioral examples are not
 compilable Blood source. The templates specify project requirements; they are

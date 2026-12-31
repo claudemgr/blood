@@ -1,19 +1,21 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311516
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311541
 
 ## Blood Platform Status
+
+**Always the latest Blood.** No file of a project hardcodes a Blood version. Before Blood work the AI checks the latest upstream release and the version `casjaysdev/blood:latest` ships, uses the latest, reads what changed and updates the code to it; an image that lags the latest release is fixed in the image repository. `package.blood` and `workspace.blood` name no `toolchain` version, and a date in this specification records when something was researched, never which version to use.
 
 Blood is pre-alpha and its APIs may change before 1.0. When researched (2026-12) Blood had no default crypto or TLS backend. An application provides `crypto.awslc` and `tls.awslc` (AWS-LC through FFI, `allow_ffi: true`, Argon2 included), or `tls.Disabled` when it serves no TLS. The pure-Blood `*.Unaudited` packages and `std.crypto` are unaudited and are used in tests only; no release ships them, and nothing claims an audit the project does not have. Blood source uses package namespaces
 and dot paths, with no Rust-style imports, `::` paths, or semicolons. Use Blood's
 documented task services for concurrency; do not prescribe Rust `async`/`await`
 or Tokio APIs. Use only compiler, library, and package features documented by
-the selected Blood version.
+the latest Blood release.
 
 Current upstream references: [Blood README](https://github.com/anomalyco/blood),
 [language guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/language.md),
 [packages guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/packages.md),
 [testing guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/testing.md), and
 [target guide](https://github.com/anomalyco/blood/blob/dev/docs/targets.md). Check
-these sources against the pinned compiler because Blood is pre-alpha.
+these sources against the latest release because Blood is pre-alpha.
 
 ## Blood Capability Research
 
@@ -812,10 +814,7 @@ In doubt, do not delete: report the wrong type. The reverse never applies: a dir
 
 ## Toolchain Rules
 
-Blood projects use the compiler version pinned by `toolchain` in `package.blood`
-or `workspace.blood`. The build image is `casjaysdev/blood:latest`. Blood source
-uses `.blood` files, package metadata uses `package.blood`, and resolved package
-contents are recorded in `package.lock`.
+Blood projects use the latest Blood release, the one `casjaysdev/blood:latest` ships; no version is pinned ("Blood Platform Status").
 
 ## Required Commands
 
@@ -834,7 +833,7 @@ Run these commands inside the build image:
 
 ## Platform Support
 
-Blood is pre-alpha and its platform list changes. The tables below were researched at Blood 0.0.28 (2026-12-31); read the current upstream release and target guide before changing them.
+Blood is pre-alpha and its platform list changes. The tables below were researched 2026-12-31; read the latest upstream release and target guide before relying on them.
 
 ### Runtime platforms
 
@@ -935,7 +934,7 @@ The `assets/` directory holds source files (fonts, icons, themes, schemas, local
 
 ## Built-in GUI
 
-**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (Blood 0.0.25 source, researched 2026-12-31). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (researched 2026-12-31; check the latest release). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
 
 - A project whose IDEA.md declares the GUI as its only surface ships the same single binary
 - GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps that binary
@@ -980,7 +979,7 @@ docker/
 
 **All Blood projects use `casjaysdev/blood:latest` — never create `docker/Dockerfile.build` or `build-toolchain.yml` unless a verified extra tool is needed, and then `FROM casjaysdev/blood:latest`.** The Debian-based image holds the latest Blood release with Clang, plus `shellcheck`, `shfmt`, `make`, `git`, `jq`, `yq`, `actionlint` and `markdownlint`. A tool a rule of this specification needs and the image lacks is added in the image repository, never installed by a workflow step or on the host.
 
-**Pin the compiler in one place.** `toolchain` in `package.blood` or `workspace.blood` names the version; no workflow, Makefile, Dockerfile or script pins another one.
+**No compiler pin.** No `package.blood`, `workspace.blood`, workflow, Makefile, Dockerfile or script names a Blood version ("Blood Platform Status").
 
 CI workflows reference this image directly: `container: image: casjaysdev/blood:latest`.
 
@@ -1993,7 +1992,7 @@ No code-coverage tool for Blood was found (researched 2026-12; check again befor
 - Use Blood TLS packages (`tls` and `http.tls`) for all supported transport security. Use platform APIs only when Blood docs require them and they are available through a documented Blood boundary; do not silently substitute another TLS stack.
 - **Cryptographic agility:** use Blood cryptography APIs for key generation, hashing, signing, and encryption. Keep algorithm identifiers versioned in stored formats. Require a post-quantum or hybrid TLS group only when the selected Blood TLS version documents and supports it; otherwise record the limitation and do not claim post-quantum protection. Never implement cryptographic primitives in application code.
 - Use Blood cryptography APIs and documented secret-handling facilities for in-memory secrets
-- Use Blood cryptography and documented Blood platform interfaces for secret generation and protected storage. If the selected Blood version has no supported OS keyring interface, record that gap instead of naming an unverified binding.
+- Use Blood cryptography and documented Blood platform interfaces for secret generation and protected storage. If the latest Blood release has no supported OS keyring interface, record that gap instead of naming an unverified binding.
 
 ## Secrets and Sensitive Data
 
@@ -2969,7 +2968,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that package is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Blood-Only Application")
 - [ ] If GUI is in scope, X11 and Wayland forwarding sample commands are documented and work against real Xorg/XWayland and Wayland sessions
 - [ ] `Blood toolchain pin in package.blood` pins the toolchain; `documented Blood release flags` remaps paths and sets the documented release flags for each supported target; do not assume static linkage
-- [ ] build uses only release options documented for the selected Blood version
+- [ ] build uses only release options documented for the latest Blood release
 - [ ] Repo has `assets/` (build-time source) and a generator step that embeds it in the binary ("Embedded Assets")
 - [ ] No source files in any language other than Blood contribute to the binary (small Docker shell helpers excepted)
 - [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `lint`, `clean`, `help`
@@ -3394,7 +3393,7 @@ maintainer_email: jane@example.com
 - Symlinks are created relative to the dotfiles repo so the home directory remains portable
 
 **Platform constraints:**
-- POSIX-style filesystem operations; if the selected Blood version supports NTFS symlinks, use its documented filesystem APIs. Creating them requires Developer Mode or elevated privileges; junctions are a separate mechanism.
+- POSIX-style filesystem operations; if the latest Blood release supports NTFS symlinks, use its documented filesystem APIs. Creating them requires Developer Mode or elevated privileges; junctions are a separate mechanism.
 
 **Trust boundaries & abuse cases:**
 - Repo contents are the user's own but treated as untrusted path input: every target path is validated to resolve inside `$HOME`

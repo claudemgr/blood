@@ -1,19 +1,21 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311520
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612311541
 
 ## Blood Platform Status
+
+**Always the latest Blood.** No file of a project hardcodes a Blood version. Before Blood work the AI checks the latest upstream release and the version `casjaysdev/blood:latest` ships, uses the latest, reads what changed and updates the code to it; an image that lags the latest release is fixed in the image repository. `package.blood` and `workspace.blood` name no `toolchain` version, and a date in this specification records when something was researched, never which version to use.
 
 Blood is pre-alpha and its APIs may change before 1.0. Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack"). Blood source uses package namespaces
 and dot paths, with no Rust-style imports, `::` paths, or semicolons. Use Blood's
 documented task services for concurrency; do not prescribe Rust `async`/`await`
 or Tokio APIs. Use only compiler, library, and package features documented by
-the selected Blood version.
+the latest Blood release.
 
 Current upstream references: [Blood README](https://github.com/anomalyco/blood),
 [language guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/language.md),
 [packages guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/packages.md),
 [testing guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/testing.md), and
 [target guide](https://github.com/anomalyco/blood/blob/dev/docs/targets.md). Check
-these sources against the pinned compiler because Blood is pre-alpha.
+these sources against the latest release because Blood is pre-alpha.
 
 ## Blood Example Status
 
@@ -4631,7 +4633,7 @@ blood build <entry> --release --target linux-x64 -o <artifact-path>
 Use Blood TLS packages (`tls` and `http.tls`) for all supported transport
 security, and use Blood cryptography for key generation, hashing, signing,
 encryption, and password derivation. Follow only APIs documented by the
-selected Blood version. Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
+latest Blood release. Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 **Security suggestions (not requirements):**
 
@@ -6510,7 +6512,7 @@ cd /path/to/project && docker build -f docker/Dockerfile .
 
 ## Platform Support
 
-Blood is pre-alpha and its platform list changes. The tables below were researched at Blood 0.0.28 (2026-12-31); read the current upstream release and target guide before changing them.
+Blood is pre-alpha and its platform list changes. The tables below were researched 2026-12-31; read the latest upstream release and target guide before relying on them.
 
 ### Runtime platforms
 
@@ -6544,7 +6546,7 @@ Projects list the exact release targets they support in README and CI.
 
 | Rule | Description |
 |---|---|
-| Compiler pin | Pin the Blood compiler in `toolchain` within `package.blood` or `workspace.blood`; use a version supported by the selected `casjaysdev/blood:latest` image |
+| Compiler | The latest Blood release from `casjaysdev/blood:latest`; no `toolchain` version |
 | Build image | Run compiler, lint, test, and package commands inside `casjaysdev/blood:latest` |
 | Project manifest | Use Blood's `package.blood`; use `workspace.blood` for a workspace and `package.lock` for locked dependencies |
 | Source files | Blood source files end in `.blood`; tests use `*_tests.blood` |
@@ -15484,7 +15486,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 
 **Algorithm agility.** Every stored or transmitted object that depends on an algorithm names it: `enc:v1:` for encrypted values, `alg` and `kid` for signatures, `$argon2id$` for password hashes. A verifier accepts a closed list and rejects any other name. A new algorithm is a new value; an existing value never changes its meaning. A post-quantum algorithm is used as a HYBRID with the classical one (both must hold) until the standards and the libraries have settled. No project implements its own post-quantum cryptography.
 
-**Test.** Exercise TLS handshakes with the configured Blood TLS package, verify certificate validation and rejection behavior, and record the negotiated protocol and algorithm only when the package exposes those values. Do not claim post-quantum negotiation unless the selected Blood version documents it and the test observes it.
+**Test.** Exercise TLS handshakes with the configured Blood TLS package, verify certificate validation and rejection behavior, and record the negotiated protocol and algorithm only when the package exposes those values. Do not claim post-quantum negotiation unless the latest Blood release documents it and the test observes it.
 
 ## Security Headers
 
@@ -32305,7 +32307,7 @@ notify:
 | Any hostname (including one that resolves to a private address) | Verified against the system roots and the hostname |
 
 - **Keyed on the configured host string, never on DNS results** — a hostname that resolves to a private address is still verified, so DNS answers can never downgrade verification
-- Classify special-use IP addresses with a network API documented by the selected Blood version. Preserve normal certificate validation; never disable verification as a workaround.
+- Classify special-use IP addresses with a network API documented by the latest Blood release. Preserve normal certificate validation; never disable verification as a workaround.
 - **Unchanged otherwise:** `tls: none` still sends plaintext, `tls: starttls` and `tls: tls` still require the upgrade to succeed (no silent plaintext fallback), and `AUTH` is sent only after TLS is established
 - **One info line at startup and on config change:** `SMTP host {ip} is a private address: TLS certificate verification skipped` — never per message
 - The startup connection test (EHLO) and every send use the same policy, so a relay that passes the test never fails later on verification
@@ -32990,7 +32992,7 @@ notify:
 
 **A single scheduled task MUST NEVER be able to crash the scheduler or the server process.**
 
-Every task run MUST handle returned Blood errors at its own task boundary, isolated from the scheduler's control loop and other tasks. Do not claim that runtime traps are recoverable unless the selected Blood version documents and tests that behavior:
+Every task run MUST handle returned Blood errors at its own task boundary, isolated from the scheduler's control loop and other tasks. Do not claim that runtime traps are recoverable unless the latest Blood release documents and tests that behavior:
 
 | Requirement | Description |
 |-------------|-------------|
@@ -32998,7 +33000,7 @@ Every task run MUST handle returned Blood errors at its own task boundary, isola
 | **Scheduler loop survives** | A panicking task MUST be logged and marked `failed` for that run — the scheduler loop itself MUST keep running and MUST still fire the task's next scheduled occurrence |
 | **No cross-task impact** | A panic in one task MUST NOT skip, delay, or corrupt the state of any other task |
 | **Same guarantee as HTTP handlers** | This is the same non-negotiable guarantee as the per-request returned-error handling requirement in "Error Pages (MUST Match Theme)" — a background job is not exempt just because no browser is watching it |
-| **Runtime isolation** | Handle returned Blood errors at the request or task boundary. Do not claim that a runtime trap can be caught unless the selected Blood version documents and tests that behavior |
+| **Runtime isolation** | Handle returned Blood errors at the request or task boundary. Do not claim that a runtime trap can be caught unless the latest Blood release documents and tests that behavior |
 
 ## NEVER Use External Schedulers
 
@@ -50347,7 +50349,7 @@ pub async fn ensure_configured() -> Result<()> {
 
 **When GUI mode is available, the toolkit is the one below. No Electron, no web views.**
 
-**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}-cli`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (Blood 0.0.25 source, researched 2026-12-31). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}-cli`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. On macOS and Windows the GUI uses `pkg/ui`. **A GUI in a static Linux or BSD binary is not supported yet:** `pkg/ui` compiles C sources there and links wgpu, FreeType and HarfBuzz (researched 2026-12-31; check the latest release). This is not an error or a gap to report: on Linux and BSD the auto-detect rule picks TUI or CLI, a forced GUI mode reports `gui_unavailable`, and the GUI is added there as Blood supports it ("Blood Capability Research").
 
 | Platform | Toolkit |
 |----------|---------|
