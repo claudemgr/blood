@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310932
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612310936
 
 ## Blood Platform Status
 
@@ -33295,55 +33295,2130 @@ fn service_main(_arguments: Vec<std::ffi::OsString>) {
 
 ---
 
-# PART 23: TESTING AND DEVELOPMENT
+# PART 23: TESTING, QUALITY & DEBUGGING
 
-## Required Checks
+> This PART defines testing, quality gates, debugging and performance rules for the native GUI/TUI/CLI surfaces and the server surfaces in this combined application, including host safety, Docker isolation, coverage, route testing, and process/file cleanup. Quality-gate tooling (`blood check`, `blood lint`, `blood test`) is stated once and applies to the whole binary — native surfaces and server surfaces alike, since both ship in the same binary.
 
-Run the Blood toolchain inside `casjaysdev/blood:latest`. The baseline gate is:
+## Required Quality Gates
 
-1. `blood check`
-2. `blood lint`
-3. `blood test`
+All gates execute inside the project Docker container (PART 6 → "Docker Rule"). The "Logical Command" column shows the Blood invocation; the actual command is Docker-wrapped, and `sh scripts/gen.sh && blood pkg fetch` runs first.
 
-Blood tests are written in `.blood` source files with `test` blocks and are
-organized in `*_tests.blood` batches. Use Blood's test services to replace
-filesystem, clock, random, network, and output dependencies where available.
-Do not use Rust `#[cfg(test)]` modules, Cargo test profiles, or Rust coverage
-tools.
+| Gate | Logical Command |
+|------|-----------------|
+| Type and package check | `blood check` |
+| Linting | `blood lint` (`blood lint --fix --dry-run` previews fixes) |
+| Tests | `blood test` |
+| Shell scripts | `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh` |
+| Vulnerability scan | no scanner for Blood packages was found (researched 2026-12; check again first): advisories are reviewed by hand against `package.lock` |
+| License enumeration | by hand from `package.lock` (PART 24 → "Suggested CI Steps") |
+| GUI smoke (X11 and Wayland) | run the built GUI binary against the display socket (PART 6 → "X11 and Wayland Forwarding") |
 
-## Functional Test Requirements
+## Coverage Gate
 
-Test observable behavior, not only compilation. Cover normal and invalid
-inputs, authorization boundaries, error responses, state changes, protocol
-limits, and cleanup behavior. Every declared HTTP route has tests for its
-successful response and relevant failure and access-control cases. Test the
-same request through the actual Blood HTTP package or an isolated loopback
-service when the package's documented test interface supports it.
+No code-coverage tool for Blood was found (researched 2026-12; check again before each release). Until one exists, every rule and every reachable error path has a test and `blood test` passing is the gate. When one exists, `ci.yml` MUST enforce the threshold declared in `IDEA.md ## Project variables` (`coverage_minimum: 75`; default **60%**, never lowered), and CI fails below it.
 
-The current Blood documentation does not define a line-functional test results or
-threshold flag. Do not claim numeric line coverage. Keep a route and behavior
-inventory so reviewers can see which requirements have explicit tests.
+## Testing Rules
 
-## Integration and Binary Checks
+- Core business logic must have unit tests
+- Integration tests go in `tests/`
+- UI-specific code should keep as much logic as possible outside the UI layer so it is unit-testable
+- GUI/TUI smoke tests are required when those surfaces exist
+- Snapshot/golden tests are allowed for stable text output and rendering state, but must be intentionally reviewed
+- Fixes must include a test when the behavior is testable
 
-Run Blood checks and tests in Docker. Run any produced executable inside the
-same container or in the project's isolated system-test environment. A project
-may use Incus or a VM for service-manager, operating-system, browser, or network
-integration tests when that isolation is part of the test. Do not execute Blood
-binaries directly on the host.
+## Debug Rules
 
-Use `blood build <entry> --dev -o <path>` for a development artifact. Verify
-`--help`, `--version`, startup, and shutdown behavior by running the produced
-binary in the selected container or VM. Keep all artifacts and test output in
-the project-scoped temp directory.
+- Release builds default to user-friendly error messages
+- Debug/development mode may include verbose logs and stack traces
+- Do not expose sensitive data in logs
+- Panic behavior must be intentional and documented (`recover` used deliberately, not to swallow all errors)
+- GUI/TUI debug tooling must not leak into normal production UX by default
 
-## Test Data and Failures
+## Directory Naming
 
-Generate disposable test data at runtime in a project-scoped temp directory.
-Never commit credentials, production data, generated binaries, compiler
-stores, or test output. Keep each test deterministic and report the failing
-case and relevant sanitized diagnostic. Do not add retries or sleeps to hide a
-failure.
+**Singular** — Blood source directories use singular names to match the module path (`handler/`, `model/`, `middleware/`, `route/`) — `src/handler/handler.go` declares `package handler`, not `handlers`. This is a Go-specific rule: a directory name that disagrees with its package name is a smell (`go vet`/tooling and readers both expect them to match). Tooling directories that hold no Go package are always plural regardless of language (`scripts/`, `tests/`, `completions/`).
+
+---
+
+## Performance Rules
+
+- Optimize based on measured behavior, not guesses
+- Scale caches/worker counts from `runtime.NumCPU()` or documented defaults when relevant
+- Keep minimal-system defaults sensible
+- Avoid unnecessary allocations and duplicate state copies in hot paths
+- Never spawn unbounded goroutines — always cap with a semaphore, worker pool, or context cancellation
+- **MUST sustain at least 500,000 concurrently OPEN connections with no degradation** (no dropped connections, unbounded latency growth, crashes, or OOM) via non-blocking I/O, bounded worker pools, backpressure, and idle-connection reaping — this is an idle-capable target (keep-alive connections mostly idle between requests), NOT 500,000 requests executing in parallel, which stays CPU-bound and must go through the same capped worker pool; scale horizontally behind a load balancer once a single instance hits its OS file-descriptor or hardware ceiling — this is why the security and resource-safety rules in this spec (bounded queues, closed handles, capped goroutines, panic/recover boundaries) are non-negotiable
+
+**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the keep-alive timeout of 120 seconds. Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the connection-check duration of the table below (2 to 3 minutes). The 2-minute soak belongs to that acceptance run; run the 24-hour soak only when the user explicitly asks for it, as a separate, explicitly started run; neither the acceptance run nor any soak is part of routine `make test`. The load generator's source addresses are on the allowlist (`security.allowlist`) for the run, so the per-IP limiter does not distort the measurement; the limits themselves are never raised for it.
+
+**Acceptance procedure and pass criteria (defaults; IDEA.md may tighten them, never loosen them):** the run is reproducible and resource-bounded, and its report records every value below.
+
+| Part | Rule |
+|------|------|
+| **Generator** | Any generator that opens real connections and sends the existing health request, run from a separate host or container, never inside the server's own container. One source address offers fewer than 65,000 ports, so the target needs enough source addresses (or hosts), all on the `security.allowlist` for the run |
+| **Capacity** | The report records the CPU count, memory, the file-descriptor limit and the kernel connection settings of the server and the generator hosts; the server host is sized for the target, never the limits changed to fit the host |
+| **Ramp** | New connections are opened in steps of at most 5,000 per second until the target is reached, then held |
+| **Soak phase** | It starts when the connection check's hold ends, without restarting the server: the generator closes every connection beyond the soak share (default 10% of the target) in steps of at most 5,000 per second, then keeps the soak share open and sending for 2 minutes. The soak has its OWN baseline, taken 10% into the phase (after the closes have been reclaimed); its criteria compare the end of the soak with that baseline and never with the full-target hold, whose memory, descriptors and threads are higher by design. The report records the hold and the soak as two phases |
+| **Duration** | Connection check: hold the full target for 2 to 3 minutes after the ramp (3 minutes by default), never longer unless the user asks for it. Soak (part of the acceptance run): 2 minutes right after the connection check, under a steady load whose connection count and request rate are written in the report (default: 10% of the connection target, each connection sending one health request per interval); the memory and handle criteria below are measured over it against its own baseline (the Soak phase row). Long soak: 24 hours under the same load, ONLY when the user explicitly asks for it; it is never part of an automatic test, a checklist pass, a CI job or the acceptance run |
+| **Pass: connections** | At the end of the hold at least 99.9% of the target connections are established and received a valid response, at the end of the soak at least 99.9% of the soak share are, and the process did not crash, restart or get killed |
+| **Pass: latency** | The p99 of the health request during the hold is at most twice the p99 measured with 1% of the target open |
+| **Pass: memory and handles** | After the warm-up of each phase (the hold: the ramp and its first 10%; the soak: the closes and its first 10%) resident memory, the open-descriptor count and the goroutine or thread count each stay within 10% of their value at the end of that warm-up, with no steadily rising trend over the rest of the phase |
+| **Output** | The run writes its report outside the project tree ("Temporary Directory Structure"), and a failed run names the first criterion that failed |
+
+
+---
+
+## Host System Safety Applies to All Testing & Debugging
+
+**⚠️ The Host System Safety Rule (PART 0) applies to EVERY action in this PART. There is no testing exemption. ⚠️**
+
+When a test or debug step requires `reboot`, `systemctl`, `iptables`, `mount`, package install, network reconfiguration, or any other host-affecting command, that step MUST run inside a container, VM, chroot, or network namespace — never on the host.
+
+| Test Need | Run It Where |
+|-----------|--------------|
+| Run or test the compiled binary | `docker run --rm -v "$BUILD_DIR:/app" alpine:latest /app/{project_name}` or `./tests/docker.sh` / `./tests/incus.sh` |
+| Test systemd service install/start/stop | `incus exec {instance_name} -- systemctl ...` (Debian container) |
+| Test OpenRC service install/start/stop | `incus exec {instance_name} -- rc-service ...` (Alpine container) |
+| Test firewall integration | `docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" --cap-add=NET_ADMIN ...` |
+| Test network interface behavior | `ip netns exec {ns} ...` or inside Incus |
+| Test package install / dependency setup | Inside the build container or test container |
+| Test reboot / service restart behavior | `incus restart {instance_name}` |
+| Test mount / filesystem operations | Inside an Incus container, or an Incus VM when the kernel is involved |
+| Reproduce a kernel-param-dependent bug | Inside an Incus VM (`incus launch --vm`, see "Incus Virtual Machines") |
+
+**Host files are never written, replaced or deleted (NON-NEGOTIABLE).** No AI action, script, test or build step creates, overwrites, moves or deletes a file under a system path: `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`, `/var`, `/opt` or `/boot` (on current systems `/bin`, `/sbin` and `/lib` are symlinks into `/usr`, so a write to `/bin/x` replaces `/usr/bin/x`). Outside the project directory and the project temp tree (`$PROJECT_TMP_DIR`) nothing is written unless the task names that path; the product's own install on a person's machine is its install path, never AI or development work. A test that needs a fake command (`uname`, `curl`, `git`, a mock server) writes it ONLY into a directory it created with `mktemp -d` under the project temp tree, puts that directory first on `PATH` for the child process alone, and removes it on exit. Every such script starts with `set -u` and checks the directory before its first write: it is non-empty, it is an existing directory, and its resolved path (`realpath`) lies under the project temp tree, never `/`, `/usr`, `/bin` or `/etc`; a failed check aborts before any write. A system file reported as modified (`rpm -V`, `dpkg -V`) is reported to the user at once and never repaired silently.
+
+**See PART 0: "Host System Safety Rule" for the full forbidden-command list, allowed contexts, detection guidance, and the required refusal flow. See FINAL: "HOST SYSTEM SAFETY CHECKLIST" for audit items.**
+
+## NEVER Use Project Directory for Testing
+
+**See Critical Rules: Files & Directories Master Rules for complete forbidden lists.**
+
+**Testing Rule:** ALL runtime/test data MUST use temp directories:
+
+| REQUIRED | Example |
+|----------|---------|
+| Temp directory | `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/` |
+| Volume mounts | `$PROJECT_TMP_DIR/runs/{run-id}/volumes/` |
+| Test databases | In temp directory, never project |
+
+**The project directory is for SOURCE CODE ONLY. All runtime/test data goes to the OS temp directory.** A toolchain container may mount the checkout read-only to read and compile source. Commands that produce build/test output or runtime data write only under the project temp directory; a command that must modify source operates on a temporary source copy there. Never use a writable checkout bind mount for testing.
+
+**The checkout contains source and explicitly declared generated source snapshots, never disposable build/test output.** Local Make targets write build binaries and release outputs to the single stable language output paths under `$PROJECT_TMP_DIR` (`go/bin` and `go/release`, or `rust/bin` and `rust/release`). Test coverage, logs, runtime data, and disposable output use a run directory under `$PROJECT_TMP_DIR/runs/`. Bind-mount these paths into build containers; do not write generated candidates into the checkout. Build, test, and provider checks generate candidates under the run directory and compare them with declared snapshots without rewriting tracked files. Only an intentional maintainer update may promote reviewed candidates to the documented source paths. CI may stage final artifacts in its ephemeral job workspace only when the provider's artifact uploader requires workspace-relative paths.
+
+## AI Docker Compose Rules
+
+**AI assistants have STRICT rules about docker-compose usage:**
+
+### FORBIDDEN for AI (Human Use Only)
+
+| File | Purpose | Why AI Cannot Use |
+|------|---------|-------------------|
+| `docker/docker-compose.yml` | Production deployment | Human-only, production data |
+| `docker/docker-compose.dev.yml` | Development work | Human-only, manual testing |
+
+**AI must NEVER:**
+- Run `docker compose up` with `docker-compose.yml` or `docker-compose.dev.yml`
+- Use `./volumes/`, `./docker/rootfs/`, or any other project-directory path for runtime mounts (project directory pollution)
+- Create or modify files in the project directory during testing
+- Mount project directory paths as volumes
+
+### ALLOWED for AI (Automated Testing Only)
+
+| File | Purpose | How AI Uses It |
+|------|---------|----------------|
+| `docker/docker-compose.test.yml` | Automated testing | **Preferred:** run via the project's `tests/` scripts (`tests/run_tests.sh`, `tests/docker.sh`). **Fallback:** copy to temp dir and run directly, only when no `tests/` script exists yet |
+
+**AI testing workflow (fallback, when no `tests/` script exists):**
+```bash
+# 1. Create temp directory (REQUIRED)
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+
+# 2. Copy ONLY docker-compose.test.yml to temp dir
+cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
+export TEST_RUN_NAME="{project_name}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+
+# 3. Run from temp dir (./volumes resolves to $TEMP_DIR/volumes)
+cd "$TEMP_DIR" && docker compose up -d
+
+# 4. Run tests...
+
+# 5. Cleanup
+cd - && docker compose -f "$TEMP_DIR/docker-compose.yml" down -v --remove-orphans
+rm -rf "$TEMP_DIR"
+```
+
+### Path Rules
+
+| Path | Allowed | Why |
+|------|---------|-----|
+| `./volumes/` | ❌ NEVER in the source repo | Pollutes project directory |
+| `./docker/rootfs/` | ❌ NEVER for runtime | Build-time overlay only |
+| `$TEMP_DIR/volumes/` | ✅ ALWAYS | Proper temp directory isolation |
+| `$PROJECT_TMP_DIR/runs/{run-id}/volumes/` | ✅ ALWAYS | Runtime volume data under the stable project root |
+| `binaries/`, `releases/`, `target/` | ❌ Do not create | Local outputs belong under `$PROJECT_TMP_DIR/blood/`; CI may use its ephemeral workspace for uploaded artifacts |
+
+### Summary
+
+| Actor | docker-compose.yml | docker-compose.dev.yml | docker-compose.test.yml |
+|-------|-------------------|------------------------|------------------------|
+| **Human** | ✅ Production | ✅ Development | ✅ Testing |
+| **AI** | ❌ FORBIDDEN | ❌ FORBIDDEN | ✅ Preferred via `tests/` scripts; direct temp-dir invocation only as a fallback |
+
+## Config Files: Runtime-Generated Only
+
+**See Critical Rules: Files & Directories Master Rules - "NEVER Create These Files"**
+
+Config files are NEVER in the repository. They are generated at RUNTIME:
+
+| File | Location | Created When |
+|------|----------|--------------|
+| `server.yml` | `{config_dir}/server.yml` (see PART 5) | Server first run |
+| `cli.yml` | `~/.config/{internal_org}/{internal_name}/cli.yml` | CLI first run |
+
+**Why runtime-generated?**
+
+| Reason | Benefit |
+|--------|---------|
+| **Always current** | Embedded defaults always in sync with code |
+| **No maintenance** | No example files to become outdated |
+| **Cleaner repo** | Source code only, no runtime artifacts |
+
+**How configuration works:**
+
+1. **First run** - Binary auto-generates config in OS config directory with sane defaults
+2. **Flags/env override** - Command-line flags and environment variables override config
+3. **Manual edit** - Operators edit generated `server.yml` directly (there is no admin web UI)
+
+**Configuration precedence (highest to lowest):**
+1. Command-line flags
+2. Environment variables
+3. Config file (in OS config directory)
+4. Embedded defaults
+
+## Temporary Directory Structure
+
+Every project uses ONE stable temporary root. Do not create a new project root for each build, test, or E2E run:
+
+```text
+${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/
+├── blood/{pkgs,bin,release}/   # Blood package cache and local outputs
+├── rust/{cargo,rustup,sccache,target,bin,release}/ # Rust caches and local outputs
+├── android/{gradle,build}/ # Gradle user cache and Android build outputs
+└── runs/{run-id}/        # disposable runtime, test, coverage, and build outputs
+```
+
+Only create the language-specific cache paths the project uses. `{internal_name}` is stable; never add a random suffix to the project root. The single root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}`. `$TMPDIR` wins when set; otherwise use `$HOME/.local/tmp` on every platform. Never fall back to `/tmp` directly.
+
+### Shared project root and per-run isolation
+
+```bash
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
+trap 'rm -rf "$RUN_DIR"' EXIT INT TERM
+```
+
+`mktemp` is allowed only for a disposable child under this one root when concurrent runs need isolation. Save its exact path and clean only that run directory. Never make run-specific copies of a language cache (`go-cache-fresh`, `test-go-cache`, `build-go-cache`, or similar); every build and test uses the same cache path for that project and language. Persistence between jobs or runs through a provider cache is optional; every job must succeed from a cold cache.
+
+### Runtime code uses the same stable root
+
+**Blood:**
+```blood
+// PROJECT_TMP_DIR wins; otherwise ${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}.
+// Create the directory with owner-only permissions and return an error that names the step that failed.
+fn project_temp_root(project_org: &str, internal_name: &str) -> Result<PathBuf, AppError>
+```
+
+Create run directories only under `project_temp_root(...).join("runs")`; never call `os.TempDir()` or `std::env::temp_dir()` alone for project-owned data.
+
+### Language cache locations
+
+| Language | Canonical project cache paths | Tool settings |
+|----------|-------------------------------|---------------|
+| Blood | `$PROJECT_TMP_DIR/blood/{pkgs,bin,release}` | `BLOOD_CACHE` is `blood/pkgs`: a container mounts it at the same path and sets `BLOOD_PKG_CACHE`; local binaries and release outputs go in `blood/bin` and `blood/release`. |
+| Rust | `$PROJECT_TMP_DIR/rust/{cargo,rustup,sccache,target,bin,release}` | Set `CARGO_HOME`, `RUSTUP_HOME`, `SCCACHE_DIR`, and `CARGO_TARGET_DIR` to their matching paths; local binaries and release outputs go in `rust/bin` and `rust/release`. |
+| Android/Kotlin/Java | `$PROJECT_TMP_DIR/android/gradle` and `$PROJECT_TMP_DIR/android/build` | Set `GRADLE_USER_HOME`; configure every module's Gradle build directory under `android/build`. |
+
+Do not put caches or generated outputs in the source checkout, a container workspace, `$HOME/.cache/blood`, `$HOME/.cache`, `$HOME/.cargo`, `$HOME/.gradle`, or a provider-specific alternate cache path. All CI agents use `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}` for canonical caches, build outputs, coverage, and releases. Where the build starts containers itself (local development and Jenkins), bind-mount the canonical host paths; in a provider job container use the same paths inside the container; either way set the corresponding tool variables inside the container. CI may use its native cache service only to persist these same canonical paths; it must not create a second cache tree. Jenkins `archiveArtifacts` accepts workspace files only, so Jenkins copies only final release files into the `binaries/` staging directory of its disposable job workspace (the name the other providers use for upload-only assets, and one that `.gitignore` lists) immediately before archiving; `cleanWs()` removes it after the build and it is never committed. No directory named `.ci-tmp`, and no staging directory that `.gitignore` does not list, is ever created in the project root. The source checkout is never the build, cache, or release-output root.
+
+### Output and cleanup rules
+
+Persistent local build outputs go in the language-specific `bin`, `release`, or `target` paths listed above. Run-specific test data, coverage files, logs, E2E data, compose files, and runtime volumes go under `$PROJECT_TMP_DIR/runs/{run-id}/`. The repository contains source and intentional project files only. Local runs never create `binaries/`, `releases/`, `target/`, `.gradle/`, `.cache/`, `coverage.out`, or test logs in the checkout. CI may stage in its disposable job workspace under `binaries/` the final upload-only release assets AND the files one job hands to a later job (the image-scan tarball is one), because a provider's artifact mechanism needs workspace-relative paths; CI removes them after upload and never commits them. A provider that uploads artifacts only after the job's last step (GitLab) leaves the removal to the runner's cleanup of the disposable workspace; its jobs write every such file into `binaries/` and never at the checkout root.
+
+Clean the current run directory with its saved exact path when the run ends. At least weekly, inspect `$PROJECT_TMP_DIR/runs/` and remove only run directories older than 7 days after confirming no process or container is using them. At least monthly, inspect the sizes of the project's language caches and outputs. Keep one cache per language; never create `fresh`, test-specific, or build-specific cache copies. Go's build cache is managed by the Go tool; `go clean -cache` clears it, while `go clean -modcache` removes the entire module cache and should be used only when reclaiming space justifies downloading dependencies again. `cargo clean` removes the project's Cargo build artifacts; Cargo manages its global registry cache automatically on supported versions. Gradle manages unused cache entries automatically, and `./gradlew clean` removes project build outputs. Stop active builds before cleanup and follow each tool version's documented cache behavior. Never delete the project root or caches as part of ordinary run cleanup.
+
+Use mode `0700` for the project root and run directories when they may hold credentials, test secrets, or private runtime data. Keep credentials out of build caches and logs.
+
+**A test that runs a binary as another user** (a real `chown` or `setuid` to `nobody` or the service account, as in a lifecycle or privilege-drop test) needs every ancestor directory of that executable to be traversable by that user. A root container's `$HOME` is `/root` with mode `0700`, so a run directory under it stays unreachable even when the run directory itself is accessible, and the test fails with `permission denied`. Such a test therefore stages its executable and working directory in a fresh directory of the container's own `/tmp` (`mktemp -d /tmp/{internal_name}-XXXXXX`, mode `0755`, holding no credential or test secret), runs it from there and removes it when the test ends. `/tmp` is written explicitly, never `$TMPDIR`, because `$TMPDIR` can point back under `$HOME`: a Go test uses `os.MkdirTemp("/tmp", ...)`, never `t.TempDir()`, which follows `$TMPDIR`. This is the one use of `/tmp` the rules allow: the container is disposable (`--rm`, or the CI job container), the directory never reaches the host and holds no project data, and every other run file stays under the project temp root. It applies to every provider example alike, and the default of recording the steps with fakes (no real `chown` or `setuid`) is unchanged.
+## Container Usage
+
+**⚠️ NEVER RUN BINARIES DIRECTLY ON THE LOCAL MACHINE. ALWAYS USE CONTAINERS. ⚠️**
+
+**Scope:** this rule covers development, build and test execution by an AI or a developer. The END-USER install steps of the production README (download, `chmod +x`, run) are the product's own install path and run the binary directly on the user's machine, as they must.
+
+**See also: PART 0 → "No Host Toolchain or Binary Execution".**
+
+**ALL builds, tests, and binary execution MUST use containers. The local machine is for orchestration only.**
+
+| Rule | Description |
+|------|-------------|
+| **Local machine has NO Blood** | Blood is NOT installed on the local machine - don't even try |
+| **NEVER run binaries locally** | All binaries run inside containers, never directly. This includes EVERY invocation: `--help`, `--version`, `--status` and any other flag. There is no harmless command |
+| **NEVER** | Run `blood build` directly on local machine |
+| **NEVER** | Run `blood test` directly on local machine |
+| **NEVER** | Run `$PROJECT_TMP_DIR/blood/bin/{project_name}` on local machine |
+| **NEVER** | Run `$BUILD_DIR/{project_name}` on local machine |
+| **ALWAYS** | Build inside container, run inside container |
+
+### Container Types
+
+| Purpose | Tool | Image | When to Use |
+|---------|------|-------|-------------|
+| **Building** | Docker | `casjaysdev/blood:latest` | Compiling Blood code |
+| **Container testing** | Docker | `alpine:latest` | Quick tests, CI/CD |
+| **Full OS testing (systemd)** | Incus | `debian/trixie` | Systemd, services, integration |
+| **Full OS testing (OpenRC)** | Incus | `alpine/{latest_stable}` (newest numbered release) | OpenRC, services, integration |
+
+### Container Discipline (Keep Usage Low)
+
+**Every container costs CPU, memory and disk. Containers are few and short-lived; a leaked or redundant container is a spec violation.**
+
+| Rule | Description |
+|------|-------------|
+| **`--rm` always** | Every `docker run` uses `--rm`, for debugging, one-off checks and build runs alike. The only exemption is a detached (`-d`) test server or sidecar kept alive so its logs can be read after a failure; it still takes the name and caps of this table and is removed by exact name (`docker stop`, then `docker rm -v`) before the task ends. An exited container in `docker ps -a` means a run skipped `--rm`: remove it by exact name (Docker Container Rules) and fix the command |
+| **Named by convention** | `--name "{project_name}-XXXXXXXX"` where `XXXXXXXX` is EXACTLY 8 lowercase hex characters, produced by the snippet of "Name suffix" below; never other characters, a word or a task label (`-focused5`, `-test-net`). A sidecar puts its service before the suffix, `{project_name}-{service}-XXXXXXXX`. A container without `--name` (Docker's random `nostalgic_kirch`) is a violation: nothing ties it to a project, so no cleanup rule can find it. Every container of the project is found with `docker ps -a --filter "name=^{project_name}-"`. A script that must stop a container later records its name in a variable |
+| **Shared run prefix** | Ad-hoc runs reuse the Makefile prefix flags: `--rm --no-healthcheck`, `--memory`, `--cpus`, `--cpu-shares` and the cache mounts. Every sidecar (a database engine, the browser) takes the same caps: no container of the project runs without a memory and CPU limit. `--no-healthcheck` stops the toolchain image's service `HEALTHCHECK` from polling a one-shot container. Examples in this specification may show a shortened `docker run` (without `--name` or the shared prefix) to keep one subject visible; the rule governs every command a project ships (Makefile, scripts, docs, CI), where the full flags are written out |
+| **One container per phase** | Steps that belong together run in ONE `docker run ... sh -c "a && b && c"`, never a container per step (`blood pkg lock`, then `go mod download`, then `gofmt`, then `go vet`, then one package's tests). Checks a Makefile target does not cover are batched into one container as well. The Makefile targets follow the same rule: `build`, `test` and `release` each run in ONE container per phase, the cross-compile loop over every platform included; the rule forbids a container per step, not a second phase, so `test` runs the toolchain gates in ONE toolchain container (Phase 1) and then `./tests/run_tests.sh` (the Phase 2 basic tier), whose binaries execute in their own Alpine container because they must run on the target libc |
+| **Gate once per change set** | `make test` is the bounded routine source-code gate and runs ONCE after the edits for a change are finished. It excludes load, stress and soak tests; `INCUS_TESTS=1` is read only by `tests/incus.sh` (it selects that script's Incus checks and never enables a soak); `make test` does not read it. A failure is fixed, then the full gate runs again; no container per hypothesis, per file or per formatting fix |
+| **Capture once** | Every long-running command an AI session runs (`make test`, `make build`, an image build, a `tests/*.sh` script, a sync) is captured to a log from its FIRST run, never rerun just to see its output. The log is a project-scoped temp file under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX/` (never in the project tree), written with `cmd 2>&1 | tee "$LOG" | tail -n 40` so the terminal shows only a short tail; the exit status is the command's own (`set -o pipefail`). After a failure the log is read with `grep` or `tail`, and the command is rerun only after a change that could alter the result. The log is removed when the task is done |
+| **Project-scoped concurrency** | At most ONE run per project at any moment. A run is ONE toolchain or test container plus the sidecars it declares (database engines, the browser), which start after it and are removed before it ends. A second toolchain or test container while one is live is a violation, a "focused" check included: its steps go into the container already planned. A container is never kept alive to be entered later (`sleep infinity`, `tail -f /dev/null`, a `docker exec` loop): one `docker run` per phase, which then exits. Coordinate only within this repository: independent repositories may run concurrently and must not wait on a host-wide make/container lock. Sub-agents and forks never start containers: the main session runs the gate |
+| **Bounded** | Every routine container run has a time ceiling: the Makefile prefix wraps `docker run` in `timeout -k 30 $(DOCKER_TIMEOUT)` (default `3600`), and a script or an ad-hoc run does the same. Routine `make test` never includes performance, stress or soak runs. The 500,000-connection acceptance check is an explicit, manually started performance run, and the 24-hour soak runs only when the user explicitly asks for it; each has its own documented resource and time limits; never pass their opt-in settings through the routine test target or its container. A timed-out run is diagnosed, never retried with the same value. The signal is forwarded to the container's PID 1, and anything that survives is removed by exact name (Docker Container Rules) |
+| **Teardown even on failure** | A script that starts a container, sidecar, network or volume removes it in a `trap cleanup EXIT INT TERM` handler registered BEFORE the first one starts (see "Test Scripts (tests/ directory)") - a failed or interrupted run leaves nothing behind |
+| **Networks and volumes** | A test network is created as `{project_name}-XXXXXXXX` (the same suffix rule: never a fixed or task name such as `{project_name}-test-net`), never the default bridge or `--network host`, and removed by exact name (`docker network rm`) in the trap after its containers. A named volume a test creates follows the same name rule and is removed by `docker volume rm` in the trap. Anonymous volumes belong to their container and go with it (`--rm`, or `docker rm -v`). `docker network prune` and `docker volume prune` stay forbidden |
+| **Browser sidecar** | The E2E `chromedp/headless-shell` sidecar is named `{project_name}-browser-XXXXXXXX`, runs on the script's own test network with the memory and CPU caps, and lives only while `tests/e2e.sh` runs: the script's trap removes it even when the run fails or is interrupted |
+| **One shared buildx builder** | `multiarch-builder` serves every project; never a builder per project (each is a long-lived buildkit container) |
+| **Caches are mounts, not containers** | Compile and download caches are host directories mounted into each run; a long-lived container is never kept just to hold a warm cache |
+| **End-of-task check** | Before reporting done, `docker ps -a --filter "name=^{project_name}-"`, `docker network ls --filter "name=^{project_name}-"` and `docker volume ls --filter "name=^{project_name}-"` list nothing, and the image listing of "Docker Cleanup Flow" shows no image this task built (unless the user asked to keep it); anything listed is removed by exact name (Docker Container Rules) |
+
+### Name suffix
+
+The suffix of every container, network and named volume name is produced by this one snippet (in a Makefile every `$` is doubled, `$$(...)`):
+
+```bash
+SUFFIX=$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)
+docker run --rm --name "${PROJECT_NAME}-${SUFFIX}" ...
+```
+
+A script that starts a container, sidecar or network records each exact name and registers its `trap cleanup EXIT INT TERM` before the first one starts; a run that was killed leaves its containers behind, and the next end-of-task check lists them for removal by exact name.
+
+### Incus Discipline (Keep Usage Low)
+
+**An Incus instance is a full OS and costs more than a Docker container. The same rules apply, in Incus terms.**
+
+| Rule | Description |
+|------|-------------|
+| **Named by convention** | `{project_name}-XXXXXXXX` (exactly 8 lowercase hex characters), the same convention as Docker; an init-mode suffix (`-systemd`, `-openrc`) may follow. Fixed names such as `test-{project_name}` are never used: two runs would collide, and a user's own instance could be mistaken for a test's. A script records the name in a variable, and every `incus exec`, `incus file push`, `incus restart` and `incus delete` uses that exact name |
+| **Disposable** | The script that launches an instance deletes it: `trap cleanup EXIT INT TERM`, registered BEFORE `incus launch`, runs `incus delete --force {instance_name}`. A run that never stops its instance may add `--ephemeral` (the Incus counterpart of `--rm`): per the Incus documentation an ephemeral instance is deleted when it is stopped. A run that stops or restarts its instance (the reboot test of `tests/incus.sh`, the power cycle of `tests/virt.sh`) is NOT ephemeral, because the Incus documentation does not define the restart case; it relies on the trap |
+| **Resource caps** | Every launch sets `-c limits.cpu=` and `-c limits.memory=` (defaults `INCUS_CPUS=2` and `INCUS_MEM=6GiB`, overridable from the environment), the counterparts of `DOCKER_CPUS` and `DOCKER_MEM`. A container also sets `-c limits.cpu.priority=` (default `INCUS_CPU_PRIORITY=2`; the Incus default is `10`, the highest, and `0` the lowest), the counterpart of `DOCKER_CPU_SHARES`: it only matters while CPU is contended. The key is container-only, so an Incus `--vm` instance does not set it |
+| **One at a time** | One instance per init system, one after the other, and one `tests/incus.sh` per repository at any moment; instances are never started in parallel |
+| **Shared images** | Test instances launch from the cached `images:` remote (`debian/trixie`, `alpine/{latest_stable}`). Images are shared by every project and expire on their own, so a script never runs `incus image delete`, never publishes a per-run image, and never keeps an instance only to hold a warm package cache |
+| **Shared infrastructure** | Instances use the default profile, `incusbr0` and the `default` storage pool. A script never edits the default profile and never creates a profile, network, storage pool, project or custom volume unless the test needs it; when it does, it gives it a `{project_name}-XXXXXXXX` name and removes it in the same trap, with ONE exception: a NETWORK. An Incus bridge is named after its network and that name is a host interface name, which Linux limits to 15 characters (Incus rejects a longer one), so `{project_name}-XXXXXXXX` does not fit a project name of more than 6 characters. A network is named `{short_name}-XXXXXXXX`, where `{short_name}` is the first 6 characters of `{project_name}` (the whole name when shorter): 6 + 1 + 8 = 15. The script records the exact name, never builds one longer than 15 characters, and removes the network by that name in the same trap, after its instances |
+| **Bounded** | Every wait loop and every `incus exec` step in a script has a ceiling: a quick step runs under `timeout "$INCUS_OP_TIMEOUT"` (default `60`), a package install under `INCUS_INSTALL_TIMEOUT` (default `900`) and the remote test run under `INCUS_RUN_TIMEOUT` (default `3600`), all through one `iexec` helper; a counted loop such as `wait_boot` has probes that are themselves under `timeout`. A stuck instance fails the run instead of hanging it. A command typed by hand is not a script and is exempt |
+| **End-of-task check** | `incus list "^{project_name}-"` lists nothing, and neither does `incus network list` for a network this run created (`{short_name}-XXXXXXXX`, "Shared infrastructure"); anything listed is deleted by exact name (Incus Instance Rules) |
+
+### Incus Virtual Machines (`--vm`)
+
+**An Incus VM runs its own kernel under QEMU/KVM. It is the heaviest test target, so it is used only for what a container cannot show.**
+
+| Rule | Description |
+|------|-------------|
+| **A VM is required for** | Behavior that depends on its own kernel or a real boot: kernel parameters, modules and non-namespaced sysctls, mounts, filesystems, LVM or LUKS, firewall behavior against a real kernel, bootloader and initramfs, a power-cycle reboot, and the "running in a VM" detection branch (for examplea feature is off by default in a VM and on in an application container) |
+| **A container is enough for** | Service install, the init-system lifecycle, an ordinary reboot (`incus restart`) and networking inside the instance: all of `tests/incus.sh systemd` and `openrc` stay in containers |
+| **Same tool, same rules** | A VM is launched with `incus launch ... --vm` under the same naming (`{project_name}-XXXXXXXX`), `trap cleanup EXIT INT TERM`, resource caps and end-of-task check as an Incus container. Other hypervisors (libvirt, VirtualBox) follow the same rules through the backends of "VM Hypervisors" |
+| **Caps** | `-c limits.cpu=`, `-c limits.memory=` and an explicit root disk `-d root,size=` (no larger than the test needs, for example `10GiB`) |
+| **Prerequisite** | `/dev/kvm` must exist and be usable (Incus VMs need KVM). Without it `tests/virt.sh` does not skip: it exits `69` with the reason on stderr (see "VM Hypervisors") |
+| **Boot wait** | A VM boots more slowly than a container. Wait for the Incus agent (`incus exec {instance_name} -- true`) for up to `VM_BOOT_WAIT` seconds (default `180`) before the first command, then run the same init-ready check as for a container |
+| **Secure Boot** | Incus only (the other backends are in "VM Hypervisors"): `security.secureboot` is a VM-only key and defaults to `true`: UEFI Secure Boot is enforced with the default Microsoft keys, so an image whose bootloader is not signed with them fails to boot. Set `-c security.secureboot=false` only for such an image; a guest that is not UEFI-capable also needs `-c security.csm=true`. Never set either by default |
+| **One VM at a time, never kept** | At most one VM per repository at any moment, and none when a container will do; a VM is deleted by its trap and is never kept between runs |
+| **Where it lives** | `tests/virt.sh` (OPTIONAL, standalone, manual, see "tests/virt.sh"). `tests/incus.sh` is for Incus containers only and never launches `--vm` |
+
+### VM Hypervisors (`tests/virt.sh`)
+
+**`tests/virt.sh` runs on whichever hypervisor the host has: Incus (`--vm`), libvirt (QEMU/KVM) or VirtualBox. It never installs one and never assumes one; a host with none, or with one that cannot run VMs, gets an error and the reason, never a silent skip.**
+
+| Rule | Description |
+|------|-------------|
+| **Backends** | `incus` (`incus launch --vm`), `libvirt` (`virsh` and `virt-install` against `qemu:///system`), `virtualbox` (`VBoxManage`) |
+| **Selection** | `VIRT_BACKEND=auto` (the default) uses the first backend whose probe passes, in the order incus, libvirt, virtualbox. `VIRT_BACKEND=incus\|libvirt\|virtualbox` forces one and fails if its probe fails |
+| **Probes** | incus: `incus` is installed, `incus info` answers and `/dev/kvm` is writable. libvirt: `virsh` and `virt-install` are installed and `virsh -c qemu:///system uri` answers. virtualbox: `VBoxManage` is installed, one of `xorriso`, `genisoimage` or `mkisofs` is installed (it builds the cloud-init seed ISO) and, on Linux, `/dev/vboxdrv` exists (the `vboxdrv` module is loaded). Support depends on the host's hardware and software, so a failing probe returns ONE reason line |
+| **Nothing supported** | When no probe passes (or the forced one fails) the script prints `ERROR: no supported hypervisor on this host` and one `backend: reason` line per probe to stderr, and exits `69` (`EX_UNAVAILABLE`). It does not skip and does not exit `0`: a clean-OS test that did not run is not a pass |
+| **Same rules** | Every backend follows "Incus Discipline" in its own terms: VM names `{project_name}-XXXXXXXX-{init}`, `trap cleanup EXIT INT TERM` before the first create (removing by exact name), caps (`VIRT_CPUS=2`, `VIRT_MEM_MB=4096`, `VIRT_DISK_GB=10`), a low CPU priority where the backend has one ("CPU priority of a VM" below), a ceiling on every wait and every hypervisor call (`VM_BOOT_WAIT`, default `180`; `VIRT_OP_TIMEOUT`, default `600`), one VM at a time, and an end-of-task check that lists nothing |
+| **Secure Boot** | Platform specific: each hypervisor has its own default and its own switch (table below). `VIRT_SECUREBOOT=default` (the default) leaves the hypervisor's setting untouched; `VIRT_SECUREBOOT=off` turns Secure Boot off for an image whose bootloader is not signed and fails to boot. Nothing is ever turned on or off silently, and `off` is never the default |
+| **Images** | Incus pulls `images:debian/trixie` and `images:alpine/{latest_stable}` itself. libvirt and VirtualBox have no image server: the caller points `VIRT_IMAGE_SYSTEMD` and `VIRT_IMAGE_OPENRC` at a cloud-init capable qcow2 (libvirt) or an OVA (VirtualBox). A missing or unreadable image exits `69` and names the variable |
+| **Guest access** | Incus uses its agent. libvirt and VirtualBox use SSH with a throwaway key pair generated under `$PROJECT_TMP_DIR/runs/{run-id}/` and removed by the trap; the public key is injected through cloud-init (libvirt: `--cloud-init`; VirtualBox: a NoCloud seed ISO, see "VirtualBox cloud-init seed" below), and host key checking is off because the VM is disposable |
+
+**VirtualBox cloud-init seed.** `VBoxManage import` has no cloud-init or key input, so the public key reaches the guest through a NoCloud seed ISO built under `$PROJECT_TMP_DIR/runs/{run-id}/`: a volume labelled `cidata` holding `meta-data` (`instance-id: NAME`, `local-hostname: NAME`) and `user-data` (a `#cloud-config` that adds the generated PUBKEY to `ssh_authorized_keys` of the test user), built with `xorriso -as mkisofs -volid cidata -joliet -rock -o SEED.iso DIR` (or `genisoimage`/`mkisofs` with the same flags). Create attaches it before the first start with `VBoxManage storagectl NAME --name cidata --add sata` then `VBoxManage storageattach NAME --storagectl cidata --port 0 --device 0 --type dvddrive --medium SEED.iso`; a new controller is used because the imported controller names differ per OVA. The ISO is removed by the same trap as the key pair. An OVA whose guest does not run cloud-init never reaches SSH and fails the `VM_BOOT_WAIT` ceiling, which is the documented failure for an unsuitable image.
+
+**Backend operations (the six functions every backend implements):**
+
+| Operation | incus | libvirt | virtualbox |
+|-----------|-------|---------|------------|
+| create | `incus launch IMAGE NAME --vm -c limits.cpu=N -c limits.memory=MiB -d root,size=GiB` | `virt-install --connect qemu:///system --name NAME --memory MiB --vcpus N --import --disk size=GiB,backing_store=IMAGE,format=qcow2 --os-variant generic --cloud-init clouduser-ssh-key=PUBKEY --noautoconsole` | `VBoxManage import IMAGE --vsys 0 --vmname NAME --cpus N --memory MiB`, then the seed ISO is attached ("VirtualBox cloud-init seed" below), then `VBoxManage modifyvm NAME --natpf1 "ssh,tcp,127.0.0.1,PORT,,22"` and `VBoxManage startvm NAME --type headless` |
+| wait | `incus exec NAME -- true` until it answers | `virsh domifaddr NAME --source lease` for the address, then `ssh ... true` | `ssh -p PORT ... true` |
+| exec | `incus exec NAME -- CMD` | `ssh -i KEY USER@ADDR CMD` | `ssh -i KEY -p PORT USER@127.0.0.1 CMD` |
+| push | `incus file push SRC NAME/DEST` | `scp -i KEY SRC USER@ADDR:DEST` | `scp -i KEY -P PORT SRC USER@127.0.0.1:DEST` |
+| power cycle | `incus stop --force NAME`, then `incus start NAME` | `virsh destroy NAME`, then `virsh start NAME` | `VBoxManage controlvm NAME poweroff`, then `VBoxManage startvm NAME --type headless` |
+| delete | `incus delete --force NAME` | `virsh destroy NAME` (ignore a stopped VM), then `virsh undefine NAME --remove-all-storage --nvram` | `VBoxManage controlvm NAME poweroff` (ignore a stopped VM), then `VBoxManage unregistervm NAME --delete` |
+| Secure Boot (`VIRT_SECUREBOOT=off`) | default: enforced with the Microsoft keys. Off: `-c security.secureboot=false` on `incus launch`; a guest that is not UEFI-capable also needs `-c security.csm=true` | default: BIOS firmware, so nothing to change. For a UEFI guest add `--boot firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no` (to enforce it instead: `enabled=yes`); the `firmware` and `firmware.feature[N].name\|enabled` options exist in `virt-install`, a boot with them was not run | default: BIOS firmware, so nothing to change. Secure Boot exists only with `VBoxManage modifyvm NAME --firmware efi` and enrolled keys (`VBoxManage modifynvram NAME inituefivarstore`, then `enrollmssignatures`); off means EFI without enrolling. Not verified here (VirtualBox is not installed) |
+
+**CPU priority of a VM (set right after `create`, before the first test).** libvirt: `virsh schedinfo NAME --live --config cpu_shares=$VIRT_CPU_SHARES` (default `256`; `--config` keeps it across the power cycle). VirtualBox: `VBoxManage modifyvm NAME --vm-process-priority low`. Incus `--vm`: nothing to set, because `limit.cpu.priority` is container-only, so the caps are its only limit.
+
+### Testing Strategy
+
+**Two test phases are REQUIRED:**
+
+| Phase | Files | Run With | Tests |
+|-------|-------|----------|-------|
+| **Phase 1 — Toolchain Gate** | `*_tests.blood` | `make test` (its first part: the unit tier; the Phase 2 basic tier follows in the same target) | Source-code logic via `blood test`; pre-commit gate |
+| **Phase 2 — Binary Validation** | `./tests/*.sh` | The basic tier runs inside `make test` (`./tests/run_tests.sh`); the other scripts are run explicitly | Compiled binary behavior — start, `--help`, `--version`, CLI, routes, auth; the basic tier is part of `make test`, the rest is **manual, developer-initiated** |
+
+**Phase 1 — Toolchain Gate (`*_tests.blood`):**
+- Tests individual functions and packages via `blood test` inside Docker
+- No server running required
+- Fast, run frequently during development
+- Create or update the matching `*_tests.blood` immediately when you add or change package logic
+- Run with `make test`
+
+**Phase 2 — Binary Validation (`./tests/*.sh`) — the basic tier runs inside `make test`; the other scripts are manual, developer-initiated:**
+- Tests the complete running server binary
+- Tests API endpoints, .txt extension, Accept headers
+- Tests authentication, API token validation
+- Tests project-specific functionality (from IDEA.md)
+- Run the basic tier with `./tests/run_tests.sh` (it runs `docker.sh` only); `incus.sh`, `virt.sh` and `e2e.sh` are separate, explicit runs by the developer
+- A `tests/*.sh` script never calls `make`: `make test` runs `run_tests.sh`, so a script that called `make build` would make the Makefile gate depend on itself. A script that needs a binary builds its own local-platform debug binary with the direct toolchain-container command of "Testing Workflow" step 1; `make build` there is for a developer or an AI session, never for a script
+- `./tests/*` means executable shell scripts in the repository-root `tests/` directory
+- Minimum required scripts: `./tests/run_tests.sh`, `./tests/docker.sh`, `./tests/incus.sh`, `./tests/e2e.sh` (browser E2E — see "Browser E2E Testing" below; standalone entry point, not invoked by `./tests/run_tests.sh`). `./tests/virt.sh` is OPTIONAL (a project adds it only when a clean OS in a real VM is needed) and is also standalone
+- Additional helper scripts are allowed (for example `./tests/test_content_negotiation.sh`)
+- These scripts complement binary coverage; they do **NOT** replace required Blood unit tests in `*_tests.blood`
+
+### What Goes in `*_tests.blood` vs `./tests/*.sh` — and Why
+
+| Put it in... | Use for... | Why it belongs there |
+|--------------|------------|----------------------|
+| `*_tests.blood` | Package logic, pure functions, validation, parsing, normalization, config loading, path helpers, mode detection, data transforms, error mapping, handler logic that can be tested with test fakes and effect handlers | `blood test` measures Go code coverage here. These tests are fast, deterministic, and prove every branch/error path in the package logic |
+| `./tests/*.sh` | Full running server behavior, route coverage, auth flows, content negotiation, `.txt` endpoints, CLI/server interaction, service install/startup behavior, container/Incus scenarios | These tests prove the real binaries work together end-to-end in a realistic environment. They verify behavior that unit tests alone cannot prove |
+
+**Decision rule:**
+- If the behavior can be proven without starting the full application, it belongs in `*_tests.blood`
+- If the behavior requires a running binary, real HTTP requests, real process execution, or container/Incus setup, it belongs in `./tests/*.sh`
+
+**Reason both are required:**
+- `*_tests.blood` exists to achieve and enforce every rule and error path tested with `blood test` (≥60% code coverage once a tool exists)
+- `./tests/*.sh` exists to achieve and enforce **100% endpoint/route/integration coverage**
+- One does **not** replace the other; they measure different things and catch different classes of bugs
+
+### Testing Requirements Summary
+
+**Both test phases are REQUIRED for all projects:**
+
+1. **Phase 1 — Toolchain Gate** (`make test`, first part; the Phase 2 basic tier follows in the same target) — source-code logic via `blood test`, pre-commit gate
+2. **Phase 2 — Binary Validation** (`./tests/*.sh`) — compiled binary behavior, debugging — the basic tier runs inside `make test`; the other scripts are **manual, developer-initiated**
+
+**Integration tests MUST be comprehensive:**
+- ✓ Test ALL project-specific endpoints (IDEA.md)
+- ✓ If project has CRUD → Test full CRUD (Create, Read, Update, Delete)
+- ✓ Test both API endpoints (`/api/{api_version}/*`) AND frontend routes (`/**`)
+- ✓ Test ALL `.txt` endpoints (robots.txt, security.txt, API .txt extension)
+- ✓ Test content negotiation with ALL required Accept headers (see below)
+- ✓ Test frontend smart detection (browser → HTML, CLI → formatted text)
+- ✓ Test authentication (`server.operator_token`, owner primary/linked tokens, and system-user tokens where applicable)
+
+### Content Negotiation Testing (REQUIRED)
+
+**Every route MUST be tested with ALL applicable Accept headers. No exceptions.**
+
+| Route Type | Required Accept Headers | Why |
+|------------|------------------------|-----|
+| **Frontend routes** (`/**`) | `text/html`, `text/plain`, plus `application/json` on every page that shows data (the same `data` object as its API twin) | Browsers get HTML, CLI/curl gets plain text, a JSON client gets the data |
+| **Backend/API routes** (`/api/*`) | `application/json`, `text/plain` | API clients get JSON, CLI/curl gets plain text |
+
+**Frontend Route Testing (ALL routes):**
+```bash
+# Every frontend route MUST be tested with BOTH:
+# Returns HTML
+curl -q -LSsf -H "Accept: text/html" /route
+# Returns plain text
+curl -q -LSsf -H "Accept: text/plain" /route
+
+# Example: Test user profile page
+# HTML page
+curl -q -LSsf -H "Accept: text/html" /users/john
+# Plain text output
+curl -q -LSsf -H "Accept: text/plain" /users/john
+```
+
+**Backend/API Route Testing (ALL routes):**
+```bash
+# Every API route MUST be tested with BOTH:
+# Returns JSON
+curl -q -LSsf -H "Accept: application/json" /api/{api_version}/resource
+# Returns plain text
+curl -q -LSsf -H "Accept: text/plain" /api/{api_version}/resource
+
+# Example: Test jokes API
+# JSON response
+curl -q -LSsf -H "Accept: application/json" /api/{api_version}/jokes/random
+# Plain text response
+curl -q -LSsf -H "Accept: text/plain" /api/{api_version}/jokes/random
+```
+
+**Backend .txt Endpoint Testing (ALL endpoints):**
+```bash
+# Every *.txt endpoint MUST be tested:
+# Robots file
+curl -q -LSsf /robots.txt
+# Security policy (well-known)
+curl -q -LSsf /.well-known/security.txt
+# API .txt extension
+curl -q -LSsf /api/{api_version}/jokes/random.txt
+
+# ALL API endpoints that support .txt MUST be tested with .txt
+# User profile as text
+curl -q -LSsf /api/{api_version}/items/john.txt
+# Weather as text
+curl -q -LSsf /api/{api_version}/weather/Chicago.txt
+```
+
+**Test Matrix Template:**
+```bash
+#!/bin/bash
+# tests/test_content_negotiation.sh
+
+# Frontend routes - test text/html and text/plain, and application/json on the pages that show data
+frontend_routes=(
+    "/"
+    "/users"
+    "/users/john"
+    "/settings"
+)
+
+for route in "${frontend_routes[@]}"; do
+    # Test HTML response
+    curl -q -LSsf -H "Accept: text/html" "${BASE_URL}${route}" | grep "<!DOCTYPE html" >/dev/null || fail "HTML failed for $route"
+    # Test plain text response
+    curl -q -LSsf -H "Accept: text/plain" "${BASE_URL}${route}" | head -1 || fail "Plain text failed for $route"
+done
+
+# Backend routes - test BOTH application/json and text/plain
+api_routes=(
+    "/api/${API_VERSION}/status"
+    "/api/${API_VERSION}/jokes/random"
+    "/api/${API_VERSION}/users/john"
+)
+
+for route in "${api_routes[@]}"; do
+    # Test JSON response
+    curl -q -LSsf -H "Accept: application/json" "${BASE_URL}${route}" | jq . || fail "JSON failed for $route"
+    # Test plain text response
+    curl -q -LSsf -H "Accept: text/plain" "${BASE_URL}${route}" || fail "Plain text failed for $route"
+done
+
+# Backend .txt endpoints - test ALL of them
+txt_endpoints=(
+    "/robots.txt"
+    "/.well-known/security.txt"
+    "/api/${API_VERSION}/jokes/random.txt"
+    "/api/${API_VERSION}/users/john.txt"
+)
+
+for endpoint in "${txt_endpoints[@]}"; do
+    curl -q -LSsf "${BASE_URL}${endpoint}" || fail ".txt failed for $endpoint"
+done
+```
+
+**Coverage Verification:**
+
+| Test Type | Verification |
+|-----------|--------------|
+| Frontend + text/html | Response contains `<!DOCTYPE html` |
+| Frontend + text/plain | Response is plain text (no HTML tags) |
+| Backend + application/json | Response parses as valid JSON |
+| Backend + text/plain | Response is plain text |
+| *.txt endpoints | Response returns 200 with text content |
+
+**Example: Open data API project MUST test:**
+```bash
+# API endpoints (no auth required)
+# List items (JSON)
+GET    /api/{api_version}/items
+# Get item (JSON)
+GET    /api/{api_version}/items/{id}
+# Get item (plain text)
+GET    /api/{api_version}/items/{id}.txt
+# Create item (JSON, rate-limited)
+POST   /api/{api_version}/items
+
+# Frontend routes (smart detection) - CLI gets formatted text via HTML2TextConverter
+# CLI → formatted text
+curl -q -LSsf /items
+# Browser → HTML page
+browser /items
+# Formatted text (Accept header)
+curl -q -LSsf -H "Accept: text/plain" /items/{id}
+# HTML (Accept header)
+curl -q -LSsf -H "Accept: text/html" /items/{id}
+```
+
+**Example: Jokes API (read-only) MUST test:**
+```bash
+# API endpoints
+# Random joke (JSON)
+GET /api/{api_version}/jokes/random
+# Random joke (text)
+GET /api/{api_version}/jokes/random.txt
+# Category filter (JSON)
+GET /api/{api_version}/jokes/programming
+# Search (JSON)
+GET /api/{api_version}/jokes/search?q=bug
+
+# Frontend endpoints (smart detection) - CLI gets formatted text
+# CLI → formatted text
+curl -q -LSsf /jokes/random
+# CLI → formatted text list
+curl -q -LSsf /jokes
+# Browser → HTML
+curl -q -LSsf -H "Accept: text/html" /jokes
+```
+
+**Example: Weather API (external integration) MUST test:**
+```bash
+# API endpoints with location params
+# Current weather (JSON)
+GET /api/{api_version}/weather/current/New%20York
+# Current weather (text)
+GET /api/{api_version}/weather/current/New%20York.txt
+# ZIP code forecast (JSON)
+GET /api/{api_version}/weather/forecast/10001
+# Lat/long alerts (JSON)
+GET /api/{api_version}/weather/alerts/40.7128,-74.0060
+
+# Test caching behavior
+# First call (cache miss)
+GET /api/{api_version}/weather/current/Chicago
+# Second call (cache hit, faster)
+GET /api/{api_version}/weather/current/Chicago
+
+# Frontend (smart detection) - CLI gets formatted text
+# CLI → formatted text
+curl -q -LSsf /weather/Chicago
+# CLI → formatted text forecast
+curl -q -LSsf /weather/forecast/90210
+```
+
+**Example: Link Shortener (URL mapping) MUST test:**
+```bash
+# API CRUD for short links
+# Create
+POST   /api/{api_version}/links -d '{"url":"https://example.com/long/url"}'
+# Get link details (JSON)
+GET    /api/{api_version}/links/abc123
+# Update
+PUT    /api/{api_version}/links/abc123 -d '{"url":"https://new.com"}'
+# Delete
+DELETE /api/{api_version}/links/abc123
+
+# Redirect resolution
+# Should redirect to destination
+GET /abc123
+# Link statistics (JSON or HTML)
+GET /abc123/stats
+
+# Frontend (smart detection)
+# User's links list (text)
+curl -q -LSsf /links
+# Link details (text)
+curl -q -LSsf /links/abc123
+```
+
+### Blood Unit Test Requirements
+
+**Every package with logic MUST have unit tests:**
+
+**Timing rule:** Do NOT defer unit tests to the end. When you add or change logic in a package, create or update the matching `*_tests.blood` in the same work pass.
+
+| Package | Test File | What to Test |
+|---------|-----------|--------------|
+| `config/` | `config_tests.blood` | Config loading, validation, defaults |
+| `server/` | `server_tests.blood` | Route registration, middleware |
+| `server/handler/` | `*_handler_tests.blood` | Handler logic (mock requests) |
+| `mode/` | `mode_tests.blood` | Mode detection, behavior |
+| `ssl/` | `ssl_tests.blood` | Certificate loading, validation |
+| `paths/` | `paths_tests.blood` | Path resolution |
+
+**What to test in unit tests:**
+- ✓ Function inputs/outputs
+- ✓ Edge cases and error handling
+- ✓ Validation logic
+- ✓ Data transformations
+- ✓ Business logic without dependencies
+
+**What NOT to test in unit tests:**
+- ✗ Full HTTP requests (use integration tests)
+- ✗ A remote or shared database (libSQL/Turso, any server you do not start inside the test): use integration tests
+- ✓ A local SQLite database that the test creates itself (in-memory or a file in a `std.r#test.TempDir`): this IS a unit test, runs in `make test` and counts toward the coverage gate
+- ✗ External services (use integration tests)
+- ✗ Authentication flows (use integration tests)
+
+**Running Blood tests:**
+```bash
+# Run all unit tests
+make test
+```
+
+**Note:** Makefile targets use Docker internally. See PART 6 for underlying commands.
+
+## Test Coverage
+
+**Two gates apply: every rule and every error path has a unit test, and 100% endpoint/route integration coverage.**
+
+### Coverage Requirements
+
+| Coverage Type | Requirement | Verification |
+|--------------|-------------|--------------|
+| **Phase 1 — Toolchain Gate** | Every rule and every reachable error path tested; ≥60% code coverage as soon as a coverage tool exists | `blood test` passes |
+| **Phase 2 — Binary Validation** | 100% endpoint coverage | Every endpoint tested |
+| **Admin Routes** | 100% route coverage | Every admin route tested |
+| **Critical Paths (auth, DB, token validation)** | Always tested | No critical path may go untested |
+| **Error Paths** | Cover all reachable error returns | All error conditions surfaced by callers tested |
+
+No code-coverage tool for Blood was found (researched 2026-12; check again before each release of the project). When one exists, the ≥60% gate applies from that release on: it runs in `make test` and the `test` job of CI, and its data goes to the project-scoped temp directory, never the project tree.
+
+### What These Gates Mean
+
+**Phase 1 — Toolchain Gate:**
+```bash
+# Runs blood check, blood lint and blood test, then the basic binary checks
+make test
+```
+
+**Phase 2 — Binary Validation — endpoint coverage:**
+
+| Endpoint Type | Must Test |
+|--------------|-----------|
+| **Public API** | All `/api/{api_version}/*` endpoints |
+| **Public Web** | All frontend routes |
+| **Admin API** | All `/api/{api_version}/server/{admin_path}/*` endpoints |
+| **Admin Web** | All `/server/{admin_path}/*` routes |
+| **Error cases** | 400, 401, 403, 404, 422, 500 responses |
+| **Edge cases** | Empty data, invalid input, rate limits |
+
+### How to Achieve the Gates
+
+**0. Keep the process entry thin and testable.** `src/main.blood` holds only the entry function: it builds the configuration from the arguments, the environment and `package::build_info`, then calls the application's `run`, which lives in its own module that tests reach. A test calls `run` with a listener on `127.0.0.1:0`, waits for the ready signal, makes one request, stops it and asserts a clean return. Phase 2 still tests the compiled binary.
+
+**1. Test All Code Paths:**
+```blood
+// Every branch of validate_input has its own assertion
+test "validate_input rejects empty input" {
+    assert validate_input("") == Result::Err(ValidationError::Empty)
+}
+
+test "validate_input rejects input over 100 bytes" {
+    assert validate_input("a".repeat(101)) == Result::Err(ValidationError::TooLong)
+}
+
+test "validate_input accepts a good value" {
+    assert validate_input("good-input") == Result::Ok(())
+}
+```
+
+**2. Test Error Handlers:**
+```blood
+// Every error variant maps to its own message
+test "error messages cover every variant" {
+    assert handle_error(AppError::NotFound) == "Not found"
+    assert handle_error(AppError::Forbidden) == "Forbidden"
+    assert handle_error(AppError::Internal) == "Internal error"
+}
+```
+
+Attributes `@tag`, `@skip`, `@timeout` and `@target`, seeded tests (`(seed: u64)`) and `std.sys.MemFs` for file access are available; read the current Blood testing guide before writing tests.
+
+**3. Test All Endpoints:**
+```bash
+#!/bin/bash
+# tests/test_all_endpoints.sh
+
+# Track coverage
+declare -A TESTED_ENDPOINTS
+
+# Test each endpoint
+test_endpoint() {
+    local method=$1
+    local path=$2
+    TESTED_ENDPOINTS["$method $path"]=1
+    # ... test logic
+}
+
+# PUBLIC API
+test_endpoint GET "/api/{api_version}/jokes/random"
+test_endpoint GET "/api/{api_version}/jokes/categories"
+test_endpoint GET "/api/{api_version}/jokes/{id}"
+
+# At end: verify ALL endpoints were tested
+verify_all_endpoints_tested
+```
+
+### Spec-Driven Tests (What the Tests Must Catch)
+
+**Tests are written from this spec, so every violation of the spec fails a test.** "The tests pass" must mean "the project does what the spec says".
+
+| Spec element | Required test |
+|--------------|---------------|
+| Ordered sequence (startup and shutdown sequences, setup wizard steps, migrations, privilege drop) | Assert the order, not only the end state. Example: the startup sequence sets directory ownership and permissions before it drops privileges; a start that drops privileges first fails the test (the unprivileged process cannot write its own directories). A unit test records the named steps with fakes (no real `chown` or `setuid`); the binary test starts as root in a container and asserts that the service user owns and can write every directory |
+| Checklist item (`□`, `- [ ]`) that describes observable behavior | One test per item that fails when the item is violated; an item no test can observe (wording, documentation) is checked in review |
+| MUST / NEVER rule | A positive and a negative test (a POST-only action rejects any other method; a value that must never be logged never appears in the log) |
+| Defined error, status, exit code or message | A test that triggers it and asserts the exact code and message |
+| Default value and limit | A zero-config test asserting the default, and tests at, below and above each limit |
+| Every UI state (loading, empty, error, success, disabled, degraded) | A test that puts the app in that state and asserts what the user sees |
+
+- Each test is named after the spec rule it proves (for example `"startup sets permissions before dropping privileges"`), so a failure points at the rule
+- Ordered steps are observable: the code runs an ordered sequence through named steps that a unit test can record, never one opaque function
+- A spec rule that cannot be tested as written is a spec defect: handle it by the `AI.md` row of "Where Findings Are Tracked" (a report in the template maintainers' inbox, never an item in `TODO.AI.md`); never guess
+- A failing test is fixed by fixing the code; a test is never skipped, deleted or loosened to make a change pass
+
+### What Counts as Tested
+
+| ✓ Counts | ✗ Does NOT Count |
+|----------|------------------|
+| Actual function call in test | Comment saying "tested manually" |
+| Assert on return value | Print statement without assert |
+| Error path exercised | Only happy path tested |
+| All branches covered | Just main branch |
+| Integration test hits endpoint | Documentation says it works |
+
+### Coverage Guidance
+
+**Prioritize coverage where it matters:**
+
+| Priority | What to test | Why |
+|----------|-------------|-----|
+| **Always** | Auth, token validation, error paths | Security-critical; bugs here are severe |
+| **Always** | DB queries, schema init, migrations | Data integrity |
+| **Always** | API handlers, request parsing | Public contract |
+| **Best effort** | Simple getters, logging, fmt output | Low risk, high cost to mock |
+| **Skip** | Third-party library internals | Not your code |
+
+**When to run which tests:**
+
+| When | Run This | Purpose |
+|------|----------|---------|
+| **During development** | `make test` (Phase 1 toolchain gate, then the Phase 2 basic tier) | Feedback on source logic and on the compiled binary |
+| **Before committing** | `make test` (Phase 1 and the basic tier required) | The gate must pass before every commit |
+| **Before release** | `make test` + `./tests/incus.sh` | The gate plus the full-app check (manual) |
+| **In CI/CD** | The toolchain gates and the image check | CI never uses Makefile targets; the basic binary tier (`tests/run_tests.sh`) runs inside `make test` locally and the shipped image is checked in CI; the other Phase 2 scripts are manual; a separate local `tests/run_tests.sh` after `make test` is redundant |
+
+**Test Execution Order:**
+```bash
+# Gates, unit tests and the basic binary tier (Docker only): make test already runs ./tests/run_tests.sh
+1. make test
+# Explicit full-app check, run by the developer (Incus preferred)
+2. ./tests/incus.sh
+```
+
+### Integration Testing Strategy
+
+The Incus preference applies to the full-app check, `tests/incus.sh`, which a developer runs explicitly. `tests/run_tests.sh` is the basic tier: it is Docker-only and never selects Incus (PART 28).
+
+**Preferred: Incus with Debian** (if available)
+- Full systemd support
+- Complete OS environment
+- Service installation testing
+- Full integration tests
+
+**Fallback: Docker with casjaysdev/blood:latest**
+- When Incus not available
+- CI/CD environments
+- Quick validation tests
+
+### Incus vs Docker
+
+| Aspect | Incus (Preferred) | Docker (Fallback) |
+|--------|-------------------|-------------------|
+| **Use for** | Full OS/systemd testing | Container/app testing |
+| **Image** | `debian/trixie` (`alpine/{latest_stable}` for OpenRC) | `casjaysdev/blood:latest` or `alpine:latest` |
+| **Init system** | Full systemd | None (single process) |
+| **Best for** | Service install, integration | Quick tests, CI/CD |
+| **Startup** | ~5s | Fast (~1s) |
+| **Availability** | May not be installed | Always available |
+
+### Testing Workflow
+
+```bash
+# 1. Prebuild: a developer or an AI session uses make when a Makefile exists; the tests/*.sh scripts never call it and build their own local-platform binary directly
+# If Makefile exists (standard for all bootstrapped projects)
+# → binaries/{project_name} for this host, plus the platform-suffixed binaries of every platform
+make build
+
+# If no Makefile exists yet (bootstrap or manual equivalent)
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE"
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD:/app" -w /app \
+  \
+  casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release -o /app/binaries/{project_name}"
+
+# 2. Full-app check run by the developer (prefer Incus, fallback to Docker; tests/run_tests.sh itself is Docker-only)
+if command -v incus &>/dev/null; then
+  # PREFERRED: Full OS test in Incus (debian + systemd)
+  # Use latest Debian stable (currently 13/trixie)
+  echo "Testing with Incus (Debian + systemd)..."
+  INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+  trap 'incus delete --force "$INSTANCE" 2>/dev/null || true' EXIT INT TERM
+  incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=6GiB -c limits.cpu.priority=2
+  incus file push $PROJECT_TMP_DIR/blood/bin/{project_name} ${INSTANCE}/usr/local/bin/
+  timeout 60 incus exec ${INSTANCE} -- chmod +x /usr/local/bin/{project_name}
+  timeout 60 incus exec ${INSTANCE} -- {project_name} --help
+  timeout 120 incus exec ${INSTANCE} -- {project_name} --service --install
+  timeout 60 incus exec ${INSTANCE} -- systemctl status {project_name}
+  incus delete ${INSTANCE} --force
+else
+  # FALLBACK: Quick test in Docker (alpine, no systemd)
+  echo "Incus not available, testing with Docker..."
+  docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest \
+    /app/{project_name} --help
+fi
+```
+
+### Why Containerized Everything?
+
+| Reason | Description |
+|--------|-------------|
+| **Clean system** | No Blood, no binaries, no artifacts on local machine |
+| **Isolation** | Each test runs in fresh environment |
+| **Reproducible** | Same results across all machines |
+| **Full OS testing** | Incus provides real systemd for service tests |
+| **No pollution** | Local machine stays pristine |
+
+### Test Scripts (tests/ directory)
+
+**ALL projects MUST have these test scripts in `tests/` directory (`tests/virt.sh` is OPTIONAL: only a project that needs clean-OS VM testing has it):**
+
+**Definition:** Everywhere in this specification, `./tests/*` means executable shell scripts under the repository-root `tests/` directory. It does **not** refer to Go `*_tests.blood` files.
+
+| Script | Purpose | Container | Tests |
+|--------|---------|-----------|-------|
+| `tests/run_tests.sh` | Run the basic tier | Docker | Runs docker.sh; the full-app, clean-OS and browser scripts are explicit |
+| `tests/docker.sh` | Basic tier: the binary-validation suite in Docker | `alpine:latest` | Does it start and answer: version, help, endpoints, CLI; no init system, no service lifecycle. The shipped image is checked after `make docker` and in CI ("Image check"), not here |
+| `tests/incus.sh` | Full-app testing in Incus CONTAINERS (`[systemd\|openrc\|all]`) | `debian/trixie` (with systemd) + `alpine/{latest_stable}` (without it, OpenRC) | The same suite plus the whole service lifecycle under a real init, reboot persistence |
+| `tests/virt.sh` | Clean-OS testing in real VMs (`[systemd\|openrc\|all]`, OPTIONAL) | Incus VMs: `debian/trixie` + `alpine/{latest_stable}` | The same suite on a pristine OS with its own kernel, plus VM-only checks and a cold power cycle |
+
+**docker.sh and incus.sh MUST:**
+1. The host package cache (`BLOOD_CACHE`) provide persistent package cache across builds
+2. Build the local-platform binaries directly with the toolchain container (casjaysdev/blood:latest, the same debug flags as `make build`, output to `$PROJECT_TMP_DIR/blood/bin/`); no test script calls `make build` (it builds every platform) or adds a Makefile target:
+   - Server (`./src`)
+3. Install test tools in container (Docker: `apk add --no-cache curl bash file jq tzdata ca-certificates`)
+4. Copy binaries to test container
+5. Start server
+6. Run the beta test suite below (identical in both scripts: operator-token authentication and the full CLI checks are required in BOTH; only the init-system and service-lifecycle checks belong to `incus.sh` alone):
+   - Version and help checks (server, CLI)
+   - Binary info verification
+   - **Binary rename tests** (copy binary, verify --help shows new name)
+   - **Operator setup** (read `server.operator_token` from `secrets.yml`)
+   - Test API endpoints (.txt extension, Accept headers)
+   - Test frontend smart detection (browser → HTML, CLI → formatted text)
+   - Test project-specific endpoints (from IDEA.md)
+   - Test `server.operator_token` authentication (see "Testing Operator-Token Routes")
+   - **CLI full functionality** (using its documented local IPC contract; no API token is supplied)
+7. Give every container, sidecar and network a `{project_name}-XXXXXXXX` name ("Name suffix"; an Incus network uses the 15-character form `{short_name}-XXXXXXXX` of "Incus Discipline") and clean up on exit: register `trap cleanup EXIT INT TERM` BEFORE the first container starts; it removes every container, sidecar, network and volume the script started, by the exact names the script recorded, so a failed or interrupted run leaves nothing behind (see "Container Discipline")
+
+#### Testing Operator-Token Routes
+
+**Every operator route (`server.operator_token`, `adm_`) is tested with five requests, in `docker.sh` and `incus.sh` alike:** no `Authorization` header → `401`; a wrong token → `401`; an owner or linked token (`own_`) → `403` (only where the project has an owner-token model, API and HYBRID; a SERVER project has no `own_` token, so that request is simply the wrong-token case); the real `server.operator_token` read from `secrets.yml` inside the test container → `200`, meaning authentication succeeds (a route that deliberately answers with another status keeps its own documented status, for example `/debug/error500` answers `500` after authenticating, and the suite asserts that status for it); and the same route with the token in a query string → `401` (a URL is never a credential). The token value is never echoed: scripts pass it through a variable and print only the route and the status. An internal route that explicitly hides itself with `404` on source or authentication failure is tested against that documented `404` for those failure cases instead of the generic `401`; a valid operator token still checks the route's documented success status.
+
+**CLI full functionality:** the built client runs against its local server through the documented local IPC contract (not just `--help`); it does not use a linked API token or remote HTTP access. Check `--version`, a status or health command, one read command and one write command when the project defines one, each with exit code `0` and expected output, plus one failure case with a non-zero exit and clear message. A project with no write command runs a second read check instead; a project with no applicable authenticated CLI call uses an unknown-command or unknown-resource failure case. Operator-token route checks remain separate and use the server-side token only on routes that require it.
+
+#### tests/docker.sh
+
+**Purpose:** The basic tier: the beta suite in one Docker Alpine container (does it start and answer, operator-token and CLI checks included): the same suite as `tests/incus.sh` minus the init-system and service-lifecycle steps. The shipped image is checked after `make docker` and in CI ("Image check"), not here. No init system and no service lifecycle: those belong to `tests/incus.sh`
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# Detect project info
+PROJECT_NAME=$(basename "$PWD")
+PROJECT_ORG=$(basename "$(dirname "$PWD")")
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/blood/bin)
+BIN_DIR="${BINDIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/bin}"
+
+# Build the local-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE" "$BIN_DIR"
+docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=4g --cpus=2 --cpu-shares=256 \
+  -v "$PWD:/app" \
+  -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+  -w /app -e BIN_OUT="${BIN_DIR}/${PROJECT_NAME}" \
+  casjaysdev/blood:latest sh -c 'sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --dev --symbols -o /app/${BIN_OUT}"'
+
+echo "Testing in Docker (Alpine)..."
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v "$BIN_DIR:/app" \
+  alpine:latest sh -c "
+    set -e
+
+    # Install required tools for testing
+    apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
+
+    FAILURES=0
+    fail() { echo \"✗ FAILED: \$*\" >&2; FAILURES=\$((FAILURES + 1)); }
+
+    chmod +x /app/${PROJECT_NAME}
+
+    echo '=== Version Check ==='
+    /app/${PROJECT_NAME} --version
+
+    echo '=== Help Check ==='
+    /app/${PROJECT_NAME} --help
+
+    echo '=== Binary Info ==='
+    ls -lh /app/${PROJECT_NAME}
+    file /app/${PROJECT_NAME}
+
+    echo '=== Starting Server for API Tests ==='
+    /app/${PROJECT_NAME} --port 64580 > /tmp/server.log 2>&1 &
+    SERVER_PID=\$!
+    sleep 3
+
+    echo '=== API Endpoint Tests ==='
+    # Test JSON response (default)
+    curl -q -LSsf http://localhost:64580/api/{api_version}/server/healthz || fail '/api/{api_version}/server/healthz'
+
+    # Test .txt extension (plain text)
+    curl -q -LSsf http://localhost:64580/api/{api_version}/server/healthz.txt || fail '/api/{api_version}/server/healthz.txt'
+
+    # Test Accept header: application/json
+    curl -q -LSsf -H 'Accept: application/json' http://localhost:64580/server/healthz || fail 'Accept JSON'
+
+    # Test Accept header: text/plain
+    curl -q -LSsf -H 'Accept: text/plain' http://localhost:64580/server/healthz || fail 'Accept text/plain'
+
+    echo '=== Project-Specific Endpoint Tests ==='
+    # MUST test ALL endpoints from IDEA.md - both API and frontend
+    # Test FULL CRUD if project has CRUD operations
+    #
+    # Example for jokes API (API routes with .txt extension):
+    #   curl -q -LSsf http://localhost:64580/api/{api_version}/jokes/random || fail 'API JSON'
+    #   curl -q -LSsf http://localhost:64580/api/{api_version}/jokes/random.txt || fail 'API .txt'
+    #   curl -q -LSsf -H 'Accept: text/plain' http://localhost:64580/api/{api_version}/jokes/random || fail 'API Accept text'
+    #
+    # Example for jokes frontend (smart detection, no .txt - test with text for simplicity):
+    #   JOKE=\$(curl -q -LSsf http://localhost:64580/jokes/random)  # CLI auto-detects text
+    #   if echo "\$JOKE" | grep "Why" >/dev/null; then echo '✓ Frontend text works'; else fail 'Frontend text'; fi
+    #   # Optional: verify HTML is served to browsers
+    #   curl -q -LSsfI -H 'Accept: text/html' http://localhost:64580/jokes/random | grep 'text/html' >/dev/null || fail 'Frontend HTML'
+    #
+    # Example for open data CRUD (full test suite):
+    #   # API - no auth required
+    #   curl -q -LSsf http://localhost:64580/api/{api_version}/items || fail 'LIST items API'
+    #   curl -q -LSsf http://localhost:64580/api/{api_version}/items/1 || fail 'GET item API JSON'
+    #   curl -q -LSsf http://localhost:64580/api/{api_version}/items/1.txt || fail 'GET item API .txt'
+    #   curl -q -LSsf -X POST -H 'Content-Type: application/json' -d '{"name":"test"}' http://localhost:64580/api/{api_version}/items || fail 'CREATE item API'
+    #   # Frontend (smart detection - test with text for simplicity)
+    #   ITEMS=\$(curl -q -LSsf http://localhost:64580/items)  # CLI auto-detects text
+    #
+    # Test ALL project-specific endpoints defined in IDEA.md
+
+    echo '=== Open API Smoke Test ==='
+    # No token needed for the public endpoints; MCP, metrics and token routes are checked separately (a missing token answers 401)
+    curl -q -LSsf -H 'Accept: application/json' http://localhost:64580/server/healthz | grep '"status":"healthy"' >/dev/null \
+        && echo '✓ Health endpoint works' \
+        || fail 'Health endpoint'
+
+    echo '=== Binary Rename Tests ==='
+    # Test that binaries show ACTUAL name in --help/--version (not hardcoded)
+    cp /app/${PROJECT_NAME} /app/renamed-server
+    chmod +x /app/renamed-server
+    if /app/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then
+        echo '✓ Server binary rename works (--help shows actual name)'
+    else
+        fail 'Server --help does not show renamed binary name'
+    fi
+
+    echo '=== Stopping Server ==='
+    kill \$SERVER_PID
+    wait \$SERVER_PID 2>/dev/null || true
+
+    if [ \"\$FAILURES\" -ne 0 ]; then echo \"\$FAILURES check(s) failed\" >&2; exit 1; fi
+    echo '=== All tests passed ==='
+"
+
+echo "Docker tests completed successfully"
+```
+
+#### tests/incus.sh
+
+**Purpose:** Full-app testing in Incus system CONTAINERS only (never VMs), once per init system: with systemd (**Debian**) and without it (**Alpine**, OpenRC). It tests the whole application under a real init, not just whether it starts; the basic checks stay in `tests/docker.sh`, and a clean OS in a real VM is `tests/virt.sh`. Each run installs the service with the binary's own `--service` commands, exercises the full service lifecycle and a reboot.
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# Check if incus is available
+if ! command -v incus &>/dev/null; then
+    echo "ERROR: incus not found. Install incus or use tests/docker.sh" >&2
+    exit 69
+fi
+
+# Usage: tests/incus.sh [systemd|openrc|all]   (default: all)
+# systemd runs in a Debian container, openrc in an Alpine container; each gets the full test run
+MODE="${1:-all}"
+case "$MODE" in
+    systemd|openrc) MODES="$MODE" ;;
+    all) MODES="systemd openrc" ;;
+    *) echo "Usage: $0 [systemd|openrc|all]" >&2; exit 2 ;;
+esac
+
+# Detect project info
+PROJECT_NAME=$(basename "$PWD")
+PROJECT_ORG=$(basename "$(dirname "$PWD")")
+INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
+INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
+CONTAINER_PREFIX="${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+CONTAINERS=()
+
+# Incus images, one per init system: systemd uses the latest Debian stable, OpenRC uses the
+# latest stable Alpine release. ALPINE_STABLE is the ONE pinned Alpine number in the script: when Alpine
+# publishes a new stable branch (a new vX.Y on dl-cdn.alpinelinux.org/alpine/), bump it here and nowhere else
+ALPINE_STABLE="${ALPINE_STABLE:-3.25}"
+INCUS_IMAGE_SYSTEMD="images:debian/trixie"
+INCUS_IMAGE_OPENRC="images:alpine/${ALPINE_STABLE}"
+
+# Resource caps for every instance (the counterparts of DOCKER_CPUS and DOCKER_MEM); override from the environment
+INCUS_CPUS="${INCUS_CPUS:-2}"
+INCUS_MEM="${INCUS_MEM:-6GiB}"
+
+# CPU priority for a container (0 lowest, 10 highest, the Incus default); only matters while CPU is contended
+INCUS_CPU_PRIORITY="${INCUS_CPU_PRIORITY:-2}"
+
+# Ceilings in seconds: one quick exec step, a package install, and the whole remote test run; override from the environment
+INCUS_OP_TIMEOUT="${INCUS_OP_TIMEOUT:-60}"
+INCUS_INSTALL_TIMEOUT="${INCUS_INSTALL_TIMEOUT:-900}"
+INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
+
+cleanup() {
+    local c
+    for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
+}
+trap cleanup EXIT INT TERM
+
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/blood/bin); every build below passes it on
+BIN_DIR="${BINDIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/bin}"
+
+# Build the local-platform debug binaries directly with the toolchain container; never `make build` (it builds every platform)
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE" "$BIN_DIR"
+docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=4g --cpus=2 --cpu-shares=256 \
+  -v "$PWD:/app" \
+  -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+  -w /app -e BIN_OUT="${BIN_DIR}/${PROJECT_NAME}" \
+  casjaysdev/blood:latest sh -c 'sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --dev --symbols -o /app/${BIN_OUT}"'
+
+REMOTE_LIB=$(cat <<'REMOTE_LIB_EOF'
+INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
+INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
+FAILURES=0
+fail() { echo "✗ FAILED: $*" >&2; FAILURES=$((FAILURES + 1)); }
+pass() { echo "✓ $*"; }
+check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$d"; else fail "$d"; fi; }
+check_not() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$d"; else pass "$d"; fi; }
+wait_for() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+
+# A native service listens on the port the server saved in server.yml (a random 64xxx port; 80 is only the container default), so read it there
+CONFIG_FILE="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/server.yml"
+# server.port is read inside the server: section at ANY indentation; a dual port such as "8090,8443" yields its first number
+port() { awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+port:/ {v=$2; gsub(/[^0-9,]/, "", v); sub(/,.*/, "", v); print v; exit}' "$CONFIG_FILE" \
+  2>/dev/null; }
+api() { echo "http://localhost:$(port)/api/{api_version}/server/healthz"; }
+# The health helper asks for JSON: without an Accept header a curl client gets plain text and every jq check below would fail
+healthz() { curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$(api)"; }
+healthz_up() { healthz | jq -e '.status' >/dev/null; }
+
+# One set of service helpers per init system; the test steps are identical for both
+if [ "$INIT_MODE" = "systemd" ]; then
+    UNIT_FILE="/etc/systemd/system/${INTERNAL_NAME}.service"
+    svc_active()  { systemctl is-active --quiet "$INTERNAL_NAME"; }
+    svc_enabled() { systemctl is-enabled --quiet "$INTERNAL_NAME"; }
+    svc_pid()     { systemctl show -p MainPID --value "$INTERNAL_NAME"; }
+else
+    UNIT_FILE="/etc/init.d/${INTERNAL_NAME}"
+    svc_active()  { rc-service "$INTERNAL_NAME" status 2>&1 | grep started >/dev/null; }
+    svc_enabled() { rc-update show default | grep -w "$INTERNAL_NAME" >/dev/null; }
+    svc_pid()     { cat "/var/run/${INTERNAL_ORG}/${INTERNAL_NAME}/${INTERNAL_NAME}.pid"; }
+fi
+svc_stopped() { ! svc_active; }
+REMOTE_LIB_EOF
+)
+
+REMOTE_MAIN=$(cat <<'REMOTE_MAIN_EOF'
+echo "=== [$INIT_MODE] Init system identity ==="
+if [ "$INIT_MODE" = "systemd" ]; then
+    check "PID 1 is systemd" test "$(cat /proc/1/comm)" = "systemd"
+else
+    check "OpenRC is running" test -d /run/openrc
+    check "no systemd in this container" test ! -d /run/systemd/system
+fi
+
+echo "=== Version Check ==="
+${PROJECT_NAME} --version
+
+echo "=== Help Check ==="
+${PROJECT_NAME} --help
+
+echo "=== Binary Info ==="
+ls -lh /usr/local/bin/${PROJECT_NAME}
+file /usr/local/bin/${PROJECT_NAME}
+
+echo "=== [$INIT_MODE] Service install (--service --install also enables and starts) ==="
+${PROJECT_NAME} --server system --service --install
+check "service file installed at ${UNIT_FILE}" test -f "$UNIT_FILE"
+if [ "$INIT_MODE" = "openrc" ]; then
+    check "init script starts with #!/sbin/openrc-run" sh -c "head -1 '$UNIT_FILE' | grep '^#!/sbin/openrc-run' >/dev/null"
+    check "init script is executable" test -x "$UNIT_FILE"
+    check_not "init script is not a SysV script" grep -q 'BEGIN INIT INFO' "$UNIT_FILE"
+fi
+check "service enabled at boot" svc_enabled
+check "service active after install" wait_for 30 svc_active
+check "health endpoint answers after install" wait_for 60 healthz_up
+check "service account exists" getent passwd "$INTERNAL_NAME"
+check "broker runs as root" test "$(stat -c %U /proc/$(svc_pid))" = "root"
+check "web server child runs as the service account" sh -c "ps -o user= --ppid $(svc_pid) | grep -qx '$INTERNAL_NAME'"
+
+echo "=== [$INIT_MODE] Service restart ==="
+OLD_PID=$(svc_pid)
+${PROJECT_NAME} --server system --service restart
+check "service active after restart" wait_for 30 svc_active
+check "health endpoint answers after restart" wait_for 60 healthz_up
+check "restart replaced the process" test "$(svc_pid)" != "$OLD_PID"
+
+echo "=== [$INIT_MODE] Service stop and start ==="
+${PROJECT_NAME} --server system --service stop
+check "service stopped" wait_for 30 svc_stopped
+check_not "health endpoint is down while stopped" curl -q -LSsf --max-time 3 "$(api)"
+${PROJECT_NAME} --server system --service start
+check "service active after start" wait_for 30 svc_active
+check "health endpoint answers after start" wait_for 60 healthz_up
+
+echo "=== API Endpoint Tests ==="
+# JSON response (default)
+curl -q -LSsf http://localhost:$(port)/api/{api_version}/server/healthz || fail "/api/{api_version}/server/healthz"
+# .txt extension (plain text)
+curl -q -LSsf http://localhost:$(port)/api/{api_version}/server/healthz.txt || fail "/api/{api_version}/server/healthz.txt"
+# Accept: application/json
+curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/server/healthz || fail "Accept JSON"
+# Accept: text/plain
+curl -q -LSsf -H 'Accept: text/plain' http://localhost:$(port)/server/healthz || fail "Accept text/plain"
+
+echo "=== Project-Specific Endpoint Tests ==="
+# MUST test ALL endpoints from IDEA.md - both API and frontend
+# Test FULL CRUD if project has CRUD operations
+#
+# Example for jokes API (API routes with .txt extension):
+#   curl -q -LSsf http://localhost:$(port)/api/{api_version}/jokes/random || fail "API JSON"
+#   curl -q -LSsf http://localhost:$(port)/api/{api_version}/jokes/random.txt || fail "API .txt"
+#   curl -q -LSsf -H 'Accept: text/plain' http://localhost:$(port)/api/{api_version}/jokes/random || fail "API Accept text"
+#
+# Example for jokes frontend (smart detection, no .txt - test with text for simplicity):
+#   JOKE=$(curl -q -LSsf http://localhost:$(port)/jokes/random)
+#   if echo "$JOKE" | grep "Why" >/dev/null; then pass "Frontend text works"; else fail "Frontend text"; fi
+#   curl -q -LSsfI -H 'Accept: text/html' http://localhost:$(port)/jokes/random | grep 'text/html' >/dev/null || fail "Frontend HTML"
+#
+# Example for open data CRUD (full test suite):
+#   curl -q -LSsf http://localhost:$(port)/api/{api_version}/items || fail "LIST items API"
+#   curl -q -LSsf http://localhost:$(port)/api/{api_version}/items/1 || fail "GET item API JSON"
+#   curl -q -LSsf http://localhost:$(port)/api/{api_version}/items/1.txt || fail "GET item API .txt"
+#   curl -q -LSsf -X POST -H 'Content-Type: application/json' -d '{"name":"test"}' http://localhost:$(port)/api/{api_version}/items || fail "CREATE item API"
+#   ITEMS=$(curl -q -LSsf http://localhost:$(port)/items)
+#
+# Test ALL project-specific endpoints defined in IDEA.md
+
+echo "=== Open API Smoke Test ==="
+# No token needed for the public endpoints; MCP, metrics and token routes are checked separately (a missing token answers 401)
+if curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/server/healthz | grep '"status"' >/dev/null; then pass "Health endpoint works"; else fail \
+  "Health endpoint"; fi
+
+echo "=== Binary Rename Tests ==="
+# Binaries show the ACTUAL name in --help/--version (not hardcoded)
+cp /usr/local/bin/${PROJECT_NAME} /tmp/renamed-server
+chmod +x /tmp/renamed-server
+if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail \
+  "Server --help does not show renamed binary name"; fi
+
+echo "=== Agent Tests (if exists) ==="
+
+check "server.yml is 0600 after start" test "$(stat -c %a "${CONF_ROOT}/server.yml")" = "600"
+if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
+[ "$FAILURES" -eq 0 ] || { echo "$FAILURES check(s) failed" >&2; exit 1; }
+echo "=== [$INIT_MODE] Main tests passed ==="
+REMOTE_MAIN_EOF
+)
+
+REMOTE_AFTER=$(cat <<'REMOTE_AFTER_EOF'
+echo "=== [$INIT_MODE] Boot persistence (container was restarted) ==="
+check "service still enabled after reboot" svc_enabled
+check "service came back after reboot" wait_for 120 svc_active
+check "health endpoint answers after reboot" wait_for 120 healthz_up
+
+echo "=== [$INIT_MODE] Service disable (keeps the service file) ==="
+${PROJECT_NAME} --server system --service --disable
+check_not "service not enabled after --disable" svc_enabled
+check "service not active after --disable" wait_for 30 svc_stopped
+check "service file kept after --disable" test -f "$UNIT_FILE"
+
+echo "=== [$INIT_MODE] Service re-install ==="
+${PROJECT_NAME} --server system --service --install
+check "service enabled again" svc_enabled
+check "service active again" wait_for 30 svc_active
+check "health endpoint answers again" wait_for 60 healthz_up
+
+echo "=== [$INIT_MODE] Service uninstall (confirmation prompt answered with y) ==="
+printf 'y\n' | ${PROJECT_NAME} --server system --service --uninstall
+check_not "service file removed" test -e "$UNIT_FILE"
+check_not "service not enabled" svc_enabled
+check "service not active" wait_for 30 svc_stopped
+check_not "data directory removed" test -d "/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
+
+[ "$FAILURES" -eq 0 ] || { echo "$FAILURES check(s) failed" >&2; exit 1; }
+echo "=== [$INIT_MODE] All tests passed ==="
+REMOTE_AFTER_EOF
+)
+
+# Every exec step has a ceiling: iexec SECONDS CONTAINER COMMAND...
+iexec() {
+    local secs="$1" container="$2"
+    shift 2
+    timeout "$secs" incus exec "$container" -- "$@"
+}
+
+# Run a script inside the container with the init mode and project names
+# Every script fragment is its own argument: printf puts a newline after each one, because $(cat <<EOF) strips the trailing newline of a heredoc
+remote() {
+    local container="$1" init="$2"
+    shift 2
+    printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" \
+        INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" bash -s
+}
+
+# Wait until the container accepts commands, its init system finished booting and the network is up
+wait_boot() {
+    local container="$1" init="$2" i state
+    for i in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" true 2>/dev/null && break; sleep 1; done
+    if [ "$init" = "systemd" ]; then
+        # "degraded" is normal in a container; only "starting" means boot is unfinished
+        for i in $(seq 1 90); do
+            state=$(iexec "$INCUS_OP_TIMEOUT" "$container" systemctl is-system-running 2>/dev/null || true)
+            [ -n "$state" ] && [ "$state" != "starting" ] && break
+            sleep 1
+        done
+    else
+        for i in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" test -d /run/openrc 2>/dev/null && break; sleep 1; done
+    fi
+    for i in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'ip route | grep "^default" >/dev/null' 2>/dev/null && break; sleep 1; done
+}
+
+run_mode() {
+    local init="$1" image container
+    if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
+    container="${CONTAINER_PREFIX}-${init}"
+    CONTAINERS+=("$container")
+
+    echo "=== [$init] Launching Incus container ($image) ==="
+    incus launch "$image" "$container" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
+    wait_boot "$container" "$init"
+
+    echo "=== [$init] Installing test tools ==="
+    if [ "$init" = "systemd" ]; then
+        iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file' >/dev/null
+    else
+        iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tzdata ca-certificates' >/dev/null
+    fi
+
+    echo "=== [$init] Copying binaries to container ==="
+    incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
+    iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
+
+    echo "=== [$init] Running tests in Incus ==="
+    remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
+
+    echo "=== [$init] Restarting the container (boot persistence) ==="
+    incus restart "$container"
+    wait_boot "$container" "$init"
+    remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
+}
+
+# One container per init system, run one after the other (never in parallel)
+run_mode_list() {
+    local init
+    for init in $MODES; do
+        run_mode "$init"
+    done
+}
+run_mode_list
+
+echo "Incus tests completed successfully ($MODES)"
+```
+
+**Init-system matrix (both modes are REQUIRED; `./tests/incus.sh` with no argument runs both, one after the other):**
+
+| Mode | Image | Service file | Native commands used to VERIFY (the binary's own `--service` commands do the ACTING) |
+|------|-------|--------------|--------------------------------------------------------------------------------------|
+| `systemd` | `images:debian/trixie` (latest Debian stable) | `/etc/systemd/system/{internal_name}.service` | `systemctl is-active`, `is-enabled`, `show -p MainPID` |
+| `openrc` | `images:alpine/{latest_stable}` (the newest numbered Alpine release, `3.25` since 2026-12-03; never `edge`. A script pins it once as `ALPINE_STABLE` and the project bumps that one value when Alpine publishes a new stable branch) | `/etc/init.d/{internal_name}` (`#!/sbin/openrc-run`) | `rc-service {internal_name} status`, `rc-update show default`, the pid file |
+
+**Every mode runs the same steps, in this order:** init identity (PID 1, and no foreign init) → `--service --install` (file exists, enabled, active, health answers) → `--service restart` (new PID) → `--service stop` (stopped, port closed) → `--service start` → API, project-specific, rename and client tests → `incus restart` of the container (service still enabled and back by itself, health answers) → `--service --disable` (not enabled, not active, file kept) → `--service --install` again → `--service --uninstall` (file removed, not enabled, not active, data removed).
+
+
+| Test | Expected |
+|------|----------|
+| Any state | the health response never contains a filesystem path |
+
+
+#### tests/virt.sh
+
+**Purpose:** Clean-OS testing in real VMs: a pristine guest with its own kernel and a real boot, once per init system (systemd on Debian, OpenRC on Alpine), on whichever hypervisor the host has (Incus `--vm`, libvirt or VirtualBox; see "VM Hypervisors"). It is OPTIONAL: a project adds it only when it really needs a clean system, such as installing onto a pristine OS, a cold power cycle, kernel-dependent behavior, or the "running in a VM" branch. Everything a container can show stays in `tests/docker.sh` (basic) and `tests/incus.sh` (the whole app). It is standalone and developer-initiated like `tests/e2e.sh`: `tests/run_tests.sh` never starts it, and CI never requires it.
+
+**virt.sh MUST:** build the local-platform debug binary the way `tests/incus.sh` does (a direct build in the toolchain container, never `make`); run the SAME guest-side steps as `tests/incus.sh` (init identity, `--service --install`, restart, stop and start and the reboot), so a VM run is a superset; then add the VM-only checks below. It follows "Incus Discipline", "Incus Virtual Machines" and "VM Hypervisors" exactly: `{project_name}-XXXXXXXX` names, `trap cleanup EXIT INT TERM` before the first create, resource caps, one VM at a time, and a ceiling on every wait. A host without a usable hypervisor is an error (`69` and the reason on stderr), never a skip.
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# Usage: tests/virt.sh [systemd|openrc|all]   (default: all)
+# VIRT_BACKEND=auto|incus|libvirt|virtualbox picks the hypervisor (default auto: the first one the host supports)
+MODE="${1:-all}"
+case "$MODE" in
+    systemd|openrc) MODES="$MODE" ;;
+    all) MODES="systemd openrc" ;;
+    *) echo "Usage: $0 [systemd|openrc|all]" >&2; exit 2 ;;
+esac
+
+case "${VIRT_SECUREBOOT:-default}" in
+    default|off) ;;
+    *) echo "ERROR: VIRT_SECUREBOOT must be default or off" >&2; exit 2 ;;
+esac
+
+# Each probe returns 0 when its hypervisor is usable, or prints ONE reason line and returns 1
+probe_incus() {
+    command -v incus >/dev/null 2>&1 || { echo "incus is not installed"; return 1; }
+    incus info >/dev/null 2>&1 || { echo "the Incus daemon is not reachable (is the user in the incus-admin group?)"; return 1; }
+    [ -w /dev/kvm ] || { echo "/dev/kvm is missing or not writable: no hardware virtualization, or no permission (Incus VMs need KVM)"; return 1; }
+}
+probe_libvirt() {
+    command -v virsh >/dev/null 2>&1 || { echo "virsh (libvirt) is not installed"; return 1; }
+    command -v virt-install >/dev/null 2>&1 || { echo "virt-install is not installed"; return 1; }
+    virsh -c qemu:///system uri >/dev/null 2>&1 || { echo "libvirtd (qemu:///system) is not reachable (is the service running, is the user in the libvirt group?)"; return 1; }
+}
+probe_virtualbox() {
+    command -v VBoxManage >/dev/null 2>&1 || { echo "VBoxManage (VirtualBox) is not installed"; return 1; }
+    [ "$(uname -s)" != "Linux" ] || [ -c /dev/vboxdrv ] || { echo "the vboxdrv kernel module is not loaded (/dev/vboxdrv is missing)"; return 1; }
+}
+
+# Pick the backend; with none usable print every reason to stderr and exit 69 (EX_UNAVAILABLE)
+detect_backend() {
+    local want="${VIRT_BACKEND:-auto}" b reason report=""
+    case "$want" in
+        auto|incus|libvirt|virtualbox) ;;
+        *) echo "ERROR: VIRT_BACKEND must be auto, incus, libvirt or virtualbox" >&2; exit 2 ;;
+    esac
+    for b in incus libvirt virtualbox; do
+        [ "$want" = "auto" ] || [ "$want" = "$b" ] || continue
+        if reason=$(probe_"$b"); then BACKEND="$b"; return 0; fi
+        report="${report}  ${b}: ${reason}"$'\n'
+    done
+    printf 'ERROR: no supported hypervisor on this host (VIRT_BACKEND=%s):\n%s' "$want" "$report" >&2
+    exit 69
+}
+detect_backend
+
+# Detect project info
+PROJECT_NAME=$(basename "$PWD")
+# The build output directory is the Makefile BINDIR (default $PROJECT_TMP_DIR/blood/bin)
+BIN_DIR="${BINDIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/bin}"
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE" "$BIN_DIR"
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v "$PWD:/app" -v "$BIN_DIR:/project-tmp/blood/bin" -v "$BLOOD_CACHE:$BLOOD_CACHE" -e BLOOD_PKG_CACHE="$BLOOD_CACHE" \
+  -w /app \
+  casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --dev --symbols -o /project-tmp/blood/bin/${PROJECT_NAME}"
+VM_PREFIX="${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+VMS=()
+
+# One image per init system: Incus pulls these itself; libvirt and VirtualBox read VIRT_IMAGE_SYSTEMD and VIRT_IMAGE_OPENRC
+# ALPINE_STABLE is the ONE pinned Alpine number: bump it when Alpine publishes a new stable branch
+ALPINE_STABLE="${ALPINE_STABLE:-3.25}"
+INCUS_IMAGE_SYSTEMD="images:debian/trixie"
+INCUS_IMAGE_OPENRC="images:alpine/${ALPINE_STABLE}"
+
+# Caps for every VM and a ceiling on every wait and every hypervisor call (override from the environment)
+VIRT_CPUS="${VIRT_CPUS:-2}"
+VIRT_MEM_MB="${VIRT_MEM_MB:-4096}"
+VIRT_DISK_GB="${VIRT_DISK_GB:-10}"
+VM_BOOT_WAIT="${VM_BOOT_WAIT:-180}"
+VIRT_OP_TIMEOUT="${VIRT_OP_TIMEOUT:-600}"
+# Secure Boot is platform specific: default leaves the hypervisor setting alone, off disables it for an image that cannot boot with it
+VIRT_SECUREBOOT="${VIRT_SECUREBOOT:-default}"
+
+# The six backend operations (the commands of "VM Hypervisors"): ${BACKEND}_create, _wait, _exec, _push, _cycle, _delete.
+# Incus is shown in full; libvirt_* and virtualbox_* implement the same six functions with their own commands.
+incus_create() {
+    local args=()
+    if [ "$VIRT_SECUREBOOT" = "off" ]; then args+=(-c security.secureboot=false); fi
+    timeout "$VIRT_OP_TIMEOUT" incus launch "$2" "$1" --vm -c limits.cpu="$VIRT_CPUS" -c limits.memory="${VIRT_MEM_MB}MiB" -d root,size="${VIRT_DISK_GB}GiB" "${args[@]}"
+}
+incus_wait() {
+    local i
+    for i in $(seq 1 "$VM_BOOT_WAIT"); do
+        timeout 30 incus exec "$1" -- true 2>/dev/null && return 0
+        sleep 1
+    done
+    echo "ERROR: $1 did not come up within ${VM_BOOT_WAIT}s" >&2
+    return 1
+}
+incus_exec() { local vm="$1"; shift; timeout "$VIRT_OP_TIMEOUT" incus exec "$vm" -- "$@"; }
+incus_push() { timeout "$VIRT_OP_TIMEOUT" incus file push "$2" "$1$3"; }
+incus_cycle() { timeout "$VIRT_OP_TIMEOUT" incus stop --force "$1"; timeout "$VIRT_OP_TIMEOUT" incus start "$1"; }
+incus_delete() { incus delete --force "$1" 2>/dev/null || true; }
+
+vm_create() { "${BACKEND}_create" "$@"; }
+vm_wait() { "${BACKEND}_wait" "$@"; }
+vm_exec() { "${BACKEND}_exec" "$@"; }
+vm_push() { "${BACKEND}_push" "$@"; }
+vm_cycle() { "${BACKEND}_cycle" "$@"; }
+vm_delete() { "${BACKEND}_delete" "$@"; }
+
+cleanup() {
+    local v
+    for v in "${VMS[@]}"; do vm_delete "$v"; done
+}
+trap cleanup EXIT INT TERM
+
+# The REMOTE_LIB, REMOTE_MAIN and REMOTE_AFTER guest-side step scripts and the remote() helper are the
+# definitions of tests/incus.sh (remote() runs them through vm_exec): a VM runs exactly the same steps as a container
+
+run_mode() {
+    local init="$1" image vm
+    if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
+    vm="${VM_PREFIX}-${init}"
+    VMS+=("$vm")
+
+    echo "=== [$init] Creating the VM on $BACKEND ($image) ==="
+    vm_create "$vm" "$image"
+    vm_wait "$vm"
+
+    echo "=== [$init] VM-only checks ==="
+    vm_exec "$vm" sh -c 'grep -qw hypervisor /proc/cpuinfo' || { echo "FAILED: not a VM (no hypervisor flag)" >&2; return 1; }
+    vm_exec "$vm" sh -c '! grep -qE "lxc|docker" /proc/1/cgroup' || { echo "FAILED: the guest looks like a container" >&2; return 1; }
+
+    echo "=== [$init] Installing test tools ==="
+    # Same package steps as tests/incus.sh for this init system
+
+    echo "=== [$init] Copying binaries to the VM ==="
+    vm_push "$vm" "${BIN_DIR}/${PROJECT_NAME}" /usr/local/bin/
+    vm_exec "$vm" chmod +x "/usr/local/bin/${PROJECT_NAME}"
+
+    echo "=== [$init] Running the shared guest-side steps ==="
+    remote "$vm" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
+
+    echo "=== [$init] Cold power cycle (power off, then on) ==="
+    vm_cycle "$vm"
+    vm_wait "$vm"
+    remote "$vm" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
+}
+
+# One VM per init system, one after the other (never in parallel)
+for init in $MODES; do
+    run_mode "$init"
+done
+
+echo "VM tests completed successfully ($MODES on $BACKEND)"
+```
+
+**VM-only checks (in addition to the steps shared with `tests/incus.sh`):**
+
+| Check | Expected |
+|-------|----------|
+| Own kernel, not a container | `/proc/cpuinfo` has the `hypervisor` flag and `/proc/1/cgroup` names neither `lxc` nor `docker` |
+| Cold power cycle | after the power off and power on the service comes back by itself with a new PID and answers its health route (a power loss, stronger than the `incus restart` reboot of `tests/incus.sh`) |
+| Clean install | `--service --install` on the pristine image, with nothing installed beyond the test tools, the binary |
+| Project kernel-level checks | whatever IDEA.md declares as kernel-dependent (firewall rules, mounts, filesystems) runs here and nowhere else |
+
+#### tests/run_tests.sh
+
+**Purpose:** Runs the basic tier: `tests/docker.sh`. `make test` starts it as the last step of the commit gate, and a developer can also run it directly. `tests/incus.sh` (the whole app), `tests/virt.sh` (a clean OS) and `tests/e2e.sh` (the browser) are never started automatically; a developer runs them explicitly. Docker is required, because every test script builds with `casjaysdev/{lang}:latest` in Docker: without it the script exits `69` with the reason on stderr (there is no Incus fallback, `tests/incus.sh` builds with Docker too)
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# The basic tier is Docker, and every test script builds in Docker, so a host without Docker cannot run any of them
+if command -v docker &>/dev/null; then
+    echo "Docker detected - running the basic tests..."
+    exec "$(dirname "$0")/docker.sh"
+else
+    echo "ERROR: docker not found: every test script builds with Docker" >&2
+    echo "Install Docker: https://docker.com/" >&2
+    exit 69
+fi
+```
+
+**Test Script Rules:**
+
+| Rule | Requirement |
+|------|-------------|
+| **Location** | `tests/run_tests.sh`, `tests/docker.sh`, `tests/incus.sh`, `tests/e2e.sh`, and `tests/virt.sh` when the project needs a clean OS |
+| **Permissions** | Executable (`chmod +x tests/*.sh`) |
+| **Build method** | ALWAYS use Docker (casjaysdev/blood:latest) with host cache dirs (`BLOOD_CACHE`) |
+| **Package cache** | Host cache dirs bind-mounted: `BLOOD_CACHE` → package cache |
+| **Build location** | `$(PROJECT_TMP_DIR)/blood/bin/` (same output as `make build`; outside the checkout) |
+| **Build all components** | Build the binary |
+| **Test container tools** | Docker alpine MUST install: `apk add --no-cache curl bash file jq tzdata ca-certificates` |
+| **Test all binaries** | Test `--version` and `--help` for server and client if built |
+| **Binary rename test** | Copy binary with new name, verify `--help` shows renamed name (not hardcoded) |
+| **Operator setup** | Read `server.operator_token` from `secrets.yml` |
+| **CLI full functionality** | Test CLI through the documented local IPC contract (not just --help); no linked API token or remote HTTP access |
+| **API endpoint testing** | MUST test .txt extension and Accept headers on API routes |
+| **Frontend testing** | MUST test smart detection (CLI → formatted text, browser → HTML) |
+| **Content negotiation** | Test JSON, text/plain, and text/html responses |
+| **Project-specific tests** | MUST test ALL endpoints from IDEA.md (CRUD, API, frontend) |
+| **Operator-token authentication** | Test acceptance and rejection (no bypass) |
+| **Cleanup** | ALWAYS use `trap` for cleanup |
+| **Exit codes** | `0` every check passed, `1` one or more checks failed (run every check, then exit `1` naming the count), `2` usage, `69` the script cannot run here (missing Docker, Incus, hypervisor or `/dev/kvm`; the reason is on stderr). A `curl ... \|\| echo FAILED` that only prints is a spec violation: use `fail` (see "Output Streams & Exit Codes") |
+| **Output** | Clear progress messages with `echo` on stdout; every error, warning and `SKIP:` on stderr (`>&2`) |
+| **Pipes under `pipefail`** | Never end a pipeline in a consumer that can exit before it has read all its input: `grep -q`, `head`, `head -c`, `sed -n 1p`, `awk '{exit}'`. The producer then receives SIGPIPE (exit 141) and `pipefail` reports a failure for a healthy result. Use `grep PATTERN >/dev/null` (it reads everything), read from a FILE instead of a pipe (`head -c6 /dev/urandom`), or capture the output first. The random 8-character suffix of a container, instance or temp name is `$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)`: a finite producer and consumers that read everything. The form `tr -dc 'a-z0-9' </dev/urandom | head -c8` is forbidden: `head` exits first and `tr` receives SIGPIPE |
+| **Error handling** | `set -eo pipefail` for bash/zsh; `set -e` for POSIX sh |
+| **License** | A shell script in a project carries the project license in its header (`# @@License : MIT`); the WTFPL header belongs to the author's own toolbox scripts, not to project scripts |
+
+### Shell Completions (Built-in)
+
+**ALL binaries (server, client) support shell completions - built into binary, no separate files.**
+
+See PART 8, "Shell Completions (Built-in, NON-NEGOTIABLE)" above, for full implementation details.
+
+```bash
+# Generate and install completions (prints to stdout, user redirects)
+{project_name} --shell completions bash > /etc/bash_completion.d/{project_name}
+
+# Or use eval in shell rc file
+eval "$({project_name} --shell init)"
+eval "$({project_name} --shell init)"
+```
+
+| Advantage | Description |
+|-----------|-------------|
+| **Always current** | Completions match binary version exactly |
+| **Rename-friendly** | Works even if user renames binary |
+| **No sync issues** | Can't have outdated completion files |
+
+## Testing Open API Routes
+
+**The public REST API and the web pages need no token. Tests verify their responses, not access control. The routes whose Auth column names a Bearer token (the MCP endpoint, the metrics routes, owner-token management, operator-only operations) get one extra check each: a missing token is rejected (`401`) and a valid token succeeds.**
+
+### Proper Open API Testing Approach
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+echo '=== Open API Smoke Tests ==='
+
+# Start server
+/app/${PROJECT_NAME} --port 64580 &
+SERVER_PID=$!
+sleep 3
+
+# 1. Health check
+echo "Testing health endpoint..."
+curl -q -LSsf -H 'Accept: application/json' http://localhost:64580/server/healthz | grep '"status":"healthy"' >/dev/null \
+    && echo '✓ Health endpoint works' \
+    || { echo '✗ FAILED: Health endpoint' >&2; kill $SERVER_PID; exit 1; }
+
+# 2. Rate limiting — verify limit is enforced
+echo "Testing rate limiting..."
+RATE_HIT=false
+for i in $(seq 1 300); do
+    CODE=$(curl -q -LSs -o /dev/null -w "%{http_code}" http://localhost:64580/api/{api_version}/items)
+    if [ "$CODE" = "429" ]; then
+        RATE_HIT=true
+        break
+    fi
+done
+if $RATE_HIT; then
+    echo '✓ Rate limiting enforced'
+else
+    echo 'WARNING: rate limit not hit after 300 requests (check defaults)' >&2
+fi
+
+# Cleanup
+kill $SERVER_PID
+wait $SERVER_PID 2>/dev/null || true
+
+echo '=== All open API smoke tests passed ==='
+```
+
+### Open API Testing Rules
+
+| Rule | Requirement |
+|------|-------------|
+| **No auth for public routes** | Tests of public routes and pages MUST NOT log in or pass a token. A token is used only for the extra checks of the Bearer routes and metrics described above, against the test's own instance |
+| **Test rate limiting** | Verify 429 is returned after burst threshold |
+| **Test all public routes** | Every route MUST answer a valid request with its documented success status: `200` unless the route defines another, such as `201` or `204` |
+| **Test error paths** | Verify 400/404/405 for invalid inputs, unknown routes, wrong methods |
+
+### Container Images
+
+| Purpose | Image | Required Packages | Why |
+|---------|-------|-------------------|-----|
+| Building Blood | `casjaysdev/blood:latest` | `git`, `bash` | Latest Blood, dependencies need git |
+| Container runtime | `alpine:latest` | `git`, `bash`, `curl`, `tini` | Minimal, all runtime tools included |
+| Full OS runtime | `debian/trixie` (Incus) | Full OS | Complete systemd, realistic environment |
+
+### Common Docker Commands
+
+**When a Makefile exists (standard for all bootstrapped projects), always use make targets:**
+
+```bash
+# debug binaries for every release target → $PROJECT_TMP_DIR/blood/bin/
+make build
+# check, lint and unit tests inside Docker
+make test
+# Debug binaries (symbols kept) to $PROJECT_TMP_DIR/blood/bin/
+make build
+# Output: $PROJECT_TMP_DIR/blood/bin/{project_name} (debug)
+# production binaries to $PROJECT_TMP_DIR/blood/release/
+make release
+```
+
+**No Makefile yet? Use raw docker commands directly (bootstrap / manual equivalent):**
+
+```bash
+# Set project path to YOUR actual project location (examples shown below)
+# Use git top-level if in a git repo: PROJECT_PATH="$(git rev-parse --show-toplevel)"
+# Or use absolute path to your project directory
+# Example 1
+PROJECT_PATH="/root/Projects/github/apimgr/{project_name}"
+# PROJECT_PATH="~/Documents/myproject"                     # Example 2
+# PROJECT_PATH="~/myproject"                               # Example 3
+# PROJECT_PATH="/workspace/dev/myproject"                  # Example 4
+
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE"
+
+# Common docker run for Blood commands
+BLOOD_DOCKER="docker run --rm \
+  --name \"${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)\" \
+  -v $PROJECT_PATH:/app \
+  -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+  -w /app \
+  -w /app"
+
+# Build (outputs to $PROJECT_TMP_DIR/blood/bin/ which can be mounted into test containers)
+$BLOOD_DOCKER casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --dev -o /app/binaries/{project_name}"
+
+# Run tests
+$BLOOD_DOCKER casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood test"
+
+# Run specific test
+$BLOOD_DOCKER casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood test -k 'server'"
+
+# Update the lock file
+$BLOOD_DOCKER casjaysdev/blood:latest blood pkg lock
+
+# Download dependencies
+$BLOOD_DOCKER casjaysdev/blood:latest blood pkg fetch
+
+# Check formatting
+$BLOOD_DOCKER casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood lint --fix"
+
+# Run vet
+$BLOOD_DOCKER casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood check && blood lint"
+
+# Interactive shell (for debugging)
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v $PROJECT_PATH:/app \
+  -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+  -w /app \
+  casjaysdev/blood:latest sh
+```
+
+## Browser E2E Testing (Headless Browser, On-Demand Beta Testing)
+
+The web frontend (PART 15) is verified end to end by driving the real frontend in a real headless browser. This suite is the project's beta-testing harness: it is built alongside the frontend and run **on demand** — when the user asks for beta testing, before a release, or after major frontend work. It is **NOT part of the commit gate** (`make test` does not run it). When it does run, every requirement in this section is non-negotiable: route unit tests and `curl` smoke tests are not a substitute for verifying what a user actually sees and does, with and without JavaScript.
+
+**Engine:** headless Chromium. No Blood browser-automation package was found (researched 2026-12; check again first, and use one when it exists), so `./tests/e2e.sh` drives Chromium over the DevTools protocol from a client that can, run in its own container against the server under test. Test code lives in `tests/e2e/`, which `make test` never runs; the entry point is `./tests/e2e.sh`, part of the manual `./tests/*.sh` script family (this PART → "Testing Strategy"). No new Makefile target — the target set is fixed. Everything runs inside Docker like every other test (this PART → "Host System Safety Applies to All Testing & Debugging").
+
+### Three Mandatory Tiers
+
+| Tier | Engine | JavaScript | Verifies |
+|------|--------|------------|----------|
+| 1 — SSR | plain HTTP client (no browser) | n/a (raw HTML) | Server renders complete, correct HTML: real page content in the initial response, correct `<title>`, meta tags, valid structure — never an empty shell that JS fills in later |
+| 2 — No-JS browser | Chromium, script execution disabled | OFF | Progressive enhancement (PART 15): every core flow works without JS — native form POSTs, links, redirects, pagination |
+| 3 — Full browser | Chromium | ON | Full flows with JS enhancements; zero console errors; zero failed asset/XHR requests |
+
+All three tiers are REQUIRED. A feature that only passes Tier 3 is a PART 15 progressive-enhancement violation, not a passing test.
+
+Tier 2 disables JavaScript before navigation with the DevTools command `Emulation.setScriptExecutionDisabled`.
+
+### SSR Correctness (Tier 1)
+
+- The initial HTML response contains the actual page content — assert on real domain data (the paste body, the search result titles, the item name), never just HTTP 200
+- No loading spinners, empty `<div id="app">` shells, or client-side-only rendering — that violates PART 15 and MUST fail the test
+- Correct status per route: 200 for pages, 302 + `Location` for redirects, 404 for unknown paths
+- `<title>`, `lang`, charset, and viewport meta present and correct on every page
+- Content negotiation honored where PART 15 defines it (HTML vs JSON by `Accept`)
+
+### Project-Scoped Feature Coverage (NON-NEGOTIABLE)
+
+Generic route checks alone are NON-COMPLIANT. The suite MUST exercise this project's actual domain features end to end, derived feature-by-feature from IDEA.md — every user-facing feature gets at least one Tier-1 assertion, one Tier-2 scenario, and one Tier-3 scenario, each a named test.
+
+| Example project | Minimum required E2E scenarios |
+|-----------------|-------------------------------|
+| Pastebin | Create paste via form POST → view rendered paste → raw view matches input exactly; syntax highlighting present; expired paste → 404/410; delete works; unknown ID → 404 |
+| Meta search engine | Query → results render (providers stubbed locally); result links point at the right targets; empty query handled; no-results page; pagination; special characters in query |
+| URL shortener | Shorten → redirect fires (301/302 + correct `Location`); stats page reflects the hit; invalid/dangerous URL rejected with a rendered error |
+| Monitoring server | Fixture agents listed; metrics present in the SSR output; agent detail pages render; stale agent shown as offline |
+
+The table is illustrative — the rule is universal: enumerate IDEA.md's features and map each to E2E scenarios covering create/read/update/delete/error paths as applicable. A feature without an E2E scenario is untested.
+
+### Universal Coverage (Every Project)
+
+- **Full crawl**: start at `/`, follow every internal link — no dead links, no 500s, every navigable route visited
+- **Token login (PART 8)**: valid `sys_` token → session established; invalid token → error page with no user-existence hints
+- **Instance switcher (PART 15)**: fixture registry entries are listed and switching navigates correctly
+- **Theme**: dark, light, and auto all render; assert computed styles actually change (PART 15 theme rules)
+- **Responsive**: 375×812 viewport — no horizontal scroll, navigation usable (PART 15 mobile rules)
+- **i18n (PART 26)**: switching language changes rendered strings
+- **Forms**: validation errors render server-side (Tier 2) and inline (Tier 3); CSRF token present and enforced
+- **Error pages**: 404 and 500 render the PART 9 error pages, not blank bodies or stack traces
+- **Static assets**: every referenced CSS/JS/image/font loads with 200
+- **Console**: zero JavaScript errors on every page visited (Tier 3)
+
+### Determinism & Hermeticity
+
+- Fixture data seeded into a fresh test database before the suite; never depends on prior runs
+- **Local adapters for project-named dependencies**: a dependency that IDEA.md names (database or resource provisioning, hosting or mail providers, workload engines, token-delivery providers) gets one local test adapter, a local HTTP server or an in-process fake that implements the same interface the code calls. The suite starts it on a loopback port of the 64000-64999 range inside the run directory, seeds it deterministically, resets it between scenarios and stops it in teardown; each scenario creates its resources under names that carry the run ID, so scenarios never share state, and a failure path is triggered by an input value the adapter documents, never by a real fault
+- **Zero external network**: every outbound dependency (search providers, webhooks, GeoIP downloads, update checks) is stubbed with local HTTP servers — the whole suite MUST pass offline
+- Server under test starts once per suite on a port from 64500–64999, PID captured, killed and cleaned in teardown
+- Failure artifacts (screenshots, page HTML, server log) go to the tempdir structure — never the project tree. A CI upload step points at that tempdir path; GitLab, which collects only from the project directory, copies them into `binaries/e2e-artifacts/` in `after_script`, the one permitted staging, gone at the next clean checkout
+
+### Invocation & CI
+
+| Command | Runs | When |
+|---------|------|------|
+| `make test` | Gates, unit and route tests, then the basic binary checks (`tests/run_tests.sh`) — the commit gate; NEVER runs E2E | Before every commit |
+| `./tests/e2e.sh` | Full E2E suite (all three tiers) | On demand: beta testing, pre-release, after major frontend work |
+
+`./tests/e2e.sh` follows the same manual, developer-initiated pattern as `./tests/incus.sh` and is Docker-wrapped: the E2E container needs Chromium (`chromedp/headless-shell` as a sidecar, or Chromium installed in the test image). In CI, E2E is at most a manually triggered job (`workflow_dispatch`) that uploads failure artifacts — it is never a required check and never blocks commits, merges, or releases. The sidecar starts under the `{project_name}-` name prefix, and `tests/e2e.sh` removes it in its `trap cleanup EXIT INT TERM` handler even when the run fails: a sidecar never outlives the script.
+
+### AI Exploratory Pass (Discovery Only — NEVER the Gate)
+
+In addition to the committed suite, AI-driven exploratory testing with a real browser (e.g. Claude driving the Playwright MCP server) is the defined workflow for finding what the scripted suite misses: walk every page, try hostile input, resize, toggle themes, read console/network errors.
+
+- Every exploratory-pass finding is either fixed immediately or logged in `TODO.AI.md` (explicit-audit findings follow "Where Findings Are Tracked") — never left only in conversation
+- Every confirmed finding is converted into a committed deterministic E2E test so it can never regress silently
+- Agent runs are not reproducible: they are NEVER a gate of any kind — the committed deterministic suite is the repeatable record of frontend correctness, run on demand alongside this pass
+
+## Build and Test
+
+**Build outputs to `$PROJECT_TMP_DIR/blood/bin/`, test by running in container. Developers and AI sessions use `make build` when a Makefile exists; the `tests/*.sh` scripts never call it.**
+
+```bash
+# If Makefile exists (standard for all bootstrapped projects)
+# → $PROJECT_TMP_DIR/blood/bin/{project_name}-{os}-{arch} (every release target)
+make build
+
+# If no Makefile exists yet (bootstrap or manual equivalent)
+# Blood package cache (same as the Makefile)
+BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}"
+mkdir -p "$BLOOD_CACHE"
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v "$PWD:/app" \
+  -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+  -w /app \
+  casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release -o /app/binaries/{project_name}"
+
+# Test in Docker (quick) - install tools first
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
+  apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
+  /app/{project_name} --help
+"
+
+# Test in Incus (full OS with systemd) - PREFERRED
+# Use latest Debian stable (currently 13/trixie)
+INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+trap 'for i in "$INSTANCE" "${INSTANCE}-openrc"; do incus delete --force "$i" 2>/dev/null || true; done' EXIT INT TERM
+incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=6GiB -c limits.cpu.priority=2
+incus file push $PROJECT_TMP_DIR/blood/bin/{project_name} ${INSTANCE}/usr/local/bin/
+incus exec ${INSTANCE} -- {project_name} --help
+incus delete ${INSTANCE} --force
+
+# Test in Incus (full OS with OpenRC) - PREFERRED, newest numbered Alpine release (bump ALPINE_STABLE when a new one ships)
+ALPINE_STABLE="${ALPINE_STABLE:-3.25}"
+incus launch "images:alpine/${ALPINE_STABLE}" "${INSTANCE}-openrc" -c limits.cpu=2 -c limits.memory=6GiB -c limits.cpu.priority=2
+incus file push $PROJECT_TMP_DIR/blood/bin/{project_name} ${INSTANCE}-openrc/usr/local/bin/
+incus exec ${INSTANCE}-openrc -- {project_name} --help
+incus delete ${INSTANCE}-openrc --force
+```
+
+### Testing with Config/Data
+
+```bash
+# Build (Makefile-first)
+# If Makefile exists (standard for all bootstrapped projects)
+# → binaries/{project_name}
+make build
+# If no Makefile exists yet (bootstrap or manual equivalent)
+# BLOOD_CACHE="${BLOOD_CACHE:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/blood/pkgs}";
+# mkdir -p "$BLOOD_CACHE" binaries
+# docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD:/app" -v $BLOOD_CACHE:$BLOOD_CACHE -e BLOOD_PKG_CACHE=$BLOOD_CACHE \
+#   -w /app \
+#   casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release -o /app/binaries/{project_name}"
+
+# Create prefixed temp dir for test data
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEST_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p $TEST_DIR/{config,data,logs}
+
+# Quick test in Docker (install tools first)
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v $PWD/binaries:/app alpine:latest sh -c "
+  apk add --no-cache curl bash file jq tzdata ca-certificates >/dev/null
+  /app/{project_name} --help
+  /app/{project_name} --version
+"
+
+# Full test with config/data in Docker
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v $PWD/binaries:/app \
+  -v $TEST_DIR:/test \
+  alpine:latest /app/{project_name} \
+    --config /test/config \
+    --data /test/data \
+    --log /test/logs
+
+# Cleanup
+rm -rf $TEST_DIR
+```
+
+### Full OS Testing with Incus
+
+**For testing systemd services, use Incus with Debian:**
+
+```bash
+# Create prefixed temp dir
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEST_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p $TEST_DIR/{config,data,logs}
+
+# Build (Makefile-first)
+# If Makefile exists (standard for all bootstrapped projects)
+# → binaries/{project_name}
+make build
+# If no Makefile exists yet:
+# docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD:/app" -w /app \
+#   casjaysdev/blood:latest sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release -o /app/binaries/{project_name}"
+
+# Launch Incus container (use latest Debian stable)
+INSTANCE="{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+trap 'incus delete --force "$INSTANCE" 2>/dev/null || true' EXIT INT TERM
+incus launch images:debian/trixie "$INSTANCE" -c limits.cpu=2 -c limits.memory=6GiB -c limits.cpu.priority=2
+
+# Push binary and test data
+incus file push $PROJECT_TMP_DIR/blood/bin/{project_name} ${INSTANCE}/usr/local/bin/
+incus exec ${INSTANCE} -- mkdir -p /etc/{internal_org}/{internal_name} /var/lib/{internal_org}/{internal_name}
+
+# Test
+incus exec ${INSTANCE} -- {project_name} --help
+incus exec ${INSTANCE} -- {project_name} --version
+incus exec ${INSTANCE} -- {project_name} --service --install
+incus exec ${INSTANCE} -- systemctl status {project_name}
+
+# Cleanup
+incus delete ${INSTANCE} --force
+rm -rf $TEST_DIR
+```
+
+**NEVER run binaries directly on local machine - always use Docker or Incus containers!**
+
+## Process Management
+
+**STRICT RULES: Only kill/remove the EXACT process or container being worked on. NEVER anything else.**
+
+### FORBIDDEN Commands (NEVER Use)
+
+| Command | Reason |
+|---------|--------|
+| `pkill -f {pattern}` | Too broad, kills unrelated processes |
+| `pkill {name}` | Too broad without `-x` flag |
+| `killall {name}` | Too broad, may kill unrelated processes |
+| `kill -9 {pid}` | Use graceful `kill {pid}` first |
+| `docker kill` | Use `docker stop` for graceful shutdown |
+| `docker rm $(docker ps -aq)` | Removes ALL containers |
+| `docker rm $(docker ps -q)` | Removes ALL running containers |
+| `docker rmi $(docker images -q)` | Removes ALL images |
+| `docker system prune` | Cleans ALL unused resources |
+| `docker container prune` | Removes ALL stopped containers |
+| `docker image prune` | Removes ALL dangling images |
+| `docker volume prune` | Removes ALL unused volumes |
+| `docker network prune` | Removes ALL unused networks |
+| `rm -rf /` | Catastrophic |
+| `rm -rf /*` | Catastrophic |
+| `rm -rf ~` | Destroys home directory |
+| `rm -rf .` | Dangerous in wrong directory |
+| `rm -rf *` | Dangerous without proper scoping |
+
+### Process Termination Rules
+
+| Rule | Description |
+|------|-------------|
+| **Identify first** | ALWAYS get exact PID before killing |
+| **Graceful first** | Use `kill {pid}` (SIGTERM), wait, then `kill -9 {pid}` only if needed |
+| **One at a time** | Kill ONE specific PID, never patterns |
+| **Verify PID** | Confirm PID belongs to the project process |
+| **Document** | Log what was killed and why |
+
+**Kill Process Flow:**
+```
+1. pgrep -la {project_name}           # List matching processes
+2. Verify the PID is correct          # CHECK before killing
+3. kill {pid}                         # Graceful termination (SIGTERM)
+4. sleep 5                            # Wait for graceful shutdown
+5. pgrep -la {project_name}           # Check if still running
+6. kill -9 {pid}                      # Force kill ONLY if still running
+```
+
+### Docker Container Rules
+
+| Rule | Description |
+|------|-------------|
+| **ONLY this project** | Only stop/remove containers whose name starts with `{project_name}-` (the `--name` convention), one exact name at a time |
+| **NEVER other containers** | Even if they look related or unused |
+| **Project-built images** | An image this project built is removed when the task no longer needs it, `:latest` from `make docker` included, unless the user asked to keep it. Ours means the last part of the repository name is `{internal_name}` or starts with `{internal_name}-`, under any registry or none (`ghcr.io/{project_org}/{internal_name}:latest`, `local/{internal_name}-build-helper:1`, `{internal_name}:test`), so every local image a script or recipe tags is named that way |
+| **NEVER images not ours** | A pulled image is never removed, and neither is another project's image |
+| **NEVER base images** | Never remove `casjaysdev/*`, `alpine`, `ubuntu`, a database or browser image, or any other image the project pulls rather than builds |
+| **NEVER other volumes** | Named volumes and anything this project's containers did not create. A container's own ANONYMOUS volumes (an image with a `VOLUME` line, such as the toolchain images, creates one per `docker run`, often gigabytes) belong to that container and go with it: `--rm` and `docker rm -v` remove them, a plain `docker rm` leaves them behind and fills the disk |
+| **Networks and named volumes** | Only those named `{project_name}-` that this project's scripts created: list with `docker network ls --filter "name=^{project_name}-"` and `docker volume ls --filter "name=^{project_name}-"`, verify the prefix, remove ONE exact name with `docker network rm {network_name}` (after its containers) or `docker volume rm {volume_name}`. Never another project's, and never a prune |
+
+**Docker Cleanup Flow:**
+```
+1. docker ps -a --filter "name=^{project_name}-"  # LIST ONLY this project's containers (listing by pattern is fine; removing by pattern is not)
+2. Verify every listed name starts with {project_name}-   # CHECK before removing
+3. docker stop {container_name}                 # Stop ONE running container by its exact listed name
+4. docker rm -v {container_name}                # Remove that exact container AND its anonymous volumes (an EXITED container is a leak: it skipped --rm; plain `docker rm` would leak its volumes)
+
+# For images:
+1. docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '(^|/){internal_name}(-[^/:]*)?:'   # List ONLY this project's images, every registry
+2. Verify output shows ONLY our images          # CHECK before removing
+3. docker rmi {repository}:{tag}                 # Remove ONE listed image by its exact name
+```
+
+### Incus Instance Rules
+
+| Rule | Description |
+|------|-------------|
+| **ONLY this project** | Only stop/delete instances whose name starts with `{project_name}-`, one exact name at a time |
+| **NEVER other instances** | Even if they look related, stopped or unused; never `incus stop --all`, never a delete fed by an unfiltered `incus list` |
+| **NEVER shared infrastructure** | Never delete or edit an image, profile, network, storage pool or project that this test did not create |
+| **NEVER custom volumes** | Unless this test created them |
+
+**Incus Cleanup Flow:**
+```
+1. incus list "^{project_name}-"                 # LIST ONLY this project's instances (read-only; listing by pattern is fine, deleting by pattern is not)
+2. Verify every listed name starts with {project_name}-   # CHECK before deleting
+3. incus delete --force {instance_name}          # Delete ONE instance by its exact listed name (stops it first; its snapshots go with it)
+4. incus storage volume delete default {volume_name}   # Only a custom volume this test created
+5. incus network delete {network_name}                 # Only a network this test created, by the exact name it recorded (`{short_name}-XXXXXXXX`, at most 15 characters), after its instances
+```
+
+### Allowed Commands (Project-Scoped ONLY)
+
+| Command | Description |
+|---------|-------------|
+| `kill {specific-pid}` | Kill exact PID only (after verification) |
+| `pkill -x {project_name}` | Exact binary name match only |
+| `docker ps -a --filter "name=^{project_name}-"` | List this project's containers (read-only) |
+| `docker stop {container_name}` | Stop one container by its exact name (from the listing) |
+| `docker rm -v {container_name}` | Remove one container and its anonymous volumes by its exact name (from the listing) |
+| `docker network ls --filter "name=^{project_name}-"` | List this project's networks (read-only) |
+| `docker network rm {network_name}` | Remove one network by its exact name (from the listing), after its containers |
+| `docker volume rm {volume_name}` | Remove one named volume this project's script created, by its exact name |
+| `incus list "^{project_name}-"` | List this project's Incus instances (read-only) |
+| `incus network delete {network_name}` | Delete one Incus network this test created, by the exact name it recorded, after its instances |
+| `incus delete --force {instance_name}` | Delete one Incus instance by its exact name (from the listing) |
+| `docker rmi {repository}:{tag}` | Remove one image this project built, by the exact name from the listing |
+| `rm -rf $BUILD_DIR` | Remove temp build dir (from mktemp) |
+| `rm -rf $TEST_DIR` | Remove temp test dir (from mktemp) |
+
+### Before ANY Kill/Remove Operation
+
+1. **List first**: See exactly what will be affected
+2. **Verify**: Confirm it's the correct process/container/file
+3. **Be specific**: Use exact names, PIDs, or paths - NEVER patterns
+4. **Ask if unsure**: When in doubt, ask the user
+5. **Document**: Log what was removed and why
+
+## File Cleanup Rules
+
+**Always be explicit and project-scoped when deleting files.**
+
+### Safe Cleanup Commands
+
+| Purpose | Command |
+|---------|---------|
+| Temp build dir | `rm -rf $BUILD_DIR` (saved from mktemp) |
+| Temp test dir | `rm -rf $TEST_DIR` (saved from mktemp) |
+| Run output | Remove this run on exit; weekly prune completed runs older than 7 days after confirming no process or container uses them |
+| Project binaries | `rm -f "$PROJECT_TMP_DIR/blood/bin/"{project_name}*` |
+| Project releases | `rm -f "$PROJECT_TMP_DIR/blood/release/"{project_name}*` |
+
+**Note:** Always use `mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX"` and save the path to a variable for cleanup. The project temp root persists; remove the current run on exit and inspect stale run directories at least weekly.
+
+### NEVER Delete Without Confirmation
+
+| Item | Why |
+|------|-----|
+| User data directories | Irreversible data loss |
+| Config files | User customizations lost |
+| Database files | Data loss |
+| SSL certificates | Service disruption |
+| Git repositories | Code loss |
+| Anything outside project scope | Affects other systems |
+
+### Cleanup Checklist
+
+Before running any `rm -rf`:
+
+1. **Echo first**: `echo "Would delete: /path/to/delete"` - verify the path
+2. **Check pwd**: `pwd` - make sure you're in the right directory
+3. **List first**: `ls -la /path/to/delete` - see what will be deleted
+4. **Be specific**: Use full paths, not relative paths with wildcards
+5. **Ask if unsure**: When in doubt, ask the user before deleting
+
+---
 
 # PART 24: CI/CD, RELEASES & AUTOMATION
 
