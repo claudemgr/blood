@@ -1,12 +1,8 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310845
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310859
 
 ## Blood Platform Status
 
-Blood is pre-alpha and its APIs may change before 1.0. This specification uses
-Blood's TLS and cryptography packages where required. Blood's upstream
-documentation says those components are unaudited; projects MUST describe that
-status accurately and MUST NOT claim an independent security audit or
-production assurance that has not occurred. Blood source uses package namespaces
+Blood is pre-alpha and its APIs may change before 1.0. Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack"). Blood source uses package namespaces
 and dot paths, with no Rust-style imports, `::` paths, or semicolons. Use Blood's
 documented task services for concurrency; do not prescribe Rust `async`/`await`
 or Tokio APIs. Use only compiler, library, and package features documented by
@@ -4852,8 +4848,7 @@ blood build <entry> --release --target linux-x64 -o "$PROJECT_TMP_DIR/blood/rele
 Use Blood TLS packages (`tls` and `http.tls`) for all supported transport
 security, and use Blood cryptography for key generation, hashing, signing,
 encryption, and password derivation. Follow only APIs documented by the
-selected Blood version. Blood TLS and cryptography are pre-alpha and unaudited;
-document that status without claiming an independent audit.
+selected Blood version. Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 **Security suggestions (not requirements: this is the default, and enrollment is required instead only where an operator policy requires MFA):**
 
@@ -6791,33 +6786,34 @@ or infer support from a similarly named Blood target.
 
 The image tag is the user-selected rolling tag: `casjaysdev/blood:latest`.
 
+## Blood Capability Research
+
+**Blood is pre-alpha and changes often, so a missing capability is never assumed.** Before writing that Blood cannot do something, and again before working around it, research the current state: the upstream release and its guides, `blood pkg search`, `blood map` and the build image's compiler. A statement below of what was not found is a dated observation (2026-12), not a rule: when the research finds the capability, use it in place of the workaround and record what was found in SPEC.md. Never invent a package, flag or API.
+
 ## Blood Package Stack
 
-Use Blood's first-party packages when the required capability exists. Confirm
-package names, APIs, platform support, and current status against the package's
-own documentation before relying on it.
+Use Blood's first-party packages when the required capability exists. `blood pkg search` lists them; confirm the API with `blood map` or the package's README before relying on it, and add each with `blood pkg add`.
 
 | Capability | Blood package or service |
 |---|---|
-| HTTP client and server | `http` |
-| HTTP TLS transport | `http.tls` |
-| TLS protocol and X.509 | `tls` |
-| Cryptographic primitives | `std.crypto` and the relevant Blood package |
+| HTTP/1.1, HTTP/2, SSE and WebSocket, client and server | `http` |
+| HTTP/3 and QUIC | `http.h3`, `quic` |
+| TLS and cryptography for releases | `tls.awslc`, `crypto.awslc`, with `http.tls` |
 | JWT | `jwt` |
 | SQL abstraction | `sql` |
-| SQLite | `sql.sqlite` or `bsqlite` |
+| SQLite | `bsqlite` (pure Blood, no C library) |
 | PostgreSQL | `pg` / `sql.pg` |
-| Redis-compatible cache | `redis` |
+| Valkey or Redis | `redis` |
+| Command line | `cli` |
+| Logging, metrics and tracing | `log`, `metrics`, `otel` |
+| Scheduling, retries and rate limits | `schedule`, `ratelimit`, `pool` |
+| Configuration and data formats | `config`, `toml`, `yaml`, `std.json`, `csv`, `md` |
+| Terminal UI | `tui`, `terminal` |
 | Native GUI | `ui` |
-| Terminal UI and terminal I/O | `tui` and `terminal` |
-| JSON, TOML, YAML, Markdown | `std.Json`, `toml`, `yaml`, and `md` |
 
-Blood's TLS and cryptography are early pre-alpha and unaudited. The template
-uses them as requested, records their status in security and release
-materials, and never describes them as independently audited. Do not name a
-Blood package or assume a Blood ecosystem dependency is available as a Blood
-package. If a required capability has no verified Blood implementation, record
-the gap in the project specification instead of inventing an API or package.
+When researched (2026-12) Blood had no default crypto or TLS backend. An application provides `crypto.awslc` and `tls.awslc` (AWS-LC through FFI, `allow_ffi: true`, Argon2 included), or `tls.Disabled` when it serves no TLS. The pure-Blood `*.Unaudited` packages and `std.crypto` are unaudited and are used in tests only; no release ships them, and nothing claims an audit the project does not have.
+
+**Not found when researched (2026-12), so research again ("Blood Capability Research"):** MySQL/MariaDB and SQL Server drivers, and a libSQL client. libSQL can be reached over its HTTP protocol with the `http` client. While a driver a project needs is still missing after that research, the server reports it as unavailable, naming it, and never substitutes another database.
 
 ## Password Hashing
 
@@ -6828,17 +6824,12 @@ the gap in the project specification instead of inventing an API or package.
 | Setting | Value | Reason |
 |---------|-------|--------|
 | **Algorithm** | Argon2id | Winner of Password Hashing Competition, memory-hard |
-| **Implementation** | Blood cryptography API that documents Argon2id support; otherwise record the capability gap |
-| **Fallback** | Bcrypt (cost 12+) | Verify existing passwords, then rehash with Argon2id |
+| **Implementation** | `crypto.awslc` (AWS-LC), Argon2id |
+| **Older hashes** | A stored bcrypt hash is verified and then rehashed with Argon2id; no bcrypt package was found (researched 2026-12; check again), and a project that must accept bcrypt hashes records the result in SPEC.md |
 
 ### Argon2id Parameters (OWASP 2023)
 
 ```text
-use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2, Params, Version
-};
-
 // Recommended parameters (OWASP 2023)
 const ARGON_TIME_COST: u32 = 3;
 // Memory in KB (64 MB)
@@ -10559,10 +10550,7 @@ follow Blood's current target and linker rules. The current upstream matrix
 marks Windows targets experimental and macOS x64 as cross-compile only. Release
 only targets that the project actually built and verified.
 
-Use Blood's TLS and cryptography packages when the project requires those
-features. Their upstream status is early pre-alpha and unaudited; disclose that
-fact in the project's security and release materials. Never claim a third-party
-audit or a guarantee that the project does not have.
+Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 ## Default Behavior
 
@@ -10580,18 +10568,15 @@ audit or a guarantee that the project does not have.
 
 ## Embedded Assets
 
-Do not rely on Rust asset macros or crates. Blood asset embedding may be used
-only when the selected compiler documents the mechanism and the build verifies
-it. Otherwise package the required templates, stylesheets, images, fonts,
-locales, and schemas as runtime assets and document their installation paths.
+**The released binary is self-contained: every template, stylesheet, script, image, font, locale and schema is inside it.** No asset-embedding directive was found in Blood (researched 2026-12; check again first, and use one when it exists), so the build generates source: a generator step, run by the Makefile and CI before `blood build`, writes each file of the asset directories into a Blood module (`src/gen/assets.blood`) as a byte-string constant with its path, content type and SHA-256. The generated files are never edited and never committed.
 
-The program must report a clear startup error when a required external asset is
-missing. The project must not claim that an executable is self-contained unless
-the release artifact has been inspected and tested without the source checkout.
+- The application reads assets only through that module, never from the source tree.
+- A test checks that every asset file has an entry whose bytes match.
+- The release check runs the built binary from an empty directory.
 
 ## External Data (NOT Embedded)
 
-**Security databases are NEVER available through verified embedding or packaged runtime files.** They are downloaded on first run and kept updated via the built-in scheduler.
+**Security databases are NEVER embedded in the binary.** They are downloaded on first run and kept updated via the built-in scheduler.
 
 | Data Type | Location | Source | Update Frequency |
 |-----------|----------|--------|------------------|
@@ -45782,6 +45767,16 @@ Provide the project's workflows for the provider hosting the repository. Use
 for Jenkins. Keep provider configuration native and use the provider's standard
 release and artifact mechanisms.
 
+## Build Inputs
+
+No flag that injects values at build time was found (researched 2026-12; check again first). Before `blood build`, the Makefile and CI generate `src/gen/build_info.blood` with the constants `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE`, resolved by the version rules of this specification, and `AppReset` and `AppResetCutoff` from `SPEC.md`. Nothing under `src/gen/` is committed.
+
+Release binaries are static: build `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with `--release --target`, and check that each artifact has no dynamic dependency. macOS and Windows artifacts are built when the project declares them and can test them. Windows support was experimental and no FreeBSD target was listed when researched (2026-12): read the current target guide and add every target it supports that the project declares.
+
+The SBOM is generated from `package.lock`, which pins every package: one component per locked package with its source, revision and license.
+
+No code-coverage tool was found (researched 2026-12; check again before each release of the project). The 60% coverage gate applies as soon as one exists; until then every rule and every error path has a test, and `blood test` passing is the gate.
+
 ## Blood Build Jobs
 
 Build, lint, test, and release jobs run in `casjaysdev/blood:latest`. Do not
@@ -45810,9 +45805,7 @@ vulnerability or license scanner. Do not add Cargo Audit, Cargo Deny, Tarpaulin,
 commands. Add a separately verified external scanner only when the project
 explicitly documents and provides it in its CI environment.
 
-Blood TLS and cryptography are early pre-alpha and unaudited. Release notes and
-security documentation must disclose that status and must not claim an
-independent audit.
+Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 ## Releases
 

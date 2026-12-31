@@ -1,12 +1,8 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310843
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310859
 
 ## Blood Platform Status
 
-Blood is pre-alpha and its APIs may change before 1.0. This specification uses
-Blood's TLS and cryptography packages where required. Blood's upstream
-documentation says those components are unaudited; projects MUST describe that
-status accurately and MUST NOT claim an independent security audit or
-production assurance that has not occurred. Blood source uses package namespaces
+Blood is pre-alpha and its APIs may change before 1.0. When researched (2026-12) Blood had no default crypto or TLS backend. An application provides `crypto.awslc` and `tls.awslc` (AWS-LC through FFI, `allow_ffi: true`, Argon2 included), or `tls.Disabled` when it serves no TLS. The pure-Blood `*.Unaudited` packages and `std.crypto` are unaudited and are used in tests only; no release ships them, and nothing claims an audit the project does not have. Blood source uses package namespaces
 and dot paths, with no Rust-style imports, `::` paths, or semicolons. Use Blood's
 documented task services for concurrency; do not prescribe Rust `async`/`await`
 or Tokio APIs. Use only compiler, library, and package features documented by
@@ -18,6 +14,10 @@ Current upstream references: [Blood README](https://github.com/anomalyco/blood),
 [testing guide](https://github.com/anomalyco/blood/blob/dev/docs/guide/testing.md), and
 [target guide](https://github.com/anomalyco/blood/blob/dev/docs/targets.md). Check
 these sources against the pinned compiler because Blood is pre-alpha.
+
+## Blood Capability Research
+
+**Blood is pre-alpha and changes often, so a missing capability is never assumed.** Before writing that Blood cannot do something, and again before working around it, research the current state: the upstream release and its guides, `blood pkg search`, `blood map` and the build image's compiler. A statement below of what was not found is a dated observation (2026-12), not a rule: when the research finds the capability, use it in place of the workaround and record what was found in SPEC.md. Never invent a package, flag or API.
 
 ## Blood Example Status
 
@@ -257,9 +257,7 @@ experimental and macOS x64 is cross-compile only in the current upstream target
 matrix. Only advertise and publish targets that CI has actually built and
 smoke-tested.
 
-Blood TLS and cryptography are used as required by the project. They are early
-pre-alpha and unaudited; release and security materials must state that status
-and must not claim an independent audit.
+Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 ## ⚠️ CRITICAL: Runtime Assets
 
@@ -839,8 +837,7 @@ Use `package.blood`, `workspace.blood`, and `package.lock`; use `blood pkg add`,
 first-party packages such as `http`, `http.tls`, `tls`, `sql`, `sql.sqlite`,
 `bsqlite`, `pg`, `redis`, `jwt`, `ui`, `tui`, and `terminal`.
 
-Use Blood TLS and cryptography packages when required. They are pre-alpha and
-unaudited; disclose that status and do not claim an independent audit. Blood's
+Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack"). Blood's
 package lock is not a license or vulnerability scanner. Review actual package
 licenses and sources manually, and do not name Rust crates or Cargo tooling.
 
@@ -1405,6 +1402,16 @@ release and artifact mechanisms.
 
 **Scripts CI calls:** A script that both a developer and CI run starts a toolchain container only when it is not already in one: inside a container (`/.dockerenv`, `/run/.containerenv` or `$container`) that has the tool on `PATH` it runs the tool directly, because a job container has no Docker client or daemon. A tool found on a bare host or runner never counts. A job that must start containers (image build, image scan, database compatibility) runs on the host runner with no `container:`.
 
+## Build Inputs
+
+No flag that injects values at build time was found (researched 2026-12; check again first). Before `blood build`, the Makefile and CI generate `src/gen/build_info.blood` with the constants `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE`, resolved by the version rules of this specification, and `AppReset` and `AppResetCutoff` from `SPEC.md`. Nothing under `src/gen/` is committed.
+
+Release binaries are static: build `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with `--release --target`, and check that each artifact has no dynamic dependency. macOS and Windows artifacts are built when the project declares them and can test them. Windows support was experimental and no FreeBSD target was listed when researched (2026-12): read the current target guide and add every target it supports that the project declares.
+
+The SBOM is generated from `package.lock`, which pins every package: one component per locked package with its source, revision and license.
+
+No code-coverage tool was found (researched 2026-12; check again before each release of the project). The 60% coverage gate applies as soon as one exists; until then every rule and every error path has a test, and `blood test` passing is the gate.
+
 ## Blood Build Jobs
 
 **Workflow shell context safety:** In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. Provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid.
@@ -1443,9 +1450,7 @@ vulnerability or license scanner. Do not add Cargo Audit, Cargo Deny, Tarpaulin,
 commands. Add a separately verified external scanner only when the project
 explicitly documents and provides it in its CI environment.
 
-Blood TLS and cryptography are early pre-alpha and unaudited. Release notes and
-security documentation must disclose that status and must not claim an
-independent audit.
+Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
 
 ## Releases
 
@@ -1650,14 +1655,11 @@ whenever a package is added, removed, or updated.
 
 ## Embedded Assets
 
-Do not rely on Rust asset macros or crates. Blood asset embedding may be used
-only when the selected compiler documents the mechanism and the build verifies
-it. Otherwise package the required templates, stylesheets, images, fonts,
-locales, and schemas as runtime assets and document their installation paths.
+**The released binary is self-contained: every template, stylesheet, script, image, font, locale and schema is inside it.** No asset-embedding directive was found in Blood (researched 2026-12; check again first, and use one when it exists), so the build generates source: a generator step, run by the Makefile and CI before `blood build`, writes each file of the asset directories into a Blood module (`src/gen/assets.blood`) as a byte-string constant with its path, content type and SHA-256. The generated files are never edited and never committed.
 
-The program must report a clear startup error when a required external asset is
-missing. The project must not claim that an executable is self-contained unless
-the release artifact has been inspected and tested without the source checkout.
+- The application reads assets only through that module, never from the source tree.
+- A test checks that every asset file has an entry whose bytes match.
+- The release check runs the built binary from an empty directory.
 
 ## Upstream NOTICE Files
 
