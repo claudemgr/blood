@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310920
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310930
 
 ## Blood Platform Status
 
@@ -45701,120 +45701,6772 @@ fn run_service() -> Error::Result<()> {
 
 # PART 26: MAKEFILE
 
-## Makefile Rules
+**Six targets (`build`, `test`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.** `clean` is a housekeeping target that removes only `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/` and builds nothing; `help` lists the targets, builds nothing and is the default goal. There is no `all` target and none is required. A CI job named `lint` (or `secret-scan`, `vuln-scan`) is a job of the CI file and runs its tools directly in the toolchain container: it is not a Makefile target and adds none. A restricted build helper or scanner data that a project's `SPEC.md` requires is built by `make build` (a step of its recipe, output under `$PROJECT_TMP_DIR`), never by a seventh target such as `build-helper`.
 
-The Makefile is a thin local-development wrapper. It runs Docker commands from
-the project root and uses `casjaysdev/blood:latest` for all Blood operations.
-It must not contain application logic or assume a host Blood installation.
+## Targets
 
-## Required Targets
+| Target | Purpose | Output Location | When to Use |
+|--------|---------|-----------------|-------------|
+| `build` | Development binaries, local platform and every release target (symbols kept) | `$PROJECT_TMP_DIR/blood/bin/` | Active coding, debugging, cross-platform verification |
+| `test` | `blood check`, `blood lint`, shell checks, `blood test`, then the binary checks (start, `--help`, `--version`, CLI) | Test report | Before every commit |
+| `release` | Production binaries for every release target (optimized), source archive and checksums; never tags or publishes | `$PROJECT_TMP_DIR/blood/release/` | Checking the production artifacts locally |
+| `docker` | Build the container image for the local platform (no push: CI/CD publishes) | `$REGISTRY` tags | Container deployment |
+| `clean` | Remove `$PROJECT_TMP_DIR/blood/bin/` and `$PROJECT_TMP_DIR/blood/release/` | none | Fresh start |
+| `help` | List the targets (the default goal) | Terminal | Finding the right target |
 
-| Target | Required behavior |
-|---|---|
-| `help` | Print available targets and short descriptions |
-| `build` | Run `blood check`, `blood lint`, then build the declared development targets |
-| `test` | Run `blood check`, `blood lint`, and `blood test` |
-| `release` | Build optimized artifacts for each declared and verified target |
-| `release-check` | Verify release artifact presence and platform metadata |
-| `beta` | Build beta-tagged artifacts without publishing them locally |
-| `docker` | Build the runtime container for the local platform |
-| `dev` | Start the project's documented development environment |
-| `clean` | Remove only project-generated output from the project temp directory |
+## Versioning
 
-Every compiler invocation runs inside a named, bounded Docker container with
-`--rm`, the project mounted at `/work`, and `/work` as its working directory.
-Pass a Blood package entry, target, and explicit `-o` path to `blood build`.
-Do not use Cargo target directories, `.cargo` configuration, Rust flags,
-Rust cross-compilation tools or Rust target triples.
+**See PART 13: HEALTH & VERSIONING for complete versioning rules (SemVer, sources, format).**
 
-Blood's compiler cache is outside the checkout. Use `BLOOD_PKG_CACHE` only when
-a project-scoped cache mount is required; never mount over the compiler or
-standard library installed in the image. Keep test and build output outside the
-checkout under the project's temp root.
+### Version File: `release.txt`
+
+- Single-line version for local Makefile builds (see PART 13); optional, empty or missing means the devel rule
+- Semantic versioning: `MAJOR.MINOR.PATCH` (e.g., `1.2.3`)
+- `make release` builds with the version the rule resolves (`VERSION` env override, then `release.txt`, then the devel rule) and never tags or publishes; the stable and beta tags are pushed by the maintainer, and the releases and all publishing are CI/CD's job
+- Read only by the Makefile for local testing and debugging, when present and non-empty; empty or missing means the devel rule (short commit id; build time outside git); CI/CD never reads it; an explicitly set `VERSION` env var overrides it (user only, AI never sets it)
+
+### Official Site File: `site.txt` (Optional)
+
+- **OPTIONAL** - only create if project has an official hosted instance
+- Single line containing the official site URL, exactly as the user gave it
+- **NEVER guess or assume** - must be explicitly created by the user, and never written by AI
+- Canonical single-line official site source when present
+- If `site.txt` exists, it is a user-supplied public-site metadata value, embedded as `OfficialSite`; it is the CLI and agent default server when no other source names one ("OfficialSite usage").
+- `site.txt` may provide public-site metadata and may differ from IDEA.md `official_site`; the embedded `OfficialSite` (from `site.txt` or `OFFICIAL_SITE`) is the CLI and agent default server only when its `/api/autodiscover` answers as this project.
+- If no candidate of "Server Address Resolution" passes the `/api/autodiscover` check, interactive CLI users get the setup wizard; noninteractive users must supply an explicit connection URL
+- Public-site metadata sources are user-provided IDEA.md `official_site` and optional `site.txt`; through the embedded `OfficialSite` they are the last connection candidate ("OfficialSite usage").
+- **Unset means unset:** when the user has supplied no public-site metadata, omit `official_site`, leave `site.txt` absent and keep embedded `OfficialSite` empty. With `OfficialSite` empty there is no default server: interactive use prompts when no URL resolves, and noninteractive use requires an explicit configured URL.
+
+**Illustration only** (`example.com` is a reserved documentation domain; never write it into a project as a value. The one exception is a reserved-name BLOCKLIST, such as the custom-domain `reserved:` list with `*.example`, `*.test`, `*.invalid`, which contains these names precisely to refuse them):
+```
+https://api.example.com
+```
+
+### Version Tag `v` Prefix Rules
+
+**CRITICAL: Only add `v` prefix to NUMERIC semantic versions, NEVER to text versions.**
+
+**Rule: Add `v` prefix ONLY if tag is a NUMBER (semantic version X.Y.Z), NEVER if it's TEXT.**
+
+**When creating git tags:**
+- ✓ Numeric versions: `git tag v1.2.0` (a tag may be created with or without the `v` or `V`: `v1.2.0`, `V1.2.0` and `1.2.0` are the same release with version `1.2.0`; the helper below only normalizes a version typed into a script to the lowercase `v` form before it creates the tag)
+- ✓ Text versions: `git tag dev` or `git tag beta` (stay as dev, beta - NO v)
+- ✗ NEVER create: `git tag vdev`, `git tag vbeta` (wrong!)
+
+**When extracting VERSION variable from tag:**
+- Git tag `v1.2.3`, `V1.2.3` or `1.2.3` → VERSION=`1.2.3` (strip a leading v or V for internal use)
+- Git tag `v0.0.9-beta` or `0.0.9-beta` → VERSION=`0.0.9-beta` (a beta: the `-beta` suffix is kept, a leading v or V is stripped)
+- Git tag `devel` (rolling) → VERSION=short commit id of the built commit, not the tag name
+- Git tag `YYYYMMDDHHMMSS-beta` → VERSION=`YYYYMMDDHHMMSS-beta` (same string, no v to strip; the timestamp form never carries one)
+
+| Tag Input | Type | Add `v`? | Display As | Why |
+|-----------|------|----------|------------|-----|
+| `1.2.0` | Number (semver) | ✓ YES | `v1.2.0` | Numeric version gets v |
+| `1.2.3` | Number (semver) | ✓ YES | `v1.2.3` | Numeric version gets v |
+| `v1.2.0` | Number (has v) | ✗ NO | `v1.2.0` | Already has v |
+| `1.2.3-rc1` | Number (semver+suffix) | ✓ YES | `v1.2.3-rc1` | Numeric version gets v |
+| `0.0.9-beta` | Number (semver+beta) | ✓ YES | `v0.0.9-beta` | Numeric version gets v; a beta, version `0.0.9-beta` |
+| `dev` | Text | ✗ NO | `dev` | Text version NO v |
+| `beta` | Text | ✗ NO | `beta` | Text version NO v |
+| `devel` | Text | ✗ NO | `devel` | Text version NO v |
+| `20251218060432` | Timestamp | ✗ NO | `20251218060432` | Not semver NO v |
+| `20251218060432-beta` | Timestamp+text | ✗ NO | `20251218060432-beta` | Not semver NO v |
+
+**Examples of WRONG:**
+- ❌ `vdev` - NEVER add v to text
+- ❌ `vbeta` - NEVER add v to text
+- ❌ `v20251218` - NEVER add v to timestamps
+- ❌ `vv1.3.0` - NEVER double the v prefix
+
+**Examples of CORRECT:**
+- ✓ `dev` - Text version, no v
+- ✓ `beta` - Text version, no v
+- ✓ `v1.2.0` - Numeric version, has v (input: 1.2.0 or v1.2.0)
+- ✓ `v1.2.3` - Numeric version, has v (input: 1.2.3 or v1.2.3)
+- ✓ `20251218000000-beta` - Timestamp+text, no v
+
+```bash
+# Shell function to format version tag (prevents vv prefix, only adds v to numbers)
+format_version_tag() {
+    local tag="$1"
+
+    # Step 1: If already starts with v or V, return as-is (prevents vv1.3.0)
+    if [[ "$tag" == [vV]* ]]; then
+        echo "$tag"
+        return
+    fi
+
+    # Step 2: If it's a semantic version (starts with digit.digit.digit), add v
+    # Matches: 1.2.0, 1.2.3, 10.5.2-rc1
+    # Does NOT match: dev, beta, devel, 20251218
+    if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        # 1.2.0 → v1.2.0
+        echo "v$tag"
+    else
+        # dev → dev (no v)
+        echo "$tag"
+    fi
+}
+
+# Usage examples:
+# format_version_tag "1.2.0"         → "v1.2.0"
+# format_version_tag "v1.2.0"        → "v1.2.0" (not vv1.2.0)
+# format_version_tag "dev"           → "dev" (not vdev)
+# format_version_tag "beta"          → "beta" (not vbeta)
+# format_version_tag "20251218000000-beta" → "20251218000000-beta" (not v...)
+```
+
+### Version Priority
+
+**CI/CD** (workflows never read `release.txt` or the `VERSION` env var):
+
+1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta` is a beta, never a release)
+2. Devel: `git rev-parse --short=7 HEAD` (the rolling `devel` tag carries no identity)
+3. Beta: the `-beta` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`)
+
+**Local builds** (Makefile only — testing and debugging):
+
+1. `VERSION` environment variable, only when explicitly set by the user; AI agents never set it
+2. `release.txt` in project root, when present and non-empty
+3. Otherwise the devel rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
+
+## Binary Naming
+
+### Naming Pattern
+
+**Pattern: `{project_name}[-type]-{os}-{arch}[.exe]`**
+
+| Binary | Local Build | Distribution |
+|--------|------------|--------------|
+| **Server** | `{project_name}` | `{project_name}-{os}-{arch}` |
+| **CLI** | `{project_name}-cli` | `{project_name}-cli-{os}-{arch}` |
+| **Agent** | `{project_name}-agent` | `{project_name}-agent-{os}-{arch}` |
+
+### Examples
+
+| Binary | Local | Linux AMD64 | Windows AMD64 |
+|--------|------|-------------|---------------|
+| Server | `jokes` | `jokes-linux-amd64` | `jokes-windows-amd64.exe` |
+| CLI | `jokes-cli` | `jokes-cli-linux-amd64` | `jokes-cli-windows-amd64.exe` |
+| Agent | `jokes-agent` | `jokes-agent-linux-amd64` | `jokes-agent-windows-amd64.exe` |
+
+### Directory Structure
+
+```
+$PROJECT_TMP_DIR/blood/bin/
+├── {project_name}                      # Local server binary
+├── {project_name}-cli                  # Local CLI binary (if src/client/ exists)
+├── {project_name}-agent                # Local agent binary (if src/agent/ exists)
+├── {project_name}-linux-amd64          # Server distributions
+├── {project_name}-linux-arm64
+├── {project_name}-darwin-amd64
+├── {project_name}-darwin-arm64
+├── {project_name}-windows-amd64.exe
+├── {project_name}-windows-arm64.exe
+├── {project_name}-cli-linux-amd64      # CLI distributions
+├── {project_name}-cli-linux-arm64
+├── ...
+├── {project_name}-agent-linux-amd64    # Agent distributions
+├── {project_name}-agent-linux-arm64
+└── ...
+```
+
+### Local/Testing
+
+| Context | Path |
+|---------|------|
+| Temp build | `$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")` |
+
+**Linux release builds use the musl targets. Final names have NO `-musl` suffix.**
+
+## Build Matrix
+
+| Asset suffix | Blood target | Status |
+|--------------|--------------|--------|
+| `linux-amd64` | `x86_64-unknown-linux-musl` | Required |
+| `linux-arm64` | `aarch64-unknown-linux-musl` | Required |
+| `darwin-arm64` | `macos-arm64` | When the project declares it and can test it |
+| `darwin-amd64` | `macos-x64` (cross only) | When the project declares it and can test it |
+| `windows-amd64.exe` | `windows-x64` | Experimental; when declared and tested |
+| `windows-arm64.exe` | `windows-arm64` | Experimental; when declared and tested |
+
+No FreeBSD target was listed when researched (2026-12). Read the current Blood target guide before changing this table, and add every target it supports that the project declares. The musl targets need `musl-dev` or `BLOOD_MUSL_SYSROOT`; when the toolchain image lacks it, that is fixed in the image repository, never worked around on the host.
+
+## Makefile Implementation
+
+```makefile
+# PROJECT_NAME and PROJECT_ORG: IDEA.md project variables first (the same source as {project_name}), then the git remote, then the directory path (NEVER hardcode)
+PROJECT_NAME := $(shell sed -n 's/^project_name:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(PROJECT_NAME),)
+PROJECT_NAME := $(shell git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)$$|\1|; s|\.git$$||' || basename "$$(pwd)")
+endif
+PROJECT_ORG := $(shell sed -n 's/^project_org:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(PROJECT_ORG),)
+PROJECT_ORG := $(shell git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+(\.git)?$$|\1|' || basename "$$(dirname "$$(pwd)")")
+endif
+
+# INTERNAL_NAME: the frozen identity from IDEA.md (internal_name), PROJECT_NAME on first run (PART 0)
+INTERNAL_NAME := $(shell sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
+ifeq ($(INTERNAL_NAME),)
+INTERNAL_NAME := $(PROJECT_NAME)
+endif
+
+# Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > devel rule (short commit id, build time %Y%m%d%H%M outside git)
+VERSION ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || date -u +%Y%m%d%H%M; fi)
+# Evaluated once, so every target of one run builds the same version
+VERSION := $(VERSION)
+
+# Unix build timestamp (seconds, UTC): the single captured time source; BUILD_DATE is derived from it
+BUILD_EPOCH := $(shell date -u +%s)
+# ISO 8601 / RFC 3339 UTC, for example "2025-12-04T13:05:13Z"
+BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +"%Y-%m-%dT%H:%M:%SZ")
+COMMIT_ID := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
+
+# Official site URL (OPTIONAL - never guess or assume): site.txt, then the OFFICIAL_SITE variable, then empty
+OFFICIAL_SITE := $(shell [ -f site.txt ] && head -n 1 site.txt || echo "$${OFFICIAL_SITE:-}")
+
+# Directories
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+BINDIR = $(PROJECT_TMP_DIR)/blood/bin
+RELDIR = $(PROJECT_TMP_DIR)/blood/release
+# Package cache, persistent across builds; never the compiler or standard library installed in the image
+BLOOD_CACHE ?= $(PROJECT_TMP_DIR)/blood/pkgs
+
+# Release targets as suffix:target pairs; add a declared target from the Build Matrix here
+PLATFORMS ?= linux-amd64:x86_64-unknown-linux-musl linux-arm64:aarch64-unknown-linux-musl
+
+# Resource limits, overrideable
+DOCKER_MEM  ?= 8g
+DOCKER_CPUS ?= 2
+# CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
+DOCKER_CPU_SHARES ?= 256
+# Hard ceiling in seconds for ONE container run
+DOCKER_TIMEOUT ?= 3600
+
+# The image path is {project_org}/{internal_name}, lowercased because an OCI repository component must be lowercase
+REGISTRY ?= ghcr.io/$(shell printf '%s' '$(PROJECT_ORG)/$(INTERNAL_NAME)' | tr '[:upper:]' '[:lower:]')
+
+# Shared docker run prefix (no image) so targets can add options before the image
+BLOOD_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
+	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
+	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
+	-v $(PWD):/app \
+	-v $(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR) \
+	-w /app \
+	-e PROJECT_TMP_DIR=$(PROJECT_TMP_DIR) \
+	-e BLOOD_PKG_CACHE=$(BLOOD_CACHE) \
+	-e VERSION="$(VERSION)" \
+	-e COMMIT_ID="$(COMMIT_ID)" \
+	-e BUILD_EPOCH="$(BUILD_EPOCH)" \
+	-e OFFICIAL_SITE="$(OFFICIAL_SITE)"
+BLOOD_DOCKER := $(BLOOD_DOCKER_RUN) casjaysdev/blood:latest
+
+# Builds one binary set: $$1 = output suffix, the rest = blood build options
+BUILD_SET = build_set() { \
+		suffix=$$1; shift; \
+		ext=""; case "$$suffix" in *.exe) ext=.exe; suffix=$${suffix%.exe} ;; esac; \
+		blood build $(INTERNAL_NAME).main "$$@" -o "$$OUT/$(PROJECT_NAME)$$suffix$$ext"; \
+		for part in client:cli agent:agent; do \
+			if [ -f "src/$${part%:*}/main.blood" ]; then \
+				blood build "$(INTERNAL_NAME).$${part%:*}.main" "$$@" -o "$$OUT/$(PROJECT_NAME)-$${part\#*:}$$suffix$$ext"; \
+			fi; \
+		done; \
+	}
+
+.DEFAULT_GOAL := help
+.PHONY: build release docker test clean help
+
+# =============================================================================
+# BUILD - Development binaries (local platform and every release target)
+# =============================================================================
+build: clean
+	@mkdir -p $(BINDIR) $(BLOOD_CACHE)
+	@echo "Building development binaries, version $(VERSION)..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		OUT=$(BINDIR); \
+		$(BUILD_SET); \
+		build_set "" --dev --symbols; \
+		for p in $(PLATFORMS); do build_set "-$${p%:*}" --dev --symbols --target "$${p#*:}"; done'
+	@echo "Build complete: $(BINDIR)/"
+
+# =============================================================================
+# RELEASE - Production binaries, source archive and checksums
+# =============================================================================
+# Builds only: it never tags, pushes or publishes (CI/CD tags, builds and publishes the release)
+release:
+	@mkdir -p $(RELDIR) $(BLOOD_CACHE)
+	@rm -rf $(RELDIR)/*
+	@echo "Building production binaries, version $(VERSION)..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		OUT=$(RELDIR); \
+		$(BUILD_SET); \
+		for p in $(PLATFORMS); do build_set "-$${p%:*}" --release --target "$${p#*:}"; done'
+	@echo "$(VERSION)" > $(RELDIR)/version.txt
+	@tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+		--exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='./src/gen' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+		-czf $(RELDIR)/$(PROJECT_NAME)-$(VERSION)-source.tar.gz .
+	@cd $(RELDIR) && FILES="$$(ls)" && sha256sum $$FILES > sha256.txt && sha512sum $$FILES > sha512.txt
+	@echo "Release build complete: $(RELDIR)/"
+
+# =============================================================================
+# DOCKER - Build the container image for the local platform (no push: CI/CD publishes)
+# =============================================================================
+# Multi-stage Dockerfile: Blood compilation happens inside Docker
+docker:
+	@echo "Building Docker image $(VERSION)..."
+	@docker buildx version > /dev/null 2>&1 || (echo "docker buildx required" && exit 1)
+	@docker buildx create --name multiarch-builder --use 2>/dev/null || \
+		docker buildx use multiarch-builder
+	@docker buildx build \
+		-f docker/Dockerfile \
+		--load \
+		--build-arg VERSION="$(VERSION)" \
+		--build-arg BUILD_DATE="$(BUILD_DATE)" \
+		--build-arg BUILD_EPOCH="$(BUILD_EPOCH)" \
+		--build-arg COMMIT_ID="$(COMMIT_ID)" \
+		--build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" \
+		-t $(REGISTRY):$(VERSION) \
+		-t $(REGISTRY):latest \
+		.
+	@echo "Docker build complete: $(REGISTRY):$(VERSION)"
+
+# =============================================================================
+# TEST - Checks, lint and tests in Docker, then the binary checks
+# =============================================================================
+test:
+	@mkdir -p $(BLOOD_CACHE)
+	@echo "Running checks and tests..."
+	@$(BLOOD_DOCKER) sh -c ' \
+		set -e; \
+		sh scripts/gen.sh; \
+		blood pkg fetch; \
+		blood check; \
+		blood lint; \
+		shellcheck scripts/*.sh; shfmt -d -i 2 -ci scripts/*.sh; \
+		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; \
+		blood test'
+	@echo "Running the binary checks (start, --help, --version, CLI)..."
+	@./tests/run_tests.sh
+
+# =============================================================================
+# CLEAN - Remove build artifacts
+# =============================================================================
+clean:
+	@rm -rf $(BINDIR) $(RELDIR)
+
+# =============================================================================
+# HELP - List the targets (the default goal)
+# =============================================================================
+help:
+	@echo "Targets:"
+	@echo "  build    Development binaries to $(BINDIR)/"
+	@echo "  test     Check, lint, unit tests, then the binary checks (start, --help, --version, CLI)"
+	@echo "  release  Production binaries, source archive and checksums to $(RELDIR)/"
+	@echo "  docker   Container image for the local platform (no push)"
+	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
+	@echo "  help     This list"
+```
+
+The image must provide `shellcheck` and `shfmt`; when it does not, that is fixed in the image repository.
+
+## Embedded Build Info
+
+Every binary MUST have these values:
+
+| Constant | Example | Description |
+|----------|---------|-------------|
+| `VERSION` | `1.2.3` | Version resolved by "Version Priority" |
+| `COMMIT_ID` | `a1b2c3d` | Git short commit hash, `N/A` outside git |
+| `BUILD_DATE` | `2025-12-04T13:05:13Z` | RFC 3339 UTC, derived from `BUILD_EPOCH` |
+| `BUILD_EPOCH` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured time source; used by the updater's devel-channel check |
+| `OFFICIAL_SITE` | user-supplied value, or empty | Public-site metadata, and the CLI and agent default server when it is a website URL ("OfficialSite usage") |
+| `AppReset`, `AppResetCutoff` | from `SPEC.md` | The app reset settings of this specification |
+
+**Blood code requirement:** no flag that injects values at build time was found (researched 2026-12; check again first, and use one when it exists), so `scripts/gen.sh` writes them as source. `scripts/gen.sh` is POSIX `sh`, runs inside the toolchain container before every `blood` command, reads `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE` from the environment, reads `SPEC.md` for the reset settings, and writes `src/gen/build_info.blood` (and `src/gen/assets.blood`, see "Embedded Assets"). It fails when a required input is missing, escapes every value it writes into a string, and writes a file only when its content changes. `src/gen/` is ignored by git.
+
+```blood
+pub const VERSION: str = "1.2.3";
+pub const COMMIT_ID: str = "a1b2c3d";
+pub const BUILD_DATE: str = "2025-12-04T13:05:13Z";
+pub const BUILD_EPOCH: str = "1765112713";
+pub const OFFICIAL_SITE: str = "";
+```
+
+Only the composition root reads `package::build_info` for startup metadata and passes it on as configuration.
+
+**OfficialSite usage:** public-site metadata, and the DEFAULT server of the CLI client and the agent. Their server is resolved in the order of "Server Address Resolution" (`--server`, the server environment variable, `DOMAIN` with `PORT`, the config's `server.url`, the discovered cluster nodes, then the embedded `OFFICIAL_SITE`); every candidate must pass the `/api/autodiscover` check, and when none does an interactive CLI opens the setup wizard while noninteractive use and the agent stop with ONE error naming `--server`. A server found through the embedded `OFFICIAL_SITE` is used, never written to `cli.yml` by itself (the setup wizard may offer to save it). `--help` shows it as the default when it is set.
+
+## Blood Package Caching
+
+| Cache | Local Path | Variable in the container |
+|-------|------------|---------------------------|
+| Package cache (`BLOOD_CACHE`) | `$PROJECT_TMP_DIR/blood/pkgs` | `BLOOD_PKG_CACHE` |
+
+- `blood pkg fetch` downloads the packages pinned in `package.lock`; later builds and tests reuse them
+- `BLOOD_OFFLINE` or `--offline` builds without network once the cache is filled
+- Never use a host cache such as `~/.cache/blood`, and never mount over the compiler or standard library in the image
+
+## Target Details
+
+### `make build`
+
+1. Runs `clean` first
+2. Generates `src/gen/`, fetches packages
+3. Builds development binaries (`--dev --symbols`) for the local platform (`$PROJECT_TMP_DIR/blood/bin/{project_name}`, plus `-cli` and `-agent` when they exist) and for every entry of `PLATFORMS`
+4. All in ONE container; the binaries are for development and are never published
+
+### `make release`
+
+1. Empties `$PROJECT_TMP_DIR/blood/release/` first and does not run `clean`
+2. Builds `--release` binaries for every entry of `PLATFORMS` (CLI and agent too when they exist); the Linux binaries are static and have no dynamic dependency
+3. Writes `version.txt` (unprefixed), the source archive and `sha256.txt` / `sha512.txt`; neither manifest includes itself or the other
+4. **Builds only: it never tags, pushes or creates a release.** CI/CD does that
+
+### `make docker`
+
+1. One `docker buildx` build for the local platform (`--load`, no push); multi-arch publishing is CI/CD's job
+2. Multi-stage Dockerfile at `docker/Dockerfile`, context is the project root
+3. Tags `$REGISTRY:{version}` and `:latest`
+4. Passes VERSION, BUILD_DATE, BUILD_EPOCH, COMMIT_ID and OFFICIAL_SITE as build args
+
+### `make test`
+
+1. Runs in `casjaysdev/blood:latest` with the project at `/app`
+2. `blood check`, `blood lint`, `shellcheck` and `shfmt -d -i 2 -ci` on `scripts/*.sh` and `tests/*.sh`, then `blood test`
+3. Then `./tests/run_tests.sh` (the basic tier of Phase 2): the local-platform binaries start without errors and `--help`, `--version` and the CLI work
+4. No code-coverage tool and no dependency vulnerability scanner for Blood packages were found (researched 2026-12; check again before each release). The 60% coverage gate and the vulnerability gate apply as soon as one exists; until then every rule and every error path has a test, and dependency advisories are reviewed by hand against `package.lock`
+5. A green `make test` proves the code-quality gates CI runs for the same commit. CI-only checks (license check, secret scan, workflow policy, image scan, browser E2E) are not part of it: each has its own local command, and the pre-commit gate tests the tree being committed
+
+**When to use (Local Development - NOT CI/CD):**
+
+| Command | Purpose | Output | When to Use |
+|---------|---------|--------|-------------|
+| `make build` | **Development binaries** | `$PROJECT_TMP_DIR/blood/bin/` | Active coding, debugging, cross-platform verification |
+| `make test` | **Phase 1 + Phase 2 basic tier** | Test report | Once, after all related changes are made, before the commit |
+| `make release` | **Production binaries** | `$PROJECT_TMP_DIR/blood/release/` | Checking the production artifacts locally |
+| `make docker` | **Container image** | Local image store | Container deployment |
+| `make clean` | **Housekeeping** | removes `blood/bin/` and `blood/release/` | Fresh start |
+| `make help` | **Target list** | Terminal | Finding the right target |
+
+**Local Development Workflow:**
+
+| Stage | Command | Purpose |
+|-------|---------|---------|
+| **1. Coding** | `make build` | Development binaries |
+| **2. Quick Test** | Run binary in Docker | Debug with curl, file, bash tools |
+| **3. Phase 1 + Phase 2 basic tier** | `make test` | Check, lint, unit tests, then `./tests/run_tests.sh` |
+| **4. Full OS testing** | `./tests/incus.sh` | Real init systems (PREFERRED) |
+| **5. Production check** | `make release` | Production binaries |
+
+**Debugging in Docker (Local Development):**
+
+```bash
+# After make build, test in Docker with debug tools
+BUILD_DIR="$PROJECT_TMP_DIR/blood/bin"
+docker run --rm \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v "$BUILD_DIR:/app" \
+  alpine:latest sh -c "
+    apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates
+    /app/${PROJECT_NAME} --help
+    /app/${PROJECT_NAME} --version
+    # Debug interactively...
+  "
+```
+
+**Bash in a container.** Alpine-based images (`alpine`, `python:alpine`, `node:alpine`) ship only the BusyBox `sh`, so a script with `#!/bin/bash`, `bash -c`, arrays, `[[ ]]` or `set -o pipefail` fails there. A container that runs such a script uses a Debian-based image that has bash (`python:slim`, `node:slim`, `debian:stable-slim`) or installs it first (`apk add --no-cache bash`); a one-line POSIX `sh -c` check needs neither. A test image is chosen for the interpreter its scripts need, never for size.
+
+**Phase 2 — Binary Validation:**
+
+| Script | Container | Best For |
+|--------|-----------|----------|
+| `./tests/run_tests.sh` | Docker | The basic tier: runs `docker.sh`; `incus.sh`, `virt.sh` and `e2e.sh` are run explicitly |
+| `./tests/docker.sh` | Docker `alpine:latest` | Quick binary validation |
+| `./tests/incus.sh [systemd\|openrc\|all]` | Incus CONTAINERS: `debian/trixie` (with systemd) and `alpine/{latest_stable}` (without it, OpenRC) | **PREFERRED** for the whole app - both init systems, service lifecycle, reboot, Tor and I2P |
+| `./tests/virt.sh [systemd\|openrc\|all]` | Incus VMs (`--vm`): `debian/trixie` and `alpine/{latest_stable}` | OPTIONAL - a clean OS with its own kernel and a real boot, only when a container cannot show it (PART 29) |
+| `./tests/e2e.sh` | Docker + Chromium | Browser E2E beta testing — frontend with and without JS (PART 29) |
+
+**Typical workflow:**
+```bash
+# Active development
+# Development binaries (symbols kept) to $PROJECT_TMP_DIR/blood/bin/
+make build
+# Output: $PROJECT_TMP_DIR/blood/bin/{project_name}, $PROJECT_TMP_DIR/blood/bin/{project_name}-cli (development)
+# Gates, unit tests and the basic binary checks (before every commit)
+make test
+
+# Before release
+# Production binaries (optimized) to $PROJECT_TMP_DIR/blood/release/
+make release
+# Output: $PROJECT_TMP_DIR/blood/release/{project_name}-{os}-{arch}, checksums and the source archive
+# Full systemd testing (PREFERRED)
+./tests/incus.sh
+```
+
+## Directory Rules
+
+| Rule | Description |
+|------|-------------|
+| **blood/bin/** | Local build output, outside the source checkout |
+| **blood/release/** | Release artifacts only - packaged for distribution |
+| **version.txt** | Every release includes `version.txt` with current version |
+
+## NEVER Copy or Symlink Binaries
+
+**Local binaries stay under `$PROJECT_TMP_DIR/blood/bin/`; release builds write fresh outputs under `$PROJECT_TMP_DIR/blood/release/`.**
+
+### Prohibited Actions
+
+| Action | Example | Why Prohibited |
+|--------|---------|----------------|
+| **Symlink to PATH** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" /usr/local/bin/app` | Creates maintenance nightmare |
+| **Copy to system dirs** | `cp "$PROJECT_TMP_DIR/blood/bin/app" /usr/local/bin/` | Stale binaries, version confusion |
+| **Symlink for testing** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" test/app` | Use the test container directly |
+| **Copy between dirs** | `cp "$PROJECT_TMP_DIR/blood/bin/app" "$PROJECT_TMP_DIR/blood/release/app"` | Use the CI/CD release process (or the `make release` build below) |
+| **Run locally in a container** | Any local binary verification | Mount `$PROJECT_TMP_DIR/blood/bin/` into the test container and run it there |
+
+### Correct Usage
+
+| Task | WRONG | CORRECT |
+|------|-------|---------|
+| **Run binary** | `ln -s "$PROJECT_TMP_DIR/blood/bin/app" ~/bin/app && app` | Run it inside Docker/Incus with `$PROJECT_TMP_DIR/blood/bin/app` mounted read-only |
+| **Test binary** | `cp "$PROJECT_TMP_DIR/blood/bin/app" "$RUN_DIR/app" && "$RUN_DIR/app"` | Run it inside its test container from `$PROJECT_TMP_DIR/blood/bin/app` |
+| **Release** | `cp $PROJECT_TMP_DIR/blood/bin/* $PROJECT_TMP_DIR/blood/release/` by hand | CI/CD handles release artifacts; `make release` builds production binaries fresh into `$PROJECT_TMP_DIR/blood/release/` for a local check |
+| **Deploy** | Copy binary to server | Use container or package manager |
+
+### Why This Rule Exists
+
+| Problem | Description |
+|---------|-------------|
+| **Stale binaries** | Symlinks/copies don't auto-update when you rebuild |
+| **Version confusion** | Which binary is running? The copy or the original? |
+| **Debug nightmare** | "I fixed it but it's still broken" = running old copy |
+| **Path pollution** | Binaries scattered across system |
+| **No cleanup** | Copies left behind, consuming space |
+
+### The Only Exceptions: CI/CD Release, `make release` and Disposable Test Containers
+
+The **only** times binaries are copied are the CI/CD release process, the `make release` target, which builds production binaries fresh into `$PROJECT_TMP_DIR/blood/release/` (it never copies from the debug output and never uploads), and disposable test containers (below). In CI/CD they are:
+1. Built fresh by CI/CD
+2. Built with `--release` (no debug symbols added)
+3. Uploaded directly to release (GitHub Releases, registry, etc.)
+
+**This is handled by CI/CD, not manual commands.**
+
+**Disposable test containers (the third exception).** `tests/*.sh` may push the binary into a Docker or Incus test container, and may copy it under another name inside that container for the rename test (PART 28). That copy exists only inside the container, the file in `$PROJECT_TMP_DIR/blood/bin/` is never modified, and the container is removed when the test ends. Copies on the host (`/tmp`, `/usr/local/bin`, `releases/` by hand) stay prohibited, with ONE allowance: a test script may stage the binary it tests in its own `$PROJECT_TMP_DIR/runs/{run-id}/` directory (to pick the matching build), and its `trap` removes that directory.
+
+**Operator-side install (the fourth exception).** `--service --install` (PART 24) and the packages and installers (PART 25) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
+
+## Release Artifacts
+
+**Every GitHub release MUST include the Linux files below; the macOS and Windows files are included for every such target the project declares (see "Build Matrix"):**
+
+### Server Binaries (Always)
+
+| File | Description |
+|------|-------------|
+| `{project_name}-linux-amd64` | Linux AMD64 server binary |
+| `{project_name}-linux-arm64` | Linux ARM64 server binary |
+| `{project_name}-darwin-amd64` | macOS AMD64 server binary |
+| `{project_name}-darwin-arm64` | macOS ARM64 (Apple Silicon) server binary |
+| `{project_name}-windows-amd64.exe` | Windows AMD64 server binary |
+| `{project_name}-windows-arm64.exe` | Windows ARM64 server binary |
+
+### CLI Binaries (If Project Has CLI)
+
+| File | Description |
+|------|-------------|
+| `{project_name}-cli-linux-amd64` | Linux AMD64 CLI binary |
+| `{project_name}-cli-linux-arm64` | Linux ARM64 CLI binary |
+| `{project_name}-cli-darwin-amd64` | macOS AMD64 CLI binary |
+| `{project_name}-cli-darwin-arm64` | macOS ARM64 (Apple Silicon) CLI binary |
+| `{project_name}-cli-windows-amd64.exe` | Windows AMD64 CLI binary |
+| `{project_name}-cli-windows-arm64.exe` | Windows ARM64 CLI binary |
+
+### Metadata Files (Always)
+
+| File | Description | Example Content |
+|------|-------------|-----------------|
+| `version.txt` | Version string only | `1.2.3`, `20251218060432-beta`, `a1b2c3d` |
+| `sha256.txt` | SHA-256 checksums for every uploaded release asset except the two checksum manifests (`sha256sum` output) | `{hash}  {filename}` per line |
+| `sha512.txt` | SHA-512 checksums for all uploaded binaries (`sha512sum` output) | `{hash}  {filename}` per line |
+| `{project_name}-{version}-source.tar.gz` | Source code archive | Excludes VCS and CI provider directories (`.git`, `.github`, `.gitea`, `.forgejo`), build output (`binaries/`, `releases/`), `volumes/`, and the personal and runtime AI files (`.claude/settings.local.json`, `.claude/*.lock`, `.claude/backups/`, `.claude/cache/`, `.claude/history.jsonl`, `.cursor/settings.json`, `.windsurf/settings.json`, `CLAUDE.local.md`), so a local `make release` never ships them |
+
+### version.txt Content
+
+| Release Type | version.txt Content |
+|--------------|---------------------|
+| Stable | `1.2.3` (the tag with a leading `v` or `V` stripped) |
+| Beta | `20251205143022-beta` (timestamp-beta) or `0.0.9-beta` (SemVer-beta, a leading `v` or `V` stripped) |
+| Devel | `a1b2c3d` (short commit id - the devel release's identity is the commit, not a timestamp) |
+
+## Release Types
+
+### Stable Release
+
+| Property | Value |
+|----------|-------|
+| Trigger | Git tag push of `MAJOR.MINOR.PATCH`, with or without a leading `v` or `V` (a tag ending in `-beta` is a beta, never a stable release) |
+| Version format | Semantic (`X.Y.Z`) - NUMBERS only |
+| Git tag | `v1.2.3`, `V1.2.3` or `1.2.3` (the letter is optional and is never part of the version) |
+| Release name | The tag as pushed (`v1.2.3`, `V1.2.3` or `1.2.3`) |
+| version.txt | `{version}` (the tag without the letter: `1.2.3`, `1.2.0`) |
+| GitHub release | Yes, marked as latest |
+
+**Examples:**
+- Git tag `v1.2.3` → Release `v1.2.3`, version.txt `1.2.3`
+- Git tag `1.2.0` (no `v`) → Release `1.2.0`, version.txt `1.2.0`
+
+### Beta Release
+
+| Property | Value |
+|----------|-------|
+| Trigger | Push of a `-beta` tag, `YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta` with an optional leading `v` or `V` on the SemVer form (created by the maintainer with `git tag` and `git push origin refs/tags/{tag}`); there is no beta branch |
+| Version format | `{YYYYMMDDHHMMSS}-beta` (TEXT, no `v`) or `{MAJOR.MINOR.PATCH}-beta` (the tag without a leading `v` or `V`) |
+| Release name | The tag as pushed (e.g., `20251205143022-beta`, `0.0.9-beta`, `v0.0.9-beta`) |
+| version.txt | The version (`{YYYYMMDDHHMMSS}-beta` or `{MAJOR.MINOR.PATCH}-beta`) |
+| GitHub release | Yes, marked as pre-release |
+
+**Example:**
+- Beta build → Release `20251205143022-beta`, version.txt `20251205143022-beta`
+- Beta tag `v0.0.9-beta` → Release `v0.0.9-beta`, version.txt `0.0.9-beta`
+- The timestamp form never has a `v` (it is not a semantic version)
+
+### Devel Build
+
+| Property | Value |
+|----------|-------|
+| Trigger | Daily schedule (3am UTC) + eligible code-changing push to main (documentation-only pushes filtered) |
+| Version format | Short commit id (`git rev-parse --short=7 HEAD`) - NO `v` prefix |
+| Release name | `devel` (single rolling release; the release NAME shown in-app is `Devel Build {commit_id}`) |
+| version.txt | Short commit id (e.g., `a1b2c3d`) |
+| GitHub release | Yes, **replaces previous devel** |
+| Max releases | **1** (always overwrites previous devel) |
+
+**Example:**
+- Devel build → Release tag `devel`, version.txt `a1b2c3d`
+- NO `v` prefix (not a semantic version); NO timestamp - devel identity is the commit
+
+**Devel Build Rules:**
+- Only ONE devel release exists at any time
+- Each devel build **deletes and replaces** the previous `devel` release
+- Prevents accumulation of thousands of releases
+
+## Version Tag Summary (Quick Reference)
+
+| Release Type | Git Tag | Has `v` Prefix? | Release Name | version.txt |
+|--------------|---------|-----------------|--------------|-------------|
+| **Stable** | `v1.2.3`, `V1.2.3` or `1.2.3` | Optional | The tag as pushed | `1.2.3` |
+| **Beta** | `20251205143022-beta` or `0.0.9-beta` (tag push) | ✗ NO for the timestamp form, optional for the SemVer form | The tag as pushed | `20251205143022-beta` or `0.0.9-beta` |
+| **Devel** | (branch push) | ✗ NO (commit id) | `devel` | `a1b2c3d` |
+| **Dev** | `dev` | ✗ NO (text) | `dev` | `dev` |
+
+**NEVER:**
+- ❌ `vdev`, `vbeta`, `vdevel` (text versions never get v)
+- ❌ `va1b2c3d` (commit ids never get v)
+- ❌ `vv1.2.3` (don't double the v)
+
+## Version Files
+
+| File | Purpose | When Updated |
+|------|---------|--------------|
+| `release.txt` | Local-build version (Makefile only) | Manual |
+| `$PROJECT_TMP_DIR/blood/release/version.txt` | Included in release archive | During release build |
+| `$PROJECT_TMP_DIR/blood/release/sha256.txt` | SHA-256 checksums for all release binaries | During release build |
+| `$PROJECT_TMP_DIR/blood/release/sha512.txt` | SHA-512 checksums for all release binaries | During release build |
+
+## Release Summary
+
+| Type | Method | Version Example | Max Releases |
+|------|--------|-----------------|--------------|
+| Stable | CI/CD (tag `{version}`, with or without a leading `v` or `V`) | `1.2.3` | Unlimited |
+| Beta | CI/CD only | `20251205143022-beta`, `0.0.9-beta` | Unlimited |
+| Devel | CI/CD only | `20251218060432` | **1** (rolling) |
+
+**Note:** `make release` only builds the production artifacts locally and never publishes. Every published release uses CI/CD: GitHub Actions, Gitea Actions, Forgejo Actions, GitLab CI or Jenkins, depending on the git provider (every provider has the same release equivalence, see the CI/CD Equivalence table).
+
+---
+
 
 # PART 27: DOCKER
 
-## Docker Build Rules
+## Docker Directory Structure
 
-Use a multi-stage Dockerfile under `docker/`. The builder stage starts from
-`casjaysdev/blood:latest`, copies the Blood package and source files, validates
-the package, and builds the declared entry point with `blood build`. The runtime
-stage contains only the verified executable, required runtime assets, and the
-minimum runtime support required by the selected Blood target.
+Docker build/runtime definitions are split between `docker/` and runtime `./volumes/` mounts. **ALL compose files live in `docker/`** (the paths in the tree below are relative to it); a compose file in the project root is a violation.
 
-Do not use Cargo, Rust toolchains, Rust build scripts, Cargo configuration,
-Cargo cross-compilation tools or Rust target triples. Do not claim every output is static;
-verify linkage and runtime dependencies for each target. If the application
-requires runtime assets that Blood cannot embed, copy and document those assets
-explicitly.
+```
+docker/
+├── Dockerfile              # Production Dockerfile
+├── Dockerfile.dev          # devel image — same as release but baked with `MODE=development`; tagged :devel (project-specific)
+├── docker-compose.yml      # Production compose - HUMAN USE ONLY
+├── docker-compose.dev.yml  # Development compose - HUMAN USE ONLY
+├── docker-compose.test.yml # Test compose - AI/AUTOMATED TESTING ONLY
+└── rootfs/
+    └── usr/
+        └── local/
+            └── bin/
+                └── entrypoint.sh  # Container entrypoint (REQUIRED)
+```
 
-Use Docker build arguments only for non-secret release metadata. Never pass
-credentials as build arguments or bake them into an image. Keep image labels,
-user, health checks, entrypoint, runtime directories, and network exposure
-aligned with the product's existing security and deployment requirements.
+**Build Context:**
+- Docker build context is project root (`.`)
+- Dockerfile specified with `-f docker/Dockerfile`
+- Multi-stage build: Blood binary compiled in builder stage
+- build-time overlay copied from `docker/rootfs/`
 
-The developer and CI build image is `casjaysdev/blood:latest`. A project-specific
-builder image is allowed only when the project requires extra verified tools
-and the custom image extends `casjaysdev/blood:latest`.
+**Rules:**
+- NEVER place Dockerfile or docker-compose.yml in project root
+- ALWAYS use `docker/` for Dockerfiles/compose files and `docker/rootfs/` for build-time overlay files
+- ALWAYS use `entrypoint.sh` for container startup
+- ALWAYS use multi-stage build (no pre-built binaries needed)
+- `docker/rootfs/` mirrors the container filesystem
+
+## Dockerfile Requirements
+
+| Requirement | Value |
+|-------------|-------|
+| Location | `docker/Dockerfile` |
+| **Build type** | **Multi-stage** (builder + runtime) |
+| Builder stage | `casjaysdev/blood:latest` |
+| Runtime stage | `alpine:latest` |
+| Meta labels | All OCI labels (see below) |
+| Required packages | git, curl, bash, tini, tor, i2pd, tzdata, ca-certificates |
+| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tor`, `i2pd`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. `tor` and `i2pd` are installed: a missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
+| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container's `/api/{api_version}/server/healthz` (the JSON health object; `/server/healthz` is the HTML page) must then report `features.tor.status` `healthy` (the status does not depend on `tor.publish_address`: only the `hostname` is withheld while `expose` is `false`, so the check never requires a hostname) within a fixed value (180 seconds): it is `starting` while Tor bootstraps and becomes `healthy` only once the hidden service address exists, so the check waits for the bootstrap timeout, not the shorter `startup_timeout`. The image contract assumes outbound network access, because Tor cannot bootstrap without it: on a runner with none, the check accepts `starting` or `unavailable` (never `error`), prints `SKIP: no outbound network` on stderr and does not fail, and `REQUIRE_OVERLAY=1` makes `healthy` mandatory |
+| Tor handling | Installed but **binary controls** (see PART 32) |
+| Binary location | `/usr/local/bin/{project_name}` |
+| Entrypoint script | `/usr/local/bin/entrypoint.sh` |
+| Init system | **tini** |
+| Internal port | **80** |
+| **ENV MODE** | **not set** — binary defaults to production; the production compose file sets neither `MODE` nor `DEBUG`, while the dev and test compose files set `MODE: development`. Only the `:devel` image (`Dockerfile.dev`) bakes `ENV MODE=development` |
+
+### Container Paths
+
+**Container directory structure - organized by component:**
+
+```
+/config/
+└── {project_name}/                    # App config directory
+    ├── server.yml                    # Main config file
+    ├── ssl/                          # TLS certs and keys
+    └── tor/                          # Tor config (binary owns Tor)
+        └── torrc                     # Tor configuration
+
+/data/
+├── {project_name}/                    # App data directory
+│   ├── security/                     # Security databases (downloaded)
+│   │   ├── geoip/                   # GeoIP MMDB files
+│   │   └── blocklists/              # IP/domain blocklists
+│   ├── assets/                       # Branding image files ("Image Files")
+│   ├── uploads/                      # User uploads
+│   ├── cache/                        # App cache
+│   └── tor/                          # Tor data (binary owns Tor)
+│       ├── hostname                  # .onion address
+│       └── hs_ed25519_*             # Hidden service keys
+├── db/                               # All database storage
+│   ├── sqlite/                       # SQLite databases
+│   │   ├── server.db                # Main app database
+│   │   └── users.db                 # Users DB (if multi-user)
+│   ├── postgres/                     # PostgreSQL data (if used)
+│   └── valkey/                       # Valkey/Redis data (if used)
+├── log/                              # Log files
+│   └── {project_name}/               # App logs
+│       ├── access.log
+│       ├── error.log
+│       └── tor.log
+└── backups/                          # Backup archives
+    └── {project_name}/
+```
+
+**Path Reference:**
+
+| Path | Purpose |
+|------|---------|
+| `/config/{project_name}/` | App config (server.yml, ssl/, tor/) |
+| `/data/{project_name}/` | App data (uploads, cache, tor/) |
+| `/data/db/sqlite/` | SQLite databases (server.db, users.db) |
+| `/data/db/postgres/` | PostgreSQL data directory |
+| `/data/db/valkey/` | Valkey/Redis persistence |
+| `/data/log/{project_name}/` | App logs |
+| `/data/backups/{project_name}/` | Backup archives |
+| `/usr/local/bin/{project_name}` | Application binary |
+
+**Host Volume Mapping (docker-compose):**
+
+Production compose files mount two volumes (a development compose file mounts the same two without `:z`, see the Rules below):
+
+```yaml
+volumes:
+  - ./volumes/config:/config:z
+  - ./volumes/data:/data:z
+```
+
+| Host Path | Container Path |
+|-----------|----------------|
+| `./volumes/config/` | `/config/` |
+| `./volumes/data/` | `/data/` |
+
+**Expected host directory structure (auto-created by binary on first run):**
+
+```
+./volumes/
+├── config/
+│   └── {project_name}/        # App config
+└── data/
+    ├── {project_name}/        # App data
+    ├── db/
+    │   ├── sqlite/           # SQLite databases (server.db, users.db)
+    │   ├── postgres/         # PostgreSQL (if multi-service)
+    │   └── valkey/           # Valkey (if multi-service)
+    ├── log/
+    └── backups/
+```
+
+**Key principles:**
+- Binary owns Tor completely - Tor dirs are under `{project_name}/`, not separate
+- All SQLite databases in `/data/db/sqlite/` (not scattered)
+- Database names are ALWAYS `server.db` and `users.db` (globally consistent)
+- External services (postgres, valkey) have their own `/data/db/{service}/` dirs
+- Compose mounts entire `/config` and `/data` - not individual subdirectories
+
+### OCI Meta Labels (Required)
+
+All images MUST carry these labels — applied at build time by CI (workflow `labels:` blocks / `docker build --label` flags), never as `LABEL` blocks in the Dockerfile:
+
+| Label | Value |
+|-------|-------|
+| `maintainer` | `{maintainer_label}` |
+| `org.opencontainers.image.vendor` | `{project_org}` |
+| `org.opencontainers.image.authors` | `{project_org}` |
+| `org.opencontainers.image.title` | `{project_name}` |
+| `org.opencontainers.image.base.name` | `{project_name}` |
+| `org.opencontainers.image.description` | `{project_name} - standard image (alpine)` or `{project_name} - all-in-one (...)` |
+| `org.opencontainers.image.licenses` | `{distribution_license}`: the binary's license |
+| `org.opencontainers.image.created` | `${BUILD_DATE}` (ARG) |
+| `org.opencontainers.image.version` | `${VERSION}` (ARG) |
+| `org.opencontainers.image.schema-version` | `${VERSION}` (ARG) |
+| `org.opencontainers.image.revision` | `${COMMIT_ID}` (ARG) |
+| `org.opencontainers.image.url` | `{PLATFORM_REPO_URL}` |
+| `org.opencontainers.image.source` | `{PLATFORM_REPO_URL}` |
+| `org.opencontainers.image.documentation` | `{docs_url}` (never the repository root: that is `url` and `source`) |
+| `org.opencontainers.image.vcs-type` | `Git` |
+| `com.github.containers.toolbox` | `false` |
+
+### Multi-Arch Image Annotations
+
+**All image metadata is applied at build time by CI — no `LABEL` blocks in the Dockerfile.**
+
+Container registries (GHCR, Docker Hub, etc.) read metadata from the manifest index for multi-arch images, not from individual image configs. A `LABEL` baked into the Dockerfile applies only to per-platform image layers and is not visible on multiarch pulls. CI therefore passes both `labels:` (per-platform image configs) and `annotations:` (manifest index) at build time.
+
+| Where | How | What For |
+|-------|-----|----------|
+| Workflow `labels:` | Per-platform image config | Same metadata on each individual image |
+| Workflow `annotations:` | Manifest index | Registry display, multiarch metadata |
+
+**Apply annotations in GitHub Actions with either `docker/metadata-action` (shown here) or the explicit `annotations:` input of `docker/build-push-action` (used in the workflow examples); the required set of keys is the same:**
+
+```yaml
+- uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+  id: meta
+  with:
+    images: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}
+    annotations: |
+      org.opencontainers.image.description={project_name} description
+      org.opencontainers.image.title={project_name}
+      org.opencontainers.image.licenses={distribution_license}
+
+- uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+  with:
+    annotations: ${{ steps.meta.outputs.annotations }}
+    labels: ${{ steps.meta.outputs.labels }}
+    provenance: false
+    tags: ${{ steps.meta.outputs.tags }}
+```
+
+See dockerfile_conventions.md → OCI Annotations for the complete list of required annotation keys.
+
+### Dockerfile Rules
+
+| Rule | Description |
+|------|-------------|
+| **NEVER modify ENTRYPOINT** | Always use entrypoint.sh for customization |
+| **NEVER modify CMD** | Pass commands to entrypoint.sh instead |
+| **STOPSIGNAL** | Use `SIGRTMIN+3` for proper shutdown |
+| **ENTRYPOINT format** | `[ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]` |
+| **HEALTHCHECK timing** | The image's `HEALTHCHECK` (standard and AIO alike) is `--start-period=10m --interval=5m --timeout=15s --retries=3`, long enough for Tor and I2P bootstrap and database init; the Compose files override it with `start_period: 90s` (30s for helper services), `interval: 10s`, `timeout: 5s` |
+| **Customization** | ALL customization via entrypoint.sh |
+
+### Dockerfile Example (Multi-Stage)
+
+**Location:** `docker/Dockerfile`
+
+This is the normative Dockerfile example. Its fixed `ENTRYPOINT` is required by the rules above; the `CMD` operand appears only as part of `HEALTHCHECK`. It contains no standalone `LABEL` or `CMD` instruction.
+
+```dockerfile
+# =============================================================================
+# Build Stage - Compile the Blood binary
+# =============================================================================
+FROM casjaysdev/blood:latest AS builder
+
+# musl headers for the static release build (the toolchain image is Debian based)
+RUN apt-get update && apt-get install -y --no-install-recommends musl-dev
+
+ARG TARGETARCH
+ARG VERSION=devel
+ARG BUILD_DATE
+ARG BUILD_EPOCH
+ARG COMMIT_ID
+# Optional: set via --build-arg OFFICIAL_SITE=... (empty by default)
+ARG OFFICIAL_SITE
+
+WORKDIR /app
+
+# Copy the manifest and lock first for layer caching
+COPY package.blood package.lock ./
+RUN blood pkg fetch
+
+# Copy source, generate src/gen/ and build
+COPY . .
+RUN case "${TARGETARCH}" in \
+        amd64) target=x86_64-unknown-linux-musl ;; \
+        arm64) target=aarch64-unknown-linux-musl ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    VERSION="${VERSION}" COMMIT_ID="${COMMIT_ID}" BUILD_EPOCH="${BUILD_EPOCH}" OFFICIAL_SITE="${OFFICIAL_SITE}" sh scripts/gen.sh && \
+    blood build {internal_name}.main --release --target "${target}" -o /app/binary/{project_name}
+
+# =============================================================================
+# Runtime Stage - Minimal Alpine image
+# =============================================================================
+FROM alpine:latest
+
+# ARGs for build-time values (set by docker build --build-arg)
+ARG VERSION=devel
+ARG BUILD_DATE
+ARG BUILD_EPOCH
+ARG COMMIT_ID
+ARG LICENSE=GPL-3.0-or-later
+
+# No LABEL blocks — all image metadata is applied as OCI annotations at build time.
+# Pass --annotation flags to docker buildx build (or use docker/metadata-action
+# annotations: output in GitHub Actions). Annotations attach to the manifest index
+# and are visible on multiarch pulls. LABEL applies only to per-platform layers.
+# See dockerfile_conventions.md → OCI Annotations.
+
+# Install required packages
+# apk upgrade takes security fixes published after the base image was built (the image scan fails on them);
+# BUILD_EPOCH above changes every build, so this layer is never served stale from the cache
+# NOTE: Tor binary installed but NOT configured here - binary handles all Tor setup (see PART 32)
+RUN apk upgrade --no-cache && apk add --no-cache \
+    git \
+    curl \
+    bash \
+    tini \
+    tor \
+    i2pd \
+    tzdata \
+    ca-certificates
+
+# NO directory creation - binary handles ALL setup based on env vars
+# This allows users to override CONFIG_DIR, DATA_DIR, etc.
+# Docker volume mounts auto-create mount points
+
+# Copy binary from builder stage (multi-stage build)
+COPY --from=builder /app/binary/{project_name} /usr/local/bin/{project_name}
+
+# Copy BUILD-TIME overlay (entrypoint.sh) from docker/rootfs/ into image
+# Note: This is docker/rootfs/ (build context), NOT runtime ./volumes/ mounts
+COPY docker/rootfs/ /
+
+# Copy Dockerfile to image (for reference and backup)
+COPY docker/Dockerfile /root/Dockerfile
+
+# Make all binaries/scripts in /usr/local/bin executable (755)
+RUN chmod 755 /usr/local/bin/*
+
+# Set environment
+# Note: Tor available (binary installed) but server binary controls Tor startup (see PART 32)
+# DATABASE_DIR is set below in every image (the canonical SQLite location); the AIO entrypoint additionally sets the separate DB_* settings (DB_TYPE=postgres, DB_HOST as the PostgreSQL socket, DB_NAME, DB_USER, DB_PASSWORD) after initializing PostgreSQL, and that database then takes precedence over the SQLite files.
+# MODE is never baked into the production image — binary defaults to production; the production compose sets neither MODE nor DEBUG, the dev and test compose files set MODE: development (only Dockerfile.dev bakes MODE=development)
+# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's first-run variable or config value decides (PART 31.2)
+ENV TZ=America/New_York \
+    DATABASE_DIR=/data/db/sqlite
+
+# Expose internal port (always 80)
+EXPOSE 80
+
+# Stop signal for graceful shutdown
+STOPSIGNAL SIGRTMIN+3
+
+# Health check (long start period for services that need initialization)
+HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
+    CMD /usr/local/bin/{project_name} --status || exit 1
+
+# Use tini as init with signal propagation
+# -p SIGTERM: propagate SIGTERM to child processes
+ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
+```
+
+**Multi-Stage Build Benefits:**
+- Self-contained - no pre-built binaries required
+- Layer caching - `package.blood` and `package.lock` copied first for faster rebuilds
+- `TARGETARCH` automatically set by docker buildx (`amd64` or `arm64`); each platform is built by its own builder stage (emulated for the non-native one), so the toolchain image must be published for both
+- Works perfectly with `docker buildx --platform linux/amd64,linux/arm64`
+
+**Notes:**
+- **NEVER modify ENTRYPOINT or CMD** - all customization goes in `entrypoint.sh`
+- `STOPSIGNAL SIGRTMIN+3` lets the application shut down gracefully: the entrypoint ends with `exec`, so the binary replaces the shell and receives the signal itself
+- `tini -p SIGTERM` propagates SIGTERM to all child processes
+- docker.yml workflow needs NO binary build step - just docker buildx
+
+### Entrypoint Script (REQUIRED)
+
+**Location:** `docker/rootfs/usr/local/bin/entrypoint.sh`
+
+**Entrypoint is MINIMAL.** It only does:
+1. Set environment variables/flags
+2. Optionally start helper services in the background
+3. `exec` the server binary (it replaces the shell and handles signals itself)
+
+**Binary handles EVERYTHING else:** directories, permissions, user/group, Tor, etc.
+
+```bash
+#!/usr/bin/env bash
+set -eo pipefail
+
+# =============================================================================
+# Container Entrypoint Script - MINIMAL
+# Only: set env, start optional helper services, exec the binary (the binary handles signals)
+# Binary handles: directories, permissions, user/group, Tor, etc.
+# =============================================================================
+
+APP_NAME="{project_name}"
+APP_BIN="/usr/local/bin/${APP_NAME}"
+
+# Export environment defaults (binary reads these)
+export TZ="${TZ:-America/New_York}"
+export CONFIG_DIR="${CONFIG_DIR:-/config/${APP_NAME}}"
+export DATA_DIR="${DATA_DIR:-/data/${APP_NAME}}"
+
+# Track background helper PIDs (only needed when helper services are started below)
+declare -a PIDS=()
+
+log() { echo "[entrypoint] $(date '+%Y-%m-%dT%H:%M:%S%z') $*"; }
+
+# Signal handling for the helper services only: the trap lives until the final exec, after which the binary receives signals directly
+# (with no helper services, omit PIDS, cleanup and the trap entirely)
+cleanup() {
+    log "Shutdown signal received..."
+    for ((i=${#PIDS[@]}-1; i>=0; i--)); do
+        kill -TERM "${PIDS[i]}" 2>/dev/null || true
+    done
+    wait
+    exit 0
+}
+trap cleanup SIGTERM SIGINT SIGQUIT
+
+# =============================================================================
+# Start services (add supervisord, etc. here if needed)
+# =============================================================================
+# Example: Start supervisord for multi-service containers
+# if [ -f /etc/supervisord.conf ]; then
+#     /usr/bin/supervisord -c /etc/supervisord.conf &
+#     PIDS+=($!)
+# fi
+
+# =============================================================================
+# Start main application
+# =============================================================================
+log "Starting ${APP_NAME}..."
+
+# Build flags from environment (the address is passed quoted so "[::]" is never glob-expanded)
+FLAGS="--port ${PORT:-80}"
+# DEBUG accepts all truthy values: true/yes/1/on/enable (case-insensitive)
+case "$(echo "${DEBUG:-false}" | tr '[:upper:]' '[:lower:]')" in
+    true|yes|1|on|enable) FLAGS="$FLAGS --debug" ;;
+esac
+
+# Start binary (binary handles ALL setup: dirs, perms, user/group, Tor, etc.)
+exec $APP_BIN --address "${LISTEN:-[::]}" $FLAGS "$@"
+```
+
+### Entrypoint Features
+
+| Feature | Description |
+|---------|-------------|
+| **Environment defaults** | Sets `TZ`, `CONFIG_DIR`, `DATA_DIR` |
+| **Flag building** | Constructs CLI flags from env vars (`LISTEN`, `PORT`); the binary reads `DEBUG` itself |
+| **Signal handling** | The binary handles SIGTERM/SIGINT/SIGQUIT itself after `exec`; the shell traps them only to stop optional helper services before `exec` |
+| **Service startup** | Optional: start supervisord or other services before binary |
+| **Binary exec** | Runs server binary with `exec` (replaces shell) |
+
+**Entrypoint does NOT:**
+- Create directories (binary does this)
+- Set permissions (binary does this)
+- Create user/group (binary does this)
+- Manage Tor (binary does this - see PART 32)
+- Any runtime initialization (binary does this)
+
+**Server binary handles EVERYTHING** - entrypoint just sets env and starts it.
+
+### Why SIGRTMIN+3?
+
+| Reason | Description |
+|--------|-------------|
+| **Systemd compatibility** | SIGRTMIN+3 is used by systemd for clean shutdown |
+| **Container orchestration** | Works well with Docker, Podman, Kubernetes |
+| **Graceful multi-process** | Allows entrypoint.sh to coordinate shutdown of all services |
+| **Avoids race conditions** | Gives time for proper cleanup before forced termination |
+
+### Environment Variables (Entrypoint)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `TZ` | `America/New_York` | Timezone for app and scheduler |
+| `MODE` | not set (the binary defaults to `production`) | `production` (`prod`) strict · `development` (`dev`/`devel`) relaxed · `debug` explicit-only |
+| `DEBUG` | `false` | Enable ALL debug features (pprof, expvar, detailed logging) |
+| `LISTEN` | `[::]` | Listen address (`[::]` = IPv4 + IPv6; `0.0.0.0` = IPv4 only) |
+| `PORT` | `80` | Listen port (update docker-compose ports: to match) |
+
+**MODE vs DEBUG:**
+- `MODE=production` (shortcut `prod` — the default): Strict security, minimal logging, full output/log sanitization
+- `MODE=development` (shortcuts `dev` / `devel`): In between production and debug — relaxed security, verbose logging, sanitization still fully enforced
+- `MODE=debug`: Explicit opt-in only — NEVER implied or auto-enabled. Minimal sanitization (internals, dumps, stack traces may be exposed). Credentials (keys, tokens, passwords, secrets) are ALWAYS redacted in every mode, no exceptions
+- `DEBUG=truthy`: Enables debug endpoints (`/debug/*`) regardless of MODE. The one other thing that turns the debug flag on is `MODE=debug` / `--mode debug`, which defaults it on unless an explicit `--debug=false` or `DEBUG=false` overrides it ("Debug Flag"); nothing else (development mode, a failure, a header, a setting) may auto-enable debug
+- Caching: every mode uses the cache when one is configured — cache use is config-driven, not mode-driven
+
+**Note:** Boolean env vars accept all truthy/falsy values (see Boolean Values table). Examples: `DEBUG=yes`, `DEBUG=enable`, `DEBUG=1`, `DEBUG=on`.
+
+**Note:** Tor starts when `tor.enabled` is true (the default) and the `tor` binary is installed. No `ENABLE_TOR` flag is needed. Docker image always includes Tor.
+
+## Docker Compose Requirements
+
+**Location:** `docker/docker-compose.yml`
+
+| Requirement | Value |
+|-------------|-------|
+| `build:` | **NEVER include** |
+| `image:` tag | `:latest` in `docker-compose.yml` (production) · `:devel` in `docker-compose.dev.yml` and `docker-compose.test.yml` |
+| `version:` | **NEVER include** |
+| `name:` | `{project_name}` (top-level); the test file uses the per-run `${TEST_RUN_NAME}` |
+| `container_name:` | **Always set**, one fixed name per service, the same in production and dev: `{project_name}-app`, `{project_name}-db`, `{project_name}-cache` (only the services that file includes). Dev never runs on a production host, so a clash fails `docker compose up` instead of replacing production; its compose `name:` and network stay identical to production (no `-dev` suffix); the fixed container names are what make a clash fail. Test is the exception, because concurrent test runs must not collide: the test script exports `TEST_RUN_NAME={project_name}-XXXXXXXX` (exactly 8 lowercase hex characters, the disposable-resource convention), and `docker-compose.test.yml` uses it for the compose `name:`, the network name and each container name (`${TEST_RUN_NAME}-app`, `${TEST_RUN_NAME}-cache`); `docker compose down -v --remove-orphans` from the run directory removes exactly that run's containers, network and volumes |
+| Main service name | `{project_name}` (matches project name) |
+| `pull_policy:` | `always` |
+| `restart:` | `always` in the production and dev compose files. Exception: `docker-compose.test.yml` uses `restart: "no"`, because a test stack runs once and exits |
+| `x-logging:` | Anchor for consistent logging (see below) |
+| Network | Custom `{project_name}` with `external: false` |
+| Environment variables | **Hardcode sane defaults**; use a `${VAR:-default}` fallback ONLY for values an operator is expected to change (port, domain, paths, image tag). The project never creates or commits a `.env*` file and uses no `env_file:` key; always YAML map style (`KEY: value`), never list style (`- KEY=value`) |
+| **environment: MODE/DEBUG** | **NEVER set in production compose** — binary defaults to production; only `docker-compose.dev.yml` and `docker-compose.test.yml` set these |
+| Cache service | Production compose includes a `{project_name}-cache` (valkey) service — see Multi-Service Example |
+
+### Docker Compose Structure
+
+```yaml
+# nginx proxy address - http://172.17.0.1:{port}
+# {project_name} - {brief description}
+
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://{project_name}-cache:6379
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      - "172.17.0.1:{port}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    container_name: {project_name}-cache
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+### Docker Compose Field Reference
+
+| Field | Value | Description |
+|-------|-------|-------------|
+| `name:` | `{project_name}` | Top-level compose project name; the test file uses the per-run `${TEST_RUN_NAME}` |
+| `container_name:` | `{project_name}-app`, `{project_name}-db`, `{project_name}-cache` in production and dev; `${TEST_RUN_NAME}-app`, `${TEST_RUN_NAME}-cache` in test | e.g., `jokes-app`, `jokes-db`, `jokes-cache`; dev reuses production's names on purpose, so running it on a production host fails loudly; each test run gets its own `jokes-XXXXXXXX` names so concurrent runs never collide |
+| Main service | `{project_name}` | Service name matches project name |
+| Database service | `{project_name}-db` | Database service name |
+| Cache service | `{project_name}-cache` | Valkey cache service name (production and test compose only) |
+| `hostname:` | `{project_name}` | Hardcoded container hostname |
+| `restart:` | `always` | Always restart on failure |
+| `pull_policy:` | `always` | Always pull latest image |
+| `logging:` | `*default-logging` | Use the logging anchor |
+| `networks:` | `{project_name}` | Isolated network per project |
+
+### Logging Anchor
+
+**Every docker-compose.yml MUST include the x-logging anchor:**
+
+```yaml
+x-logging: &default-logging
+  driver: json-file
+  options:
+    # Max 5MB per log file
+    max-size: "5m"
+    # Keep only 1 log file
+    max-file: "1"
+```
+
+**Every service MUST use the anchor:**
+```yaml
+services:
+  {project_name}:
+    logging: *default-logging
+```
+
+### Multi-Service Example
+
+```yaml
+# nginx proxy address - http://172.17.0.1:64580
+# {project_name} - with PostgreSQL + Valkey
+
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      # Init-only: seed the database connection on the first run (DB_PASSWORD is the same secret as the db service's)
+      DB_TYPE: postgres
+      DB_HOST: {project_name}-db
+      DB_PORT: 5432
+      DB_NAME: {project_name}
+      DB_USER: {project_name}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD to a random secret, e.g. openssl rand -hex 24}
+      CACHE_URL: valkey://{project_name}-cache:6379
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      - "172.17.0.1:{port}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-db:
+        condition: service_healthy
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-db:
+    image: postgres:alpine
+    container_name: {project_name}-db
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: {project_name}
+      POSTGRES_USER: {project_name}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD to a random secret, e.g. openssl rand -hex 24}
+    volumes:
+      - ./volumes/data/db/postgres/{project_name}:/var/lib/postgresql/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {project_name} -d {project_name}"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    container_name: {project_name}-cache
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey/{project_name}:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+### Service Naming Convention
+
+| Service Type | Service Name | Container Name |
+|--------------|--------------|----------------|
+| Main application | `{project_name}` | `{project_name}-app` |
+| All-in-one | `{project_name}` | `{project_name}-app` |
+| Database | `{project_name}-db` | `{project_name}-db` |
+| Cache (Valkey) | `{project_name}-cache` | `{project_name}-cache` |
+| Search (Meilisearch) | `{project_name}-search` | `{project_name}-search` |
+| Queue (RabbitMQ) | `{project_name}-queue` | `{project_name}-queue` |
+| Proxy (Nginx) | `{project_name}-proxy` | `{project_name}-proxy` |
+
+### All-in-One vs Multi-Service
+
+**Choose based on project complexity:**
+
+| Type | When to Use | Services in Container |
+|------|-------------|----------------------|
+| **All-in-One** | Simple projects, single binary | App + embedded DB + optional cache |
+| **Multi-Service** | Complex projects, scaling needs | Separate containers per service |
+
+**All-in-One Container:**
+
+⚠️ **Not best practice, but easy to deploy.** Trade-off: simplicity over scalability.
+
+- Single container runs everything
+- Uses SQLite (embedded) or embedded key-value store
+- Valkey/Redis runs inside container via supervisor or embedded
+- Service name: `{project_name}`
+- Container name: `{project_name}-app`
+- Simpler deployment, single image
+- **Trade-offs:** No horizontal scaling, single point of failure, harder to debug
+
+**All-in-One Files:**
+
+| File | Purpose |
+|------|---------|
+| `docker/Dockerfile.aio` | All-in-one Dockerfile (debian-based) |
+| `docker/all-in-one.yml` | All-in-one docker-compose |
+| `docker/Dockerfile` | Standard Dockerfile (alpine-based, app only) |
+| `docker/docker-compose.yml` | Standard docker-compose (multi-service) |
+
+**All-in-One docker-compose (`docker/all-in-one.yml`):**
+
+```yaml
+# nginx proxy address - http://172.17.0.1:64580
+# {project_name} - All-in-One (app + embedded DB)
+# Usage: docker compose -f all-in-one.yml up -d
+
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest-aio
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      - "172.17.0.1:{port}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+## All-in-One Database and Cache
+
+**Database:** PostgreSQL (preferred for AIO)
+- Better defaults out of the box
+- Strong ACID compliance
+- Superior handling of concurrent connections
+- Built-in connection pooling
+
+**Cache:** Valkey (Redis-compatible)
+- Low memory footprint
+- Persistence via AOF
+- Unix socket for local communication (faster than TCP)
+
+**Port Exposure:** Only port 80 (server) is exposed. Database (5432) and cache (6379) ports are internal-only - no external access.
+
+| Service | Internal Port | External Port | Access |
+|---------|---------------|---------------|--------|
+| App | 80 | 80 | Exposed |
+| PostgreSQL | 5432 | - | Internal only |
+| Valkey | 6379 (or socket) | - | Internal only |
+| Tor | 9050 | - | Internal only |
+
+**All-in-One Dockerfile (`docker/Dockerfile.aio`):**
+
+```dockerfile
+# All-in-One Dockerfile - includes app + postgresql + valkey + tor
+# Build: casjaysdev/blood:latest (static musl binary)
+# Runtime: debian:latest — Alpine (musl) is insufficient here; PostgreSQL, Valkey, and Tor
+#           require glibc and system libraries not available on Alpine. Use debian, not alpine.
+# Image name: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest-aio
+# PORTS: Only 80 exposed (db/cache are internal-only)
+
+# =============================================================================
+# Stage 1: Build the Blood binary
+# =============================================================================
+FROM casjaysdev/blood:latest AS builder
+
+# musl headers for the static release build (the toolchain image is Debian based)
+RUN apt-get update && apt-get install -y --no-install-recommends musl-dev
+
+WORKDIR /app
+
+# Copy the manifest and lock first for better layer caching
+COPY package.blood package.lock ./
+RUN blood pkg fetch
+
+# Copy the sources and generator inputs
+COPY . .
+
+# Build the static binary
+ARG TARGETARCH
+ARG VERSION=devel
+ARG COMMIT_ID=unknown
+ARG BUILD_DATE=unknown
+ARG BUILD_EPOCH=0
+ARG OFFICIAL_SITE=
+
+RUN case "${TARGETARCH}" in \
+        amd64) target=x86_64-unknown-linux-musl ;; \
+        arm64) target=aarch64-unknown-linux-musl ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    VERSION="${VERSION}" COMMIT_ID="${COMMIT_ID}" BUILD_EPOCH="${BUILD_EPOCH}" OFFICIAL_SITE="${OFFICIAL_SITE}" sh scripts/gen.sh && \
+    blood build {internal_name}.main --release --target "${target}" -o {project_name}
+
+# =============================================================================
+# Stage 2: Runtime image with PostgreSQL + Valkey + Tor
+# =============================================================================
+FROM debian:latest
+
+# No LABEL blocks — image metadata applied as OCI annotations at build time.
+
+# Install dependencies (PostgreSQL + Valkey + Tor + Supervisor)
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    curl \
+    postgresql \
+    postgresql-contrib \
+    valkey \
+    supervisor \
+    tini \
+    tor \
+    i2pd \
+    tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+# The packaged PostgreSQL tools live in a versioned directory (/usr/lib/postgresql/<version>/bin) that is on no PATH: expose it under one stable path
+RUN ln -s "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)" /usr/local/lib/postgresql-bin
+
+# Create directories for EXTERNAL services only (PostgreSQL, Valkey)
+# NOTE: App directories (config, data, sqlite, logs, backups) created by server binary
+# External services need dirs pre-created with special ownership (postgres user)
+RUN mkdir -p /data/db/postgres /data/db/valkey \
+             /data/log/postgres \
+             /run/postgresql /run/valkey \
+    && chown -R postgres:postgres /data/db/postgres /data/log/postgres /run/postgresql
+
+# Copy the shared overlay, then the AIO overlay: its entrypoint.sh replaces the standard one
+COPY docker/rootfs/ /
+COPY docker/rootfs-aio/ /
+
+# Copy application binary from builder
+COPY --from=builder /app/{project_name} /usr/local/bin/
+RUN chmod +x /usr/local/bin/{project_name} /usr/local/bin/entrypoint.sh
+
+# Default environment
+# DATABASE_DIR: SQLite location (binary auto-detects container, but explicit is clearer)
+# MODE is never baked into the production image — binary defaults to production; the production compose sets neither MODE nor DEBUG, the dev and test compose files set MODE: development (only Dockerfile.dev bakes MODE=development)
+# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's first-run variable or config value decides (PART 31.2)
+ENV PORT=80 \
+    DEBUG=false \
+    TZ=America/New_York \
+    PGDATA=/data/db/postgres \
+    DB_NAME={project_name} \
+    DB_USER={project_name} \
+    CACHE_URL=unix:///run/valkey/valkey.sock
+
+# Only expose app port - db/cache are internal
+EXPOSE 80
+
+HEALTHCHECK --start-period=10m --interval=5m --timeout=15s --retries=3 \
+    CMD /usr/local/bin/{project_name} --status || exit 1
+
+ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
+```
+
+**All-in-One supervisor config (`docker/rootfs-aio/etc/supervisor/conf.d/services.conf`):**
+
+```ini
+[supervisord]
+nodaemon=true
+logfile=/data/log/supervisord.log
+pidfile=/var/run/supervisord.pid
+
+[program:postgresql]
+command=/usr/local/lib/postgresql-bin/postgres -D /data/db/postgres
+user=postgres
+autostart=true
+autorestart=true
+priority=10
+stdout_logfile=/data/log/postgres/postgresql.log
+stderr_logfile=/data/log/postgres/postgresql.log
+
+[program:valkey]
+command=/usr/bin/valkey-server /usr/share/{project_name}/valkey/valkey.conf
+autostart=true
+autorestart=true
+priority=20
+stdout_logfile=/data/log/valkey.log
+stderr_logfile=/data/log/valkey.log
+
+[program:app]
+command=/usr/local/bin/{project_name}
+autostart=true
+autorestart=true
+priority=100
+stdout_logfile=/data/log/app.log
+stderr_logfile=/data/log/app.log
+```
+
+**All-in-One PostgreSQL config (`docker/rootfs-aio/usr/share/{project_name}/postgres/postgresql.conf`):**
+
+```ini
+# PostgreSQL configuration optimized for AIO containers
+# Low memory footprint, single-container deployment
+
+# Connection settings (unix socket only - no TCP)
+listen_addresses = ''
+unix_socket_directories = '/run/postgresql'
+max_connections = 50
+
+# Memory (conservative for AIO - adjust based on container limits)
+shared_buffers = 64MB
+effective_cache_size = 128MB
+work_mem = 4MB
+maintenance_work_mem = 32MB
+
+# WAL settings (balanced durability/performance)
+wal_level = replica
+max_wal_size = 256MB
+min_wal_size = 64MB
+checkpoint_completion_target = 0.9
+
+# Query planner
+random_page_cost = 1.1
+effective_io_concurrency = 200
+
+# Logging
+log_destination = 'stderr'
+logging_collector = off
+log_min_duration_statement = 1000
+log_line_prefix = '%t [%p]: '
+
+# Autovacuum (lighter for AIO)
+autovacuum_max_workers = 2
+autovacuum_naptime = 60s
+
+# Disable features not needed for AIO
+ssl = off
+```
+
+**All-in-One Valkey config (`docker/rootfs-aio/usr/share/{project_name}/valkey/valkey.conf`):**
+
+```ini
+# Valkey configuration optimized for AIO containers
+# Low memory, unix socket, persistent
+
+# Network (unix socket only - no TCP, faster + more secure)
+port 0
+unixsocket /run/valkey/valkey.sock
+unixsocketperm 770
+
+# Memory (conservative for AIO)
+maxmemory 64mb
+maxmemory-policy volatile-lru
+
+# Persistence (AOF for durability)
+dir /data/db/valkey
+appendonly yes
+appendfsync everysec
+auto-aof-rewrite-percentage 100
+auto-aof-rewrite-min-size 32mb
+
+# Disable RDB (AOF is sufficient for AIO)
+save ""
+
+# Performance
+tcp-keepalive 300
+timeout 0
+
+# Logging
+loglevel notice
+logfile ""
+
+# Security (no password needed - socket only, container internal)
+protected-mode no
+```
+
+**All-in-One entrypoint.sh (`docker/rootfs-aio/usr/local/bin/entrypoint.sh`; the standard image's own entrypoint is `docker/rootfs/usr/local/bin/entrypoint.sh`):**
+
+```bash
+#!/bin/bash
+set -eo pipefail
+
+# Set timezone
+if [ -n "$TZ" ]; then
+    ln -snf /usr/share/zoneinfo/$TZ /etc/localtime
+    echo $TZ > /etc/timezone
+fi
+
+# Setup directories for EXTERNAL services only (PostgreSQL, Valkey)
+# NOTE: App directories (config, data, sqlite, logs) are created by the server binary
+# External services need special ownership that binary can't set
+mkdir -p /data/db/postgres /data/db/valkey /run/postgresql /run/valkey
+chown -R postgres:postgres /data/db/postgres /run/postgresql
+chmod 700 /data/db/postgres
+chmod 755 /run/valkey
+
+# The PostgreSQL tools are not on PATH: the image links their versioned directory to this stable path
+PG_BIN=/usr/local/lib/postgresql-bin
+
+# Initialize PostgreSQL if not already done
+if [ ! -f /data/db/postgres/PG_VERSION ]; then
+    echo "Initializing PostgreSQL database..."
+    su - postgres -c "$PG_BIN/initdb --auth-local=trust -D /data/db/postgres"
+
+    # Copy optimized config baked into the image (/config is shadowed by the runtime volume mount)
+    cp /usr/share/{project_name}/postgres/postgresql.conf /data/db/postgres/postgresql.conf
+
+    # Start PostgreSQL temporarily to create database and user
+    su - postgres -c "$PG_BIN/pg_ctl -D /data/db/postgres -l /data/log/postgres/init.log start"
+    sleep 3
+
+    # Persist the generated credential beside the database so restarts reuse it.
+    DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 24)}"
+    (umask 077; printf '%s' "$DB_PASSWORD" > /data/db/postgres/app-password)
+    # Create application database and user while temporary local trust auth is active.
+    su - postgres -c "$PG_BIN/psql -c \"CREATE USER ${DB_USER:-{project_name}} WITH PASSWORD '${DB_PASSWORD}';\""
+    su - postgres -c "$PG_BIN/psql -c \"CREATE DATABASE ${DB_NAME:-{project_name}} OWNER ${DB_USER:-{project_name}};\""
+    su - postgres -c "$PG_BIN/psql -c \"GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME:-{project_name}} TO ${DB_USER:-{project_name}};\""
+
+    # Require password authentication for local clients after bootstrap.
+    sed -i 's/^local[[:space:]]\+all[[:space:]]\+all[[:space:]]\+.*/local   all   all   scram-sha-256/' /data/db/postgres/pg_hba.conf
+
+    # Stop PostgreSQL (supervisor will start it)
+    su - postgres -c "$PG_BIN/pg_ctl -D /data/db/postgres stop"
+fi
+
+# The persistent credential is authoritative after initial database setup.
+if [ ! -f /data/db/postgres/app-password ]; then
+    echo "PostgreSQL credential file is missing; refusing to start with an unknown password." >&2
+    exit 1
+fi
+DB_PASSWORD="$(cat /data/db/postgres/app-password)"
+# The separate DB_* settings, not a URL: a URL needs a host, and the socket is a DB_HOST unix:// value ("Separate settings (DB_*)")
+export DB_TYPE="postgres" DB_HOST="unix:///run/postgresql" DB_NAME DB_USER DB_PASSWORD
+
+# Tor is NOT a supervisor program: the app owns the Tor process (PART 32) and starts its own dedicated, isolated instance as the
+# service user when the tor binary installed in the image is found, with its torrc and data under the app's own directories
+
+# I2P_ENABLED is not exported here: the binary's own default is ON in an application container. I2P_ENABLED=false on the
+# first run seeds i2p.enabled: false (init-only); later, set that key. The app prefers the i2pd binary and falls back to SAM.
+
+# Start supervisor (manages postgresql + valkey + app; the app manages Tor itself)
+exec /usr/bin/supervisord -c /etc/supervisor/supervisord.conf
+```
+
+**Image Names:**
+
+| Image | Dockerfile | Description |
+|-------|------------|-------------|
+| `{name}:latest` | `Dockerfile` | Standard image (app only, alpine) |
+| `{name}:latest-aio` | `Dockerfile.aio` | All-in-one (app + postgresql + valkey + tor, debian) |
+
+**AIO Environment Variables:**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MODE` | `production` | Application mode |
+| `PORT` | `80` | Application port |
+| `DEBUG` | `false` | Debug mode |
+| `TZ` | `America/New_York` | Timezone |
+| `DB_NAME` | `{project_name}` | PostgreSQL database name |
+| `DB_USER` | `{project_name}` | PostgreSQL username |
+| `DB_PASSWORD` | generated at first init unless supplied | Optional bootstrap password; stored in `/data/db/postgres/app-password` with mode `0600`, reused on every restart, and never logged. Changing this environment variable after initialization has no effect. |
+
+**How the AIO variables are classified.** `DB_NAME`, `DB_USER` and `DB_PASSWORD` are the binary's own init-only `DB_*` variables (PART 5 → "Connection Strings" → "Separate settings (`DB_*`)"), and in the AIO image the entrypoint ALSO reads them to initialize the bundled PostgreSQL; later changes have no effect, because the database, its user and the password file already exist. The entrypoint exports `DB_TYPE=postgres` and `DB_HOST=unix:///run/postgresql` beside them on every start (no `DATABASE_URL`: a PostgreSQL URL needs a host, and the socket is the documented `DB_HOST` form), and the binary treats them as init-only: they seed the connection on the first run and the saved connection is used afterwards; the password file is authoritative and never changes, so the exported values always equal the saved ones.
+
+**App Connection Strings (internal):**
+
+```blood
+// The entrypoint exports DB_TYPE, DB_HOST (the socket directory as unix:///run/postgresql), DB_NAME, DB_USER and the
+// persisted DB_PASSWORD; like every init-only variable the binary reads them on the first run only and then uses the
+// saved db settings (PART 5 "Connection Strings").
+
+// The cache is NOT hardcoded: the image sets CACHE_URL=unix:///run/valkey/valkey.sock (init-only), the first run
+// saves it as db.cache.url, and the app connects through its normal cache configuration (PART 5 "Connection Strings")
+```
+
+**Build Commands:**
+
+```bash
+# Standard image (context is project root)
+docker build -t {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest -f docker/Dockerfile .
+
+# All-in-one image (context is project root)
+docker build -t {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest-aio -f docker/Dockerfile.aio .
+```
+
+**When to use All-in-One:**
+- Simple APIs with SQLite storage
+- Projects that don't need horizontal scaling
+- Minimal infrastructure requirements
+- Self-contained deployment (single `docker pull && docker run`)
+
+**When to use Multi-Service:**
+- Need separate database (PostgreSQL, MySQL)
+- Cache needs dedicated resources
+- Horizontal scaling of specific components
+- Microservice architecture
+
+### Build-Time `docker/rootfs/` vs Runtime `./volumes/` (CRITICAL - Understand This)
+
+**There are TWO different filesystem concepts here - do not confuse them:**
+
+| Context | Location | Purpose | In Repo? |
+|---------|----------|---------|----------|
+| **Build-time** | `docker/rootfs/` | Container overlay (entrypoint.sh, service configs) | YES |
+| **Runtime** | `./volumes/` next to the compose file | Volume mounts (config, data) | NEVER |
+
+**Build-time `docker/rootfs/`** (in repo):
+```
+docker/
+├── Dockerfile           # COPY docker/rootfs/ / ← copies into container image
+├── docker-compose.yml
+└── rootfs/              # BUILD overlay - committed to git
+    └── usr/local/bin/
+        └── entrypoint.sh
+```
+
+**Runtime `./volumes/`** (never committed from repo-local runs):
+```
+# Production (Server Admin's choice of location):
+/path/to/deployment/
+├── docker-compose.yml   # copied from repo
+└── volumes/             # RUNTIME - created on server
+    ├── config/
+    └── data/
+
+# Development (temp dir):
+$TEMP_DIR/
+├── docker-compose.yml   # copied from repo
+└── volumes/             # RUNTIME - created in temp
+    ├── config/
+    └── data/
+```
+
+**Why this works:** A relative host path in `docker run` is resolved from the CLI's current working directory. In Docker Compose, relative paths are resolved from the parent directory of the first Compose file (`-f`), or from the selected project directory; therefore, copy the Compose file into `$TEMP_DIR` and keep its `./volumes/` tree beside it there. Dockerfile's `COPY docker/rootfs/ /` uses the build context (`.` project root).
+
+### Volume Paths (Local Side)
+
+**Docker-compose.yml uses only 2 volumes:**
+
+| Volume Mount | Purpose |
+|--------------|---------|
+| `./volumes/config:/config:z` | Configuration files (organized by component) |
+| `./volumes/data:/data:z` | All persistent data (organized by component) |
+
+**Container internal structure (organized by component):**
+
+| Container Path | Contents |
+|----------------|----------|
+| `/config/{project_name}/` | Binary's {config_dir} - server.yml, etc. |
+| `/config/{project_name}/ssl/` | TLS certs and keys |
+| `/config/{project_name}/tor/` | Tor config (torrc) - binary owns Tor |
+| `/config/{internal_name}/` | External service configs (valkey, nginx, etc.) |
+| `/data/{project_name}/` | Binary's {data_dir} |
+| `/data/{project_name}/security/` | Security DBs (geoip, blocklists, cve, trivy) |
+| `/data/{project_name}/tor/` | Tor data (hidden service keys) - binary owns Tor |
+| `/data/db/{dbtype}/` | Database data (postgres, valkey, sqlite, etc.) |
+| `/data/log/{project_name}/` | App logs (access.log, error.log, tor.log) |
+| `/data/log/{internal_name}/` | Service logs (nginx, caddy, etc.) |
+| `/data/backups/{project_name}/` | Backup files |
+| `/data/{internal_name}/` | External service data (nginx, apache, etc.) |
+
+**Rules:**
+- Production volumes use `:z` suffix (SELinux shared label)
+- Development volumes omit `:z` (not needed in temp dir)
+- `docker/rootfs/` is for container overlay (entrypoint.sh, service configs) - NOT for runtime volumes
+- NEVER commit runtime `volumes/` from local runs
+
+### Running Docker Compose
+
+**NEVER run docker compose in the project directory.**
+
+**Always use temp directory workflow:**
+1. Create unique temp dir with apimgr prefix
+2. Copy `docker/docker-compose.yml` to temp dir
+3. Create `volumes/` structure in temp dir
+4. Run docker compose from temp dir
+5. Data lives in temp dir, isolated from project
+
+```bash
+# Setup (uses OS temp dir: {ostempdir}/{project_org}/{internal_name}-XXXXXX/)
+# Set PROJECT_ROOT to your actual project location
+# Use git top-level
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+# Or use absolute path: PROJECT_ROOT="/path/to/your/project"
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+
+# Copy docker-compose.yml
+cp "$PROJECT_ROOT/docker/docker-compose.yml" "$TEMP_DIR/"
+
+# Run from temp dir - ./volumes/ resolves to $TEMP_DIR/volumes/
+cd "$TEMP_DIR" && docker compose up -d
+
+# Stop and cleanup
+cd "$TEMP_DIR" && docker compose down
+rm -rf "$TEMP_DIR"
+```
+
+**Example paths:**
+```
+${TMPDIR:-$HOME/.local/tmp}/netutils/pastebin/
+${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/
+${TMPDIR:-$HOME/.local/tmp}/casapps/linktree/
+```
+
+**Why temp dir:**
+- Project directory stays clean
+- Data isolated from source code
+- Multiple instances possible
+- Safe cleanup
+
+**NEVER:**
+- Run `docker-compose.yml` or `docker-compose.dev.yml` as AI — those are human-only
+- Run docker compose in the project directory
+- Run docker compose with `--project-directory` pointing to project root
+- Mount volumes to `{project_root}/volumes/`
+
+### Port Mapping
+
+| Mode | Format | Example |
+|------|--------|---------|
+| Development | `{randomport}:80` | `64580:80` |
+| Production | `172.17.0.1:{randomport}:80` | `172.17.0.1:64580:80` |
+
+**Rules:**
+- Internal port defaults to `80` (override with `PORT` env var)
+- External port is random unused port in `64xxx` range
+- The automated test compose file follows the same rule: the test script picks a free port in `64xxx` at run time and exports it as `TEST_HOST_PORT` before `compose up`; the test compose file never fixes a host port
+- Production binds to Docker bridge IP (`172.17.0.1`) for security
+- Development binds to all interfaces for easier access
+- If changing internal port, update docker-compose port mapping to match
+
+### Environment Variables
+
+**ALL environment variables MUST be hardcoded with sane defaults. NEVER require .env files.**
+
+| Rule | Description |
+|------|-------------|
+| **NEVER** | Use `.env`-only variables with no inline fallback |
+| **NEVER** | Create a real `.env` file, or make any code, compose file or script read one (a committed `.env.example` or `.env.sample` of placeholder values is allowed in the repository as documentation, an AI may create it, and nothing ever loads it) |
+| **NEVER** | Use list style (`- KEY=value`) — always map style (`KEY: value`) |
+| **ALWAYS** | Hardcode values directly in docker-compose.yml, map style |
+| **ALWAYS** | Use sane, working defaults; `${VAR:-default}` inline fallbacks are fine — the stack must work with no env file present |
+
+**Why hardcoded defaults?**
+- Works out of the box - no setup required
+- No confusion about required variables
+- A committed `.env.example` is only documentation that nothing reads, so it never decides behavior
+- Users can override by editing docker-compose.yml directly
+
+### Docker Compose (Development) - HUMAN USE ONLY
+
+**Location:** `docker/docker-compose.dev.yml`
+
+**⚠️ FOR HUMAN USE ONLY - AI assistants must NEVER use this file.**
+
+Development mode with debug on. Humans run this manually for local development. No `172.17.0.1:` bind (plain port, all interfaces), no valkey/cache service.
+
+```yaml
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:devel
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      DEBUG: true
+      MODE: development
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      # Development: accessible from all interfaces, no 172.17.0.1 bind
+      - "64580:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+**Run:**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.dev.yml "$TEMP_DIR/docker-compose.yml"
+cd "$TEMP_DIR" && docker compose up -d
+```
+
+### Docker Compose (Production) - HUMAN USE ONLY
+
+**Location:** `docker/docker-compose.yml`
+
+**⚠️ FOR HUMAN USE ONLY - AI assistants must NEVER use this file.**
+
+No `DEBUG`/`MODE` vars — binary defaults to production. Uses the `172.17.0.1:` bind and includes a valkey cache service.
+
+```yaml
+# nginx proxy address - http://172.17.0.1:64580
+
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://{project_name}-cache:6379
+      # DOMAIN (optional - auto-detects from reverse proxy headers)
+      # DOMAIN: myapp.com,www.myapp.com
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    ports:
+      # Production: bound to Docker bridge only (reverse proxy handles external)
+      - "172.17.0.1:{port}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    container_name: {project_name}-cache
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+**Run:**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.yml "$TEMP_DIR/"
+cd "$TEMP_DIR" && docker compose up -d
+```
+
+### Docker Compose (Test) - AI/AUTOMATED TESTING
+
+**Location:** `docker/docker-compose.test.yml`
+
+**✅ FOR AI AND AUTOMATED TESTING.** `:devel` image, `DEBUG: true`/`MODE: development`, `172.17.0.1:` bind, valkey cache included with ephemeral `tmpfs` storage (no persistent volume). **The project's `tests/` scripts are AI's preferred interface** — prefer `tests/run_tests.sh` / `tests/docker.sh` over invoking this file directly. Direct invocation (copy to temp dir, run from there) is only a fallback when no `tests/` script exists yet.
+
+```yaml
+name: ${TEST_RUN_NAME:?set by the test script}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:devel
+    container_name: ${TEST_RUN_NAME:?}-app
+    hostname: {project_name}
+    restart: "no"
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      DEBUG: true
+      MODE: development
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://{project_name}-cache:6379
+    volumes:
+      # CRITICAL: ./volumes/ must resolve to $TEMP_DIR/volumes/, NOT project directory
+      # This file MUST be copied to a temp directory before running (unless invoked via tests/ scripts)
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      # host port is chosen at run time by the test script (a free port in 64xxx exported as TEST_HOST_PORT), never a fixed number
+      - "172.17.0.1:${TEST_HOST_PORT}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/{project_name}", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      {project_name}-cache:
+        condition: service_healthy
+    networks:
+      - {project_name}
+
+  {project_name}-cache:
+    image: valkey/valkey:alpine
+    container_name: ${TEST_RUN_NAME:?}-cache
+    restart: "no"
+    logging: *default-logging
+    tmpfs:
+      # ephemeral — always clean state
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    driver: bridge
+    # per-run name, removed by docker compose down
+    name: ${TEST_RUN_NAME:?}
+```
+
+**AI/Automated Testing Workflow — prefer `tests/` scripts:**
+```bash
+# Preferred: use the project's tests/ scripts
+tests/run_tests.sh
+# or
+tests/docker.sh
+```
+
+**Fallback (only when no `tests/` script exists yet):**
+```bash
+mkdir -p "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs"
+TEMP_DIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{internal_name}-XXXXXX")
+mkdir -p "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+cp docker/docker-compose.test.yml "$TEMP_DIR/docker-compose.yml"
+export TEST_RUN_NAME="{project_name}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+cd "$TEMP_DIR" && docker compose up --abort-on-container-exit
+# Cleanup after tests: this run's containers, network and volumes only
+docker compose down -v --remove-orphans
+rm -rf "$TEMP_DIR"
+```
+
+### Docker Compose with Database Example
+
+**Location:** `docker/docker-compose.yml`
+
+```yaml
+# nginx proxy address - http://172.17.0.1:64580
+
+name: {project_name}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  {project_name}:
+    image: {PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest
+    container_name: {project_name}-app
+    hostname: {project_name}
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    depends_on:
+      {project_name}-db:
+        condition: service_healthy
+    environment:
+      # Tor enabled by default (tor.enabled true, tor binary installed in image); NO MODE/DEBUG in production
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      # DOMAIN (optional - containers behind reverse proxy auto-detect from headers)
+      # Only set if NOT behind reverse proxy, comma-separated list supported
+      # DOMAIN: myapp.com,www.myapp.com,api.myapp.com
+      # Init-only: seed the database connection on the first run (DB_PASSWORD is the same secret as the db service's)
+      DB_TYPE: postgres
+      DB_HOST: {project_name}-db
+      DB_PORT: 5432
+      DB_NAME: {project_name}
+      DB_USER: {project_name}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD to a random secret, e.g. openssl rand -hex 24}
+    ports:
+      # Production: bound to Docker bridge only (reverse proxy handles external)
+      - "172.17.0.1:{port}:80"
+    volumes:
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
+    networks:
+      - {project_name}
+
+  {project_name}-db:
+    image: postgres:alpine
+    container_name: {project_name}-db
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: {project_name}
+      POSTGRES_USER: {project_name}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD to a random secret, e.g. openssl rand -hex 24}
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - ./volumes/data/db/postgres/{project_name}:/var/lib/postgresql/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {project_name} -d {project_name}"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - {project_name}
+
+networks:
+  {project_name}:
+    name: {project_name}
+    external: false
+```
+
+**Run:** Use temp directory workflow (see "Running Docker Compose" section above).
+
+## Container Configuration
+
+| Setting | Value |
+|---------|-------|
+| Internal port | **80** (always) |
+| Config dir | `/config/{project_name}/` (binary's {config_dir}) |
+| Security dir | `/data/{project_name}/security/` |
+| Tor config dir | `/config/{project_name}/tor/` (binary owns Tor) |
+| Data dir | `/data/{project_name}/` (binary's {data_dir}) |
+| Tor data dir | `/data/{project_name}/tor/` (binary owns Tor) |
+| Database dir | `/data/db/{dbtype}/` (postgres, valkey, sqlite) |
+| Log dir | `/data/log/{project_name}/` |
+| Backup dir | `/data/backups/{project_name}/` |
+| Binary | `/usr/local/bin/{project_name}` |
+| HEALTHCHECK | `{binary} --status` |
+
+**Path Mapping (Container vs Local):**
+
+| Container Path | Local Path | Purpose |
+|----------------|-----------|---------|
+| `/config` | `./volumes/config` | Configuration root (organized by component) |
+| `/data` | `./volumes/data` | Data root (organized by component) |
+| `/config/{project_name}/` | `./volumes/config/{project_name}/` | Binary's config |
+| `/data/{project_name}/` | `./volumes/data/{project_name}/` | Binary's data |
+| `/data/db/` | `./volumes/data/db/` | Database data |
+| `/data/log/` | `./volumes/data/log/` | Log files |
+
+## Tor in Container
+
+**Tor is included in the container image and enabled by default (`tor.enabled` defaults to `true`; no configuration needed).**
+
+| Behavior | Description |
+|----------|-------------|
+| Auto-detection | Tor starts automatically if `tor` binary is installed |
+| Enabled by default | Docker image includes `tor` and `tor.enabled` defaults to `true`, so Tor runs in containers |
+| Config location | Torrc in `/config/{project_name}/tor/torrc` |
+| Data persistence | Tor keys in `/data/{project_name}/tor/site/` (survives restart) |
+| .onion address | Persists across container restarts via volume mount |
+| Binary owns Tor | Tor dirs under `{project_name}/`, not separate service |
+
+## Container Detection
+
+**Container detection uses multiple methods (see PART 8 for full detection logic):**
+- File checks: `/.dockerenv`, `/run/.containerenv`, `/dev/lxc`
+- Environment: `container`, `KUBERNETES_SERVICE_HOST`
+- Init systems: `tini`, `dumb-init`, `s6-svscan`, `runsv`, `runsvdir`, `catatonit`
+- cgroup: `/proc/1/cgroup` contains `docker`, `kubepods`, `lxc`
+
+| When in Container | Behavior |
+|-------------------|----------|
+| Show setup token | On first run - one-time setup token shown once on an interactive operator TTY via stdout; the plaintext is never logged or written to a file (only its SHA-256 hash is stored) for `/server/{admin_path}` access |
+| Defaults | Use container-appropriate defaults |
+| Logging | Log to stdout/stderr (captured by container runtime) |
+| Tor | Application manages Tor process internally |
+
+## Image Tags
+
+### Release Tags (Production)
+
+| Tag | Description | Example |
+|-----|-------------|---------|
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:latest` | Latest stable release | `ghcr.io/myorg/myapp:latest` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{version}` | Specific version | `ghcr.io/myorg/myapp:1.2.3` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{yymm}` | Year/month tag | `ghcr.io/myorg/myapp:2512` |
+| `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}:{commit_id}` | Git commit (7 char) | `ghcr.io/myorg/myapp:abc1234` |
+
+### Development Tags (Local)
+
+| Tag | Description | Example |
+|-----|-------------|---------|
+| `{project_name}:dev` | Local development build | `myapp:dev` |
+| `{project_name}:test` | Local test build | `myapp:test` |
+
+### Registry
+
+| Environment | Registry |
+|-------------|----------|
+| Release | Platform container registry (ghcr.io, registry.gitlab.com, etc.) |
+| Local development (`:dev`, `:test`) | Local Docker daemon only |
+| Rolling devel image (`:devel`) | Platform container registry; published by the `build-devel` job on eligible code-changing pushes to `main` and on the daily schedule; documentation-only pushes are skipped |
+
+### Tag Rules
+
+1. **Release builds** MUST push to `{PLATFORM_CONTAINER_REGISTRY}/{project_org}/{internal_name}`
+2. **Local development builds** (`:dev`, `:test`) MUST use local-only tags (no registry prefix); the rolling `:devel` image is the one development tag that is pushed, by CI only
+3. **NEVER push `:dev` or `:test` tags to production registry**
+4. All release images built for `linux/amd64` AND `linux/arm64`
+
+---
+
 
 # PART 28: CI/CD WORKFLOWS
 
-## Provider Layout
+**Toolchain steps.** Every job that runs a `blood` command first runs `sh scripts/gen.sh && blood pkg fetch`. `scripts/sbom.sh {output}` is POSIX `sh` and writes the CycloneDX SBOM from `package.lock` (one component per locked package with its source, revision and license); it runs in the toolchain container.
 
-Provide the project's workflows for the provider hosting the repository. Use
-`.github/workflows/` for GitHub, `.gitea/workflows/` for Gitea,
-`.forgejo/workflows/` for Forgejo, `.gitlab-ci.yml` for GitLab, or `Jenkinsfile`
-for Jenkins. Keep provider configuration native and use the provider's standard
-release and artifact mechanisms.
+**Release inputs.** Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack"). `blood pkg lock --offline` validates the pinned package graph; it is not a vulnerability or license scanner. Never claim an artifact, SBOM or attestation that was not produced.
 
-## Build Inputs
+**No `vuln-scan` job:** no dependency vulnerability scanner for Blood packages was found (researched 2026-12; check again first). Add the job, with this name, when one exists; until then advisories are reviewed by hand against `package.lock`, and `image-scan` covers the image.
 
-No flag that injects values at build time was found (researched 2026-12; check again first). Before `blood build`, the Makefile and CI generate `src/gen/build_info.blood` with the constants `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE`, resolved by the version rules of this specification, and `AppReset` and `AppResetCutoff` from `SPEC.md`. Nothing under `src/gen/` is committed.
+**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 26 → "Build Matrix").
 
-Release binaries are static: build `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with `--release --target`, and check that each artifact has no dynamic dependency. macOS and Windows artifacts are built when the project declares them and can test them. Windows support was experimental and no FreeBSD target was listed when researched (2026-12): read the current target guide and add every target it supports that the project declares.
+**Every project ships CI/CD workflow files for ALL five providers (GitHub, GitLab, Gitea, Forgejo, Jenkins); the provider that hosts the repository is the one that runs them.** The one exception is `.github/workflows/docs.yml` (GitHub Pages deploy, PART 30), which has no twin on the other providers because GitHub Pages exists only on GitHub.
 
-The SBOM is generated from `package.lock`, which pins every package: one component per locked package with its source, revision and license.
+## CI/CD vs Local Development (IMPORTANT)
 
-No code-coverage tool was found (researched 2026-12; check again before each release of the project). The 60% coverage gate applies as soon as one exists; until then every rule and every error path has a test, and `blood test` passing is the gate.
+**CI/CD workflows are DIFFERENT from local development. Do NOT mix them.**
 
-## Blood Build Jobs
+| Aspect | Local Development | CI/CD Workflows |
+|--------|-------------------|-----------------|
+| **Blood installation** | Docker `casjaysdev/blood:latest` | Docker `casjaysdev/blood:latest` |
+| **Caching** | Host cache dirs (`BLOOD_CACHE`) bind-mounted | The same canonical paths INSIDE the job container (no host path is mounted by the template); a provider-native cache MAY persist exactly those paths (a cold cache only costs time); Jenkins bind-mounts the canonical host root like local development |
+| **Build command** | `make build`, `make release` | Direct `blood build` with explicit flags inside the `casjaysdev/blood:latest` job container |
+| **Testing** | Docker/Incus containers | `casjaysdev/blood:latest` job container (Jenkins: `docker run` on its agent) |
+| **Makefile** | ALWAYS use Makefile targets | NEVER use Makefile (explicit commands) |
 
-Build, lint, test, and release jobs run in `casjaysdev/blood:latest`. Do not
-install Rust or use a Rust setup action. The project pins its Blood compiler in
-`package.blood` or `workspace.blood` and pins dependencies in `package.lock`.
+**CI/CD workflows MUST:**
+- Use explicit `blood build` commands with all flags visible
+- Never use a host path for caches other than the canonical project-scoped root `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}` (bind-mounted into the containers the build starts itself, which is local development and Jenkins; in a provider job container the same paths exist inside the container and are not host mounts; no checkout, home-directory or provider-specific tree); a provider-native cache (`actions/cache` on GitHub, Gitea and Forgejo, `cache:` on GitLab) is optional, and no template workflow is required to define one
+- Set VERSION, COMMIT_ID, BUILD_EPOCH explicitly in every workflow that builds an artifact or an image (release, beta, devel, docker); the `ci.yml` compile gate builds nothing that ships and needs none of them (BUILD_DATE is derived from BUILD_EPOCH for Docker OCI labels only — it is not an ldflag). An image-scan build ships nothing: it needs none of them and builds with `--pull --no-cache`, so it scans current packages.
+- Read `OFFICIAL_SITE` the same way in every provider: the first line of `site.txt` wins, otherwise the provider's secret or variable, otherwise empty. A non-empty value must be a one-line `http://` or `https://` URL made only of URL characters, checked BEFORE it reaches an env file, a `--build-arg` or `scripts/gen.sh`, and a failed check stops the job; the GitHub, Gitea, Forgejo, GitLab and Jenkins examples all carry these same checks
+- Build all platforms in matrix: the Release, Beta and Devel workflows build every target; the CI workflow's `build` job is a compile gate for the container's own platform
+- Auto-cancel older in-progress runs for the same ref on push workflows targeting `main`
 
-The required checks are:
+**CI/CD workflows MUST NOT:**
+- Do not store caches in home directories, bare `/tmp`, or secondary cache trees. Use the canonical paths in "Blood Package Caching" locally; CI may persist only those same paths using a provider-native cache service.
+- Use Makefile targets (commands must be explicit for visibility)
+- Require a runner-host Docker daemon or invoke `docker run` for the toolchain; CI jobs use the configured `casjaysdev/blood:latest` job container, which supplies Blood without installing it on the runner (Jenkins is the one exception: its labeled agents (`amd64`, `arm64`) must provide a Docker daemon, and the Jenkinsfile runs the toolchain with `docker run` exactly as the Makefile does)
+- Cross-cancel different release refs - only older runs for the exact same branch/tag ref may be auto-canceled
 
-1. `blood check`
-2. `blood lint`
-3. `blood test`
-4. `blood build <entry> --release --target <declared-target> -o <artifact-path>`
+| Provider | CI System | Config Location | Self-Hosted |
+|----------|-----------|-----------------|-------------|
+| GitHub | GitHub Actions | `.github/workflows/*.yml` | No (github.com only) |
+| Gitea | Gitea Actions | `.gitea/workflows/*.yml` | Yes |
+| Forgejo | Forgejo Actions | `.forgejo/workflows/*.yml` | Yes (self-hosted only) |
+| GitLab | GitLab CI | `.gitlab-ci.yml` | Yes |
+| Jenkins | Jenkins pipeline | `Jenkinsfile` | Yes (self-hosted only) |
 
-Build each declared release target separately and publish only artifacts that
-were built and smoke-tested. Use documented Blood target names and explicit `-o`
-paths. Keep build output in the CI workspace or project-scoped temp directory;
-never commit it.
+**Note:** Forgejo is a fork of Gitea - Forgejo Actions are compatible with Gitea Actions. Use `.forgejo/workflows/` for Forgejo or `.gitea/workflows/` (both work).
 
-## Security and Dependency Checks
+# GITHUB ACTIONS
 
-Run provider-native secret scanning, workflow policy checks, and container
-image scanning when the project ships a container image. `blood pkg lock
---offline` validates the pinned package graph; it is not a dependency
-vulnerability or license scanner. Do not add Cargo Audit, Cargo Deny, Tarpaulin,
-`Rust cargo-llvm-cov tool`, Cargo SBOM tooling, Rust target setup, or invented Blood
-commands. Add a separately verified external scanner only when the project
-explicitly documents and provides it in its CI environment.
+**GitHub Actions only works with github.com (no self-hosted option).**
 
-Releases use `tls.awslc` and `crypto.awslc`; unaudited packages are for tests only ("Blood Package Stack").
+## Workflow Files (GitHub Actions)
 
-## Releases
+**Container-job user rule:** every `container:` job MUST set `options: "--user 0:0"`. The runner (and actions/checkout's post-job cleanup) execs into the job container — e.g. `cat /etc/*release` for OS diagnostics — as a user the image's `/etc/passwd` may not define, which fails or flakes the job after all real work already passed, wasting the entire run. Numeric `0:0` needs no `/etc/passwd` lookup at all, so it is immune regardless of the image's user table.
 
-A release workflow validates the tag, runs the Blood checks, builds every
-project-declared target in `casjaysdev/blood:latest`, and publishes the exact
-outputs with checksums. Generate an SBOM or artifact attestation only with a
-verified external tool or provider feature; never claim an artifact that was
-not produced. After a push, inspect the provider's actual CI run and resolve
-failures before reporting completion.
+| File | Trigger | Purpose |
+|------|---------|---------|
+| `ci.yml` | Code push, PR to default branch; markdown-only/documentation-only branch events are filtered; security jobs also run on weekly cron | Build + test + lint + secret scanning + image scanning + workflow-policy |
+| `release.yml` | Tag push (a stable tag, with or without a leading `v` or `V`) | Production releases |
+| `beta.yml` | Push of a `*-beta` tag | Beta releases |
+| `devel.yml` | Daily at 3am UTC + eligible code-changing push to main (documentation-only pushes filtered) | Devel builds |
+| `docker.yml` | Eligible code-changing push to `main`, version tags, `*-beta` tags and daily at 4am UTC | Standard Docker image (`build-standard` job) + development image (`build-devel` job, `:devel`) |
+| `docker-aio.yml` | Eligible code-changing push to `main` (documentation-only pushes filtered), version tags and `*-beta` tags | All-in-one Docker image (`-aio` tags) — the only image type with its own dedicated workflow file |
+| `docs.yml` | Push to `main` that changes `docs/**`, `mkdocs.yml` or the workflow itself, and `workflow_dispatch` (GitHub only) | MkDocs build; GitHub Pages deploy while the repository variable `DOCS_PAGES` is `true` (PART 30) |
+| `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
+**Branch push auto-cancel policy:** Any workflow triggered by pushes to `main` MUST use workflow concurrency to cancel older in-progress runs for the same ref. This applies to branch-based CI (for example `devel.yml`, `docker.yml`, and any project-specific branch-push workflow; `release.yml` and `beta.yml` run on tags and follow the tag policy below, not this one).
+
+**Tag release auto-cancel policy:** Tag-only release workflows like `release.yml` and `beta.yml` MUST also use workflow concurrency, but only per exact tag ref. A newer run for `refs/tags/v1.2.3` should cancel the older `refs/tags/v1.2.3` run. A run for `v1.2.4` must NOT cancel `v1.2.3`.
+
+**Pull requests and merges:** a pull request (from a fork or a bot branch, the only kind there is) with code or non-documentation changes runs `ci.yml` only (build, test, lint, coverage, secret scan, workflow policy); markdown-only/documentation-only PRs are filtered and start no workflow — it never publishes an image or a release, and a fork PR receives no secrets. Merging into `main` is simply a push to that branch, so code-changing merges trigger `ci.yml`, `devel.yml` (the rolling `devel` release) and `docker.yml` (the `{commit_id}` image and the `:devel` image). A beta is a pushed `-beta` tag (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`, created by the maintainer), a stable release is a pushed `MAJOR.MINOR.PATCH` tag with or without a leading `v` or `V`, and neither is ever a merge. A PR and its target branch have different refs, so their concurrency groups never cancel each other.
+
+**Markdown-only changes start no branch workflow.** The branch triggers of `ci.yml`, `devel.yml`, `docker.yml` and `docker-aio.yml` carry `paths-ignore` for `**.md`, `docs/**` and `.claude/**`; therefore markdown-only/documentation-only pushes and pull requests skip the entire workflow, including build, test, workflow-policy and secret-scan jobs. Tag pushes, `workflow_dispatch` and scheduled runs are not filtered, so the weekly full-history secret scan remains the backstop; a commit that also changes code still runs CI. GitLab CI and Jenkins have no negated path filter, so on a project hosted there markdown-only commit messages end with `[skip ci]` (GitLab honors it natively, Jenkins through the SCM Skip plugin). A project hosted on GitHub, Gitea or Forgejo does NOT add `[skip ci]`: its `paths-ignore` already skips the code workflows, and on GitHub the marker would also suppress `docs.yml`, so a commit that changes `docs/**` or `mkdocs.yml` would never run the docs build gate. A project that syncs its spec from a template therefore adds no CI load. This only skips provider workflows; local test and lint gates remain mandatory for every task and commit, regardless of the files changed.
+
+## Build Info Variables
+
+All workflows MUST set these environment variables:
+
+```yaml
+# Set in "Set build info" step, NOT as static env:
+#   VERSION per channel: release = "${GITHUB_REF_NAME#[vV]}", devel = "$(git rev-parse --short=7 HEAD)", beta = "${GITHUB_REF_NAME#[vV]}" (the -beta tag without a leading v or V is the version) (never release.txt)
+#   echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+#   BUILD_EPOCH=$(date -u +%s); echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+#   echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+# Then use in build step:
+#   sh scripts/gen.sh   (writes src/gen/ from these variables)
+```
+
+## CI Workflow (GitHub Actions)
+
+**File:** `.github/workflows/ci.yml`
+
+Runs on push and pull requests; security jobs (`secret-scan`, `workflow-policy`, `image-scan`) also run on the weekly schedule. Every job except `secret-scan`, `image-scan` and the scheduled database-compatibility job runs inside `container: image: casjaysdev/blood:latest` — never installs tools inline. No `ensure-build-image` gate, no `build-toolchain.yml`.
+
+**Host-runner jobs:** `secret-scan` and `image-scan` run directly on the host runner (`runs-on: ubuntu-26.04`, NO `container:`): the docker-based truffleHog action and the image build need the host Docker daemon, which a job inside the toolchain container does not have. They install no tool inline either (pinned actions only). `image-scan` has no `needs`: it builds its own image, so the weekly schedule, where `build` is skipped, still runs it.
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  pull_request:
+    branches: [main]
+    # Markdown-only and documentation-only pull requests never build
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
+
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood test
+
+  build:
+    if: github.event_name != 'schedule'
+    needs: [lint, test]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood build "{internal_name}.main" --release -o "$(mktemp -d)/{project_name}"
+
+  # Additional container jobs follow the pattern above: workflow-policy.
+  # image-scan is the other host-runner job (no container:, no needs)
+  secret-scan:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Pick the scan scope
+        id: scope
+        env:
+          CONTEXT_EVENT_AFTER: ${{ github.event.after }}
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          ZERO=0000000000000000000000000000000000000000
+          if [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            echo "base=${CONTEXT_PR_BASE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "head=${CONTEXT_PR_HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          elif [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "$ZERO" ]; then
+            echo "base=${CONTEXT_EVENT_BEFORE}" >> "$GITHUB_OUTPUT"
+            echo "head=${CONTEXT_EVENT_AFTER}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          else
+            echo "results=verified" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
+        with:
+          base: ${{ steps.scope.outputs.base }}
+          head: ${{ steps.scope.outputs.head }}
+          extra_args: --results=${{ steps.scope.outputs.results }} --exclude-paths=.github/trufflehog-exclude.txt
+```
+
+> **Note:** Security jobs (`secret-scan`, `workflow-policy`, `image-scan`) are defined within `ci.yml`. They run on eligible push/PR events and on the weekly schedule (`cron: '0 6 * * 1'`); markdown-only/documentation-only branch events are filtered before any job starts. Add `if: github.event_name != 'schedule'` to build/test/artifact jobs to skip non-security work on scheduled runs. Secret scanning is mandatory on every public repo via truffleHog (Apache-2.0). Use `github.event.before` / `github.event.after` for the scan range — never `default_branch`, which after a push resolves to the same commit as HEAD and silently skips the scan.
+
+### Secret Scan Job (truffleHog)
+
+**`secret-scan` in `ci.yml` is a host-runner job (no `container:`, no `needs`) that runs `trufflesecurity/trufflehog`, pinned by SHA like every action, with `fetch-depth: 0` so the whole history is available. What it scans, and what blocks, depends on the event:**
+
+| Event | Scope | Results that FAIL the job |
+|-------|-------|---------------------------|
+| Pull request | `base.sha` to `head.sha` | `verified` and `unknown` |
+| Push to an existing branch | `event.before` to `event.after` | `verified` and `unknown` |
+| New-branch push (`before` is all zeros), weekly schedule, manual run | The full history | `verified` only |
+
+| Rule | Detail |
+|------|--------|
+| **Flag** | `--results=verified,unknown` or `--results=verified`, always with `--exclude-paths=.github/trufflehog-exclude.txt`. The old `--only-verified` flag is not used. `unknown` means verification was attempted and could not complete; `unverified` (checked and found inactive) is reported and does not fail the job |
+| **Never `default_branch`** | `base` is never `repository.default_branch`: after a push it equals the pushed commit and truffleHog skips the scan ("BASE and HEAD commits are the same") |
+| **Documentation examples** | `AI.md`, `IDEA.md`, `README.md` and `docs/` never contain a credential-shaped string (the one identifier allowed to look random is the `owner_token` cookie-name suffix: 8 lowercase letters, PART 8). Connection strings use `{user}:{password}` placeholders; a flagged example is rewritten, not allowlisted, because a copied spec file is read-only in the projects that receive it |
+| **Excluded paths** | `.github/trufflehog-exclude.txt` (the same path on every provider), passed as `--exclude-paths=.github/trufflehog-exclude.txt`. One regex per line; truffleHog skips blank lines and lines that start with `#`. It lists ONLY files that are not production code: `^package\.lock$` (dependency hashes), `(^|/)testdata/` (test fixtures) and `^AI\.md$` (the read-only copy of this specification, which carries example values; the template repository scans the original itself) and `(^|/)\.env\.(example|sample)$` (placeholder values by design). Source, test code, docs, configuration and the exclude file itself are never listed. Adding a path needs a reason in the commit message. Everything else is handled by the placeholder rule or the allowlist below |
+| **Test fixtures** | Fixtures live ONLY in `testdata/` (the one directory the exclude file lists). Their values are obviously fake (`EXAMPLE`, `xxxx`, `{placeholder}`) and never a real credential, because that directory is not scanned. A test that needs a credential-shaped string builds it at run time in the test code, which IS scanned |
+| **Allowlist** | Only a reviewed true false positive. In project code or a test fixture: truffleHog's inline `trufflehog:ignore` comment on that line. In content that cannot carry a comment without changing it (a binary such as an embedded SQLite database, generated output, imported upstream text, vendored files): its exact path in `.github/trufflehog-exclude.txt` (truffleHog `--exclude-paths`), one path or anchored regex per line with a `#` comment above naming the source and why it is safe; the generator's or importer's own inputs stay scanned. Hand-written project source is never path-excluded, and no root config file exists for this |
+| **Other providers** | GitLab and Jenkins run the same contract in Docker: `trufflehog git file://. --since-commit HEAD~1 --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail` for a range, `trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail` for the full history. A GitLab merge-request pipeline is a range scan from `$CI_MERGE_REQUEST_DIFF_BASE_SHA` (`--since-commit`, `verified,unknown`), because GitLab sets `CI_COMMIT_BEFORE_SHA` to all zeros in every merge-request pipeline; only scheduled and new-branch pipelines fall back to the full-history scan |
+
+## Release Workflow — Stable (GitHub Actions)
+
+**File:** `.github/workflows/release.yml`
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '!*-beta'
+  workflow_dispatch: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${GITHUB_REF_NAME#[vV]}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      # create GitHub release + upload assets, plus tag ownership (Ensure release tag)
+      contents: write
+      # OIDC token for artifact attestation
+      id-token: write
+      # GitHub artifact attestations (SBOM, provenance)
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # required: full history needed to inspect and push tags
+          fetch-depth: 0
+
+      - name: Ensure release tag
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          ref="${CONTEXT_REF}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml)."
+            exit 1
+          fi
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
+            exit 1
+          fi
+          # the tag that triggered this run exists already and is never deleted or moved: verify that it points at the checked-out commit
+          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Tag '$tag' does not point at the checked-out commit."
+            exit 1
+          fi
+          echo "Tag '$tag' verified at $(git rev-parse HEAD)"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          # VERSION for version.txt (strip v if present)
+          echo "VERSION=${TAG#[vV]}" >> $GITHUB_ENV
+          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a beta tag is kept as written
+          echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: binaries/${{ env.PROJECT_NAME }}-*
+
+      - name: Generate breaking-changes callout
+        run: |
+          # GitHub generates the change set; this adds the explicit breaking-changes section in front of it (BREAKING CHANGE in a commit message, otherwise "None")
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ env.RELEASE_TAG }}"
+          BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+          { echo "## Breaking changes"; echo "${BREAKING:-None.}"; echo; } > release-notes.md
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: binaries/*
+          body_path: release-notes.md
+          generate_release_notes: true
+          make_latest: true
+```
+
+## Beta Workflow (GitHub Actions)
+
+**File:** `.github/workflows/beta.yml`
+
+```yaml
+name: Beta Release
+
+on:
+  push:
+    # A beta is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
+    tags:
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: v
+        run: |
+          # The pushed -beta tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::beta.yml runs for an existing *-beta tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-beta$ ]]; then echo "::error::a beta tag is YYYYMMDDHHMMSS-beta, or MAJOR.MINOR.PATCH-beta with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-beta}"
+          VERSION="${BASE#[vV]}-beta"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # The release tag is the beta tag as pushed (the update channel matches the -beta suffix); the version is the tag without a leading v or V
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-26.04
+    permissions:
+      # create GitHub release + upload assets
+      contents: write
+      # OIDC token for artifact attestation
+      id-token: write
+      # GitHub artifact attestations (SBOM, provenance)
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: binaries/${{ env.PROJECT_NAME }}-*
+
+      - name: Generate breaking-changes callout
+        run: |
+          # GitHub generates the change set; this adds the explicit breaking-changes section in front of it (BREAKING CHANGE in a commit message, otherwise "None")
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-beta' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+          { echo "## Breaking changes"; echo "${BREAKING:-None.}"; echo; } > release-notes.md
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          files: binaries/*
+          prerelease: true
+          body_path: release-notes.md
+          generate_release_notes: true
+```
+
+## Devel Workflow (GitHub Actions)
+
+**File:** `.github/workflows/devel.yml`
+
+```yaml
+name: Devel Build
+
+on:
+  schedule:
+    # 3am UTC daily
+    - cron: '0 3 * * *'
+  push:
+    branches:
+      - main
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  workflow_dispatch:
+
+concurrency:
+  group: devel-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: v
+        run: |
+          # Devel identity is the commit, not a timestamp - the devel
+          # release is a single rolling release, not a versioned tag
+          VERSION="$(git rev-parse --short=7 HEAD)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-26.04
+    permissions:
+      # create GitHub release + upload assets
+      contents: write
+      # OIDC token for artifact attestation
+      id-token: write
+      # GitHub artifact attestations (SBOM, provenance)
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: binaries/${{ env.PROJECT_NAME }}-*
+
+      - name: Delete previous devel release
+        run: |
+          gh release delete devel --yes 2>/dev/null || true
+          git push origin :refs/tags/devel 2>/dev/null || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: devel
+          name: "Devel Build ${{ env.VERSION }}"
+          files: binaries/*
+          prerelease: true
+          body: "Devel build: ${{ env.VERSION }}"
+```
+
+## Docker Workflow (GitHub Actions)
+
+### Image Types
+
+| Image | Dockerfile | Tag Suffix | Base | Contents |
+|-------|------------|------------|------|----------|
+| **Standard** | `docker/Dockerfile` | (none) | alpine | App only |
+| **All-in-One** | `docker/Dockerfile.aio` | `-aio` | debian | App + PostgreSQL + Valkey + Tor |
+| **Development** | `docker/Dockerfile.dev` | n/a | alpine | App binary + debug tooling, dedicated `:devel` tag |
+
+**Development image base:** `docker/Dockerfile.dev` builds the current source into a self-contained development image using the same upstream runtime base as `docker/Dockerfile` (for example, `alpine:latest`) and adds development tooling. It MUST NOT use this project’s `:latest`, `{commit_id}`, or other registry tag as its `FROM` image. The `:latest` project tag is published only by a version-tag release, so a scheduled devel build cannot depend on it; the devel job remains independently buildable and does not need to publish a standard image or tag first.
+
+### Triggers and Tags
+
+| Trigger | Standard Tags | All-in-One Tags |
+|---------|---------------|-----------------|
+| **Eligible code-changing push to main** | `{commit_id}` | `{commit_id}-aio` |
+| Push of a `*-beta` tag | `beta`, `{commit_id}` | `beta-aio`, `{commit_id}-aio` |
+| Version tag (a stable tag, with or without a leading `v` or `V`) | `{version}`, `latest`, `{yymm}` | `{version}-aio`, `latest-aio`, `{yymm}-aio` |
+
+**Notes:**
+- `{commit_id}` = short SHA (7 characters) from `git rev-parse --short=7 HEAD`
+- `{yymm}` = year/month (e.g., `2512`)
+- Built for `linux/amd64` and `linux/arm64` using `docker buildx`
+- Registry: `ghcr.io`
+- Standard uses `latest`, All-in-One uses `latest-aio`
+- `:devel` (Standard only — no `Dockerfile.dev.aio` variant is defined, so there is no `:devel-aio` tag) is built by the `build-devel` job inside this same `docker.yml` workflow, from `docker/Dockerfile.dev`, on a daily schedule (`0 4 * * *`) and on eligible code-changing pushes to `main` — see the YAML below
+- All-in-One (`-aio` tags) is built by its own dedicated workflow, `docker-aio.yml` — it is the only image type that gets a separate workflow file, since it is a materially different image (debian base, extra services), not just a different build mode; see "Docker AIO Workflow" below
+
+**File:** `.github/workflows/docker.yml`
+
+```yaml
+name: Docker Build
+
+on:
+  push:
+    # main only: branches are local and temporary, never pushed
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '*-beta'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+  REGISTRY: ghcr.io
+
+jobs:
+  build-standard:
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'schedule'
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=true" >> $GITHUB_ENV
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+            BETA_TAG="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          else
+            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          fi
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Determine tags (standard)
+        id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
+
+          if [[ "${{ env.IS_TAG }}" == "true" ]]; then
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
+          else
+            if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
+            fi
+          fi
+
+          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+
+      - name: Build and push (standard)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - standard image (alpine)
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - standard image (alpine)
+            manifest:org.opencontainers.image.version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+
+  build-devel:
+    runs-on: ubuntu-26.04
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Build and push (devel)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.dev
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel
+          build-args: |
+            VERSION=${{ env.COMMIT_ID }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}-devel
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
+            org.opencontainers.image.version=${{ env.COMMIT_ID }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}-devel
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
+            manifest:org.opencontainers.image.version=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+```
+
+**Image Tag Summary (Standard):**
+
+| Use Case | Image Tag |
+|----------|-----------|
+| Latest stable | `{name}:latest` |
+| Specific version | `{name}:1.2.3` |
+| Development | `{name}:devel` (built by the `build-devel` job above) |
+| Beta | `{name}:beta` |
+| Commit | `{name}:abc1234` |
+
+### Docker AIO Workflow (GitHub Actions)
+
+The All-in-One image is the only image type built by its own dedicated workflow file — it is a materially different image (debian base, bundled PostgreSQL/Valkey/Tor), not just a different build mode, so it does not share `docker.yml`. There is no `Dockerfile.dev.aio`, so this workflow has no devel job and no `:devel-aio` tag.
+
+**File:** `.github/workflows/docker-aio.yml`
+
+```yaml
+name: Docker AIO Build
+
+on:
+  push:
+    # main only: branches are local and temporary, never pushed
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-aio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+  REGISTRY: ghcr.io
+
+jobs:
+  build-aio:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=true" >> $GITHUB_ENV
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+            BETA_TAG="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          else
+            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          fi
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Determine tags (all-in-one)
+        id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          # AIO uses same repo with -aio tag suffix: {repo}:{tag}-aio
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          TAGS="${IMAGE}:${{ env.COMMIT_ID }}-aio"
+
+          if [[ "${{ env.IS_TAG }}" == "true" ]]; then
+            TAGS="$TAGS,${IMAGE}:${{ env.VERSION }}-aio"
+            TAGS="$TAGS,${IMAGE}:latest-aio"
+            TAGS="$TAGS,${IMAGE}:${{ env.YYMM }}-aio"
+          else
+            if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${IMAGE}:beta-aio"
+            fi
+          fi
+
+          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+
+      - name: Build and push (all-in-one)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.aio
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}-aio
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - all-in-one (debian + postgresql + valkey + tor)
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}-aio
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - all-in-one (debian + postgresql + valkey + tor)
+            manifest:org.opencontainers.image.version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/tree/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+```
+
+**Image Tag Summary (All-in-One):**
+
+| Use Case | Image Tag |
+|----------|-----------|
+| Latest stable | `{name}:latest-aio` |
+| Specific version | `{name}:1.2.3-aio` |
+| Beta | `{name}:beta-aio` |
+| Commit | `{name}:abc1234-aio` |
+
+---
+
+# GITEA / FORGEJO ACTIONS
+
+**For projects hosted on Gitea or Forgejo (cloud or self-hosted), use these equivalent workflows.**
+
+Forgejo is a community fork of Gitea - workflows are fully compatible between them.
+
+| Platform | Directory | Variables | Self-Hosted |
+|----------|-----------|-----------|-------------|
+| Gitea | `.gitea/workflows/` | `GITHUB_*`, `${{ github.* }}` | Yes (gitea.com + self-hosted) |
+| Forgejo | `.forgejo/workflows/` | `GITHUB_*`, `${{ github.* }}` | Yes (self-hosted only) |
+
+**Compatibility:** Forgejo also reads `.gitea/workflows/`. Workflows use only the `github.*` context and `GITHUB_*` variables, the one set every runner provides: Forgejo has no `gitea` context (a workflow that names it is rejected as a whole) and no `GITEA_*` variables, Gitea has no `forge` or `forgejo` context, and `act` knows only `github`.
+
+Key differences from GitHub Actions:
+- Directory: `.gitea/workflows/` or `.forgejo/workflows/`
+- Use `gitea.com/actions/*` actions or compatible GitHub Actions
+- Registry: Auto-detected from server URL (works with self-hosted)
+- Some GitHub-specific variables have Gitea/Forgejo equivalents (see mapping table below)
+
+## Self-Hosted Configuration (Gitea/Forgejo Actions)
+
+**Gitea:**
+
+| Setting | Value |
+|---------|-------|
+| Gitea version | 1.22+ with act_runner 0.2.12+ (Actions support) |
+| Enable Actions | Site Administration → Actions → Enable Actions |
+| Runner | Register runner via `act_runner` |
+| Container Registry | Enable in Site Administration → Packages |
+| Token | User Settings → Applications → Generate Access Token |
+
+**Forgejo:**
+
+| Setting | Value |
+|---------|-------|
+| Forgejo version | 1.21+ (Actions support) |
+| Enable Actions | Site Administration → Actions → Enable Actions |
+| Runner | Register runner via `forgejo-runner` (or `act_runner`) |
+| Container Registry | Enable in Site Administration → Packages |
+| Token | User Settings → Applications → Generate Access Token |
+
+For self-hosted runners, change `runs-on: ubuntu-26.04` to your runner label.
+
+## Workflow Files (Gitea/Forgejo Actions)
+
+| File | Trigger | Purpose |
+|------|---------|---------|
+| `ci.yml` | Code pushes and pull requests; markdown-only/documentation-only branch events are filtered; weekly schedule for security jobs | Build, test, lint, security jobs |
+| `release.yml` | Tag push (a stable tag, with or without a leading `v` or `V`) | Production releases |
+| `beta.yml` | Push of a `*-beta` tag | Beta releases |
+| `devel.yml` | Daily at 3am UTC + eligible code-changing push to main (documentation-only pushes filtered) | Devel builds |
+| `docker.yml` | Eligible code-changing push to `main`, version tags, `*-beta` tags and daily at 4am UTC | Standard Docker image (`build-standard` job) + development image (`build-devel` job, `:devel`) |
+| `docker-aio.yml` | Eligible code-changing push to `main` (documentation-only pushes filtered), version tags and `*-beta` tags | All-in-one Docker image (`-aio` tags) — the only image type with its own dedicated workflow file |
+| `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
+
+## CI Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/ci.yml`
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  pull_request:
+    branches: [main]
+    # Markdown-only and documentation-only pull requests never build
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
+
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood test
+
+  build:
+    if: github.event_name != 'schedule'
+    needs: [lint, test]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sh scripts/gen.sh && blood pkg fetch
+      - run: blood build "{internal_name}.main" --release -o "$(mktemp -d)/{project_name}"
+
+  # Additional container jobs follow the pattern above: workflow-policy.
+  # image-scan is the other host-runner job (no container:, no needs)
+  secret-scan:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Pick the scan scope
+        id: scope
+        env:
+          CONTEXT_EVENT_AFTER: ${{ github.event.after }}
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          ZERO=0000000000000000000000000000000000000000
+          if [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            echo "base=${CONTEXT_PR_BASE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "head=${CONTEXT_PR_HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          elif [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "$ZERO" ]; then
+            echo "base=${CONTEXT_EVENT_BEFORE}" >> "$GITHUB_OUTPUT"
+            echo "head=${CONTEXT_EVENT_AFTER}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          else
+            echo "results=verified" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
+        with:
+          base: ${{ steps.scope.outputs.base }}
+          head: ${{ steps.scope.outputs.head }}
+          extra_args: --results=${{ steps.scope.outputs.results }} --exclude-paths=.github/trufflehog-exclude.txt
+```
+
+**Forgejo:** `.forgejo/workflows/ci.yml` has the same content, `github.*` and `GITHUB_*` names included (Variable Mapping below). The `secret-scan` and `image-scan` host-runner rule of the GitHub CI Workflow applies unchanged.
+
+## Release Workflow — Stable (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/release.yml`
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '!*-beta'
+  workflow_dispatch: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${GITHUB_REF_NAME#[vV]}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # required: full history needed to inspect and push tags
+          fetch-depth: 0
+
+      - name: Ensure release tag
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          ref="${CONTEXT_REF}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml)."
+            exit 1
+          fi
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid tag name."
+            exit 1
+          fi
+          # the tag that triggered this run exists already and is never deleted or moved: verify that it points at the checked-out commit
+          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Tag '$tag' does not point at the checked-out commit."
+            exit 1
+          fi
+          echo "Tag '$tag' verified at $(git rev-parse HEAD)"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          # VERSION for version.txt (strip v if present)
+          echo "VERSION=${TAG#[vV]}" >> $GITHUB_ENV
+          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a beta tag is kept as written
+          echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Generate release notes
+        run: |
+          # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ env.RELEASE_TAG }}"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: binaries/*
+          body_path: release-notes.md
+```
+
+## Beta Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/beta.yml`
+
+```yaml
+name: Beta Release
+
+on:
+  push:
+    # A beta is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
+    tags:
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: v
+        run: |
+          # The pushed -beta tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::beta.yml runs for an existing *-beta tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-beta$ ]]; then echo "::error::a beta tag is YYYYMMDDHHMMSS-beta, or MAJOR.MINOR.PATCH-beta with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-beta}"
+          VERSION="${BASE#[vV]}-beta"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # The release tag is the beta tag as pushed (the update channel matches the -beta suffix); the version is the tag without a leading v or V
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Generate release notes
+        run: |
+          # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-beta' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          files: binaries/*
+          body_path: release-notes.md
+          prerelease: true
+```
+
+## Devel Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/devel.yml`
+
+```yaml
+name: Devel Build
+
+on:
+  schedule:
+    # 3am UTC daily
+    - cron: '0 3 * * *'
+  push:
+    branches:
+      - main
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  workflow_dispatch:
+
+concurrency:
+  group: devel-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: v
+        run: |
+          # Devel identity is the commit, not a timestamp - the devel
+          # release is a single rolling release, not a versioned tag
+          VERSION="$(git rev-parse --short=7 HEAD)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/blood:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Generate sources and fetch packages
+        run: |
+          sh scripts/gen.sh
+          blood pkg fetch
+
+      - name: Build server
+        run: blood build "${{ env.INTERNAL_NAME }}.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Optional GUI client: a separate, dynamically linked artifact for Linux, macOS and Windows only, never BSD (PART 33 "GUI build separation")
+      - name: Build GUI client
+        if: hashFiles('src/client/gui/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.client.gui.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload GUI client artifact
+        if: hashFiles('src/client/gui/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-cli-gui-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # Agent build - only if src/agent/ directory exists
+      - name: Build Agent
+        if: hashFiles('src/agent/**') != ''
+        run: blood build "${{ env.INTERNAL_NAME }}.agent.main" --release --target "${{ matrix.target }}" -o ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      - name: Upload Agent artifact
+        if: hashFiles('src/agent/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.PROJECT_NAME }}-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+
+      # SBOM is release-level - generate once on the linux/amd64 leg (written by `scripts/sbom.sh` from `package.lock`)
+      - name: Generate SBOM
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: sh scripts/sbom.sh ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: ${{ env.PROJECT_NAME }}-sbom
+          path: ${{ env.PROJECT_NAME }}-sbom.cdx.json
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      - name: Generate checksums
+        run: |
+          cd binaries
+          FILES="$(ls)"
+          sha256sum $FILES > sha256.txt
+          sha512sum $FILES > sha512.txt
+
+      - name: Delete previous devel release
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          # Use Gitea API to delete previous devel release
+          curl -X DELETE \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/devel" || true
+          curl -X DELETE \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/tags/devel" || true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        with:
+          tag_name: devel
+          name: "Devel Build ${{ env.VERSION }}"
+          files: binaries/*
+          prerelease: true
+          body: "Devel build: ${{ env.VERSION }}"
+```
+
+## Docker Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/docker.yml`
+
+```yaml
+name: Docker Build
+
+on:
+  push:
+    # main only: branches are local and temporary, never pushed
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '*-beta'
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  build-standard:
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'schedule'
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Set registry from server URL
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          # Extract registry from Gitea server URL (works with self-hosted)
+          # Example: https://git.example.com -> git.example.com
+          SERVER_URL="${CONTEXT_SERVER_URL}"
+          REGISTRY="${SERVER_URL#https://}"
+          REGISTRY="${REGISTRY#http://}"
+          echo "REGISTRY=${REGISTRY}" >> $GITHUB_ENV
+          # Container registries require a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ vars.PKG_REGISTRY_USER || github.actor }}
+          password: ${{ secrets.PKG_REGISTRY_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+            # Strip 'v' prefix
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=true" >> $GITHUB_ENV
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+            BETA_TAG="${GITHUB_REF_NAME}"
+            echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          else
+            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          fi
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Determine tags (standard)
+        id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          # Use self-hosted registry URL
+          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
+
+          if [[ "${{ env.IS_TAG }}" == "true" ]]; then
+            # Release tag - version, latest, YYMM
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
+          else
+            # A *-beta tag also gets the beta image tag
+            if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
+            fi
+          fi
+
+          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+
+      - name: Build and push (standard)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - standard image (alpine)
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - standard image (alpine)
+            manifest:org.opencontainers.image.version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+
+  build-devel:
+    runs-on: ubuntu-26.04
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Set registry from server URL
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          SERVER_URL="${CONTEXT_SERVER_URL}"
+          REGISTRY="${SERVER_URL#https://}"
+          REGISTRY="${REGISTRY#http://}"
+          echo "REGISTRY=${REGISTRY}" >> $GITHUB_ENV
+          # Container registries require a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ vars.PKG_REGISTRY_USER || github.actor }}
+          password: ${{ secrets.PKG_REGISTRY_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Build and push (devel)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.dev
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel
+          build-args: |
+            VERSION=${{ env.COMMIT_ID }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}-devel
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
+            org.opencontainers.image.version=${{ env.COMMIT_ID }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}-devel
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - development image (alpine, debug mode)
+            manifest:org.opencontainers.image.version=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+```
+
+**Image Tag Summary (Standard):**
+
+| Use Case | Image Tag |
+|----------|-----------|
+| Latest stable | `{name}:latest` |
+| Specific version | `{name}:1.2.3` |
+| Development | `{name}:devel` (built by the `build-devel` job above) |
+| Beta | `{name}:beta` |
+| Commit | `{name}:abc1234` |
+
+### Docker AIO Workflow (Gitea/Forgejo Actions)
+
+Like GitHub Actions, the All-in-One image is the only image type built by its own dedicated workflow file. There is no `Dockerfile.dev.aio`, so this workflow has no devel job and no `:devel-aio` tag.
+
+**File:** `.gitea/workflows/docker-aio.yml`
+
+```yaml
+name: Docker AIO Build
+
+on:
+  push:
+    # main only: branches are local and temporary, never pushed
+    branches: [main]
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-aio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  build-aio:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Set registry from server URL
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          SERVER_URL="${CONTEXT_SERVER_URL}"
+          REGISTRY="${SERVER_URL#https://}"
+          REGISTRY="${REGISTRY#http://}"
+          echo "REGISTRY=${REGISTRY}" >> $GITHUB_ENV
+          # Container registries require a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ vars.PKG_REGISTRY_USER || github.actor }}
+          password: ${{ secrets.PKG_REGISTRY_TOKEN }}
+
+      - name: Set build info
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          # ghcr.io requires a lowercase image path
+          echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for the generator and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+          echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=true" >> $GITHUB_ENV
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+            BETA_TAG="${GITHUB_REF_NAME}"
+            echo "VERSION=${BETA_TAG#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          else
+            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
+          fi
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+
+      - name: Determine tags (all-in-one)
+        id: tags
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          # AIO uses same repo with -aio tag suffix: {repo}:{tag}-aio
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          TAGS="${IMAGE}:${{ env.COMMIT_ID }}-aio"
+
+          if [[ "${{ env.IS_TAG }}" == "true" ]]; then
+            TAGS="$TAGS,${IMAGE}:${{ env.VERSION }}-aio"
+            TAGS="$TAGS,${IMAGE}:latest-aio"
+            TAGS="$TAGS,${IMAGE}:${{ env.YYMM }}-aio"
+          else
+            if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${IMAGE}:beta-aio"
+            fi
+          fi
+
+          echo "tags=$TAGS" >> $GITHUB_OUTPUT
+
+      - name: Build and push (all-in-one)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.aio
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
+          labels: |
+            org.opencontainers.image.vendor={project_org}
+            org.opencontainers.image.authors={project_org}
+            org.opencontainers.image.title=${{ env.PROJECT_NAME }}-aio
+            org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            org.opencontainers.image.description=${{ env.PROJECT_NAME }} - all-in-one (debian + postgresql + valkey + tor)
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            org.opencontainers.image.licenses={distribution_license}
+            maintainer={maintainer_label}
+            org.opencontainers.image.schema-version=${{ env.VERSION }}
+            org.opencontainers.image.vcs-type=Git
+            com.github.containers.toolbox=false
+          annotations: |
+            manifest:org.opencontainers.image.vendor={project_org}
+            manifest:org.opencontainers.image.authors={project_org}
+            manifest:org.opencontainers.image.title=${{ env.PROJECT_NAME }}-aio
+            manifest:org.opencontainers.image.base.name=${{ env.PROJECT_NAME }}
+            manifest:org.opencontainers.image.description=${{ env.PROJECT_NAME }} - all-in-one (debian + postgresql + valkey + tor)
+            manifest:org.opencontainers.image.version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.created=${{ env.BUILD_DATE }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', github.server_url, github.repository) }}
+            manifest:org.opencontainers.image.licenses={distribution_license}
+            manifest:maintainer={maintainer_label}
+            manifest:org.opencontainers.image.schema-version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.vcs-type=Git
+            manifest:com.github.containers.toolbox=false
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+```
+
+**Image Tag Summary (All-in-One):**
+
+| Use Case | Image Tag |
+|----------|-----------|
+| Latest stable | `{name}:latest-aio` |
+| Specific version | `{name}:1.2.3-aio` |
+| Beta | `{name}:beta-aio` |
+| Commit | `{name}:abc1234-aio` |
+
+## Variable Mapping (GitHub → Gitea → Forgejo)
+
+| Use in every workflow | Gitea alias (never used) | Forgejo alias (never used) | Description |
+|--------|-------|---------|-------------|
+| `${{ github.* }}` | `${{ gitea.* }}` | `${{ forgejo.* }}`, `${{ forge.* }}` | Context variables |
+| `GITHUB_ENV` | `GITEA_ENV` | `FORGEJO_ENV` | Environment file |
+| `GITHUB_OUTPUT` | `GITEA_OUTPUT` | `FORGEJO_OUTPUT` | Output file |
+| `GITHUB_REF_NAME` | `GITEA_REF_NAME` | `FORGEJO_REF_NAME` | Reference name |
+| `secrets.GITHUB_TOKEN` | same name (`GITEA_TOKEN` is not set by the runner) | same name (`FORGEJO_TOKEN` is not set by the runner) | Job token |
+
+**Note:** every template workflow, the Gitea and Forgejo ones included, uses the first column only: `${{ github.* }}` for every repository, server and actor URL (the `DOCS_URL` fallback and the registry host included) and `GITHUB_*` for the environment. The alias columns exist only to read a workflow written for another provider: an alias exists on its own provider only, and `act` rejects it.
+
+**Notes:**
+- Most GitHub Actions work on Gitea/Forgejo with minimal changes
+- Use `secrets.GITHUB_TOKEN` for API calls (releases, commit status): the Gitea and Forgejo runners set it, and no template uses a `GITEA_TOKEN` or `FORGEJO_TOKEN` alias
+- The container registry rejects the job token: `docker login` uses `secrets.PKG_REGISTRY_TOKEN`, a package-scoped token stored as a repository or organization secret, with user `vars.PKG_REGISTRY_USER` falling back to `github.actor`; secret and variable names the project defines must not start with `GITEA_` or `GITHUB_` (the runner-provided `GITHUB_TOKEN`, `GITHUB_ENV` and the like are not project-defined and are used as they are)
+- Every publishing workflow also pushes the same tags to a third-party registry when `DOCKER_USERNAME` is set: host `DOCKER_REGISTRY` (default `docker.io`), namespace `DOCKER_ORG` falling back to `DOCKER_USERNAME`, and the secret `DOCKER_TOKEN`. On GitHub, Gitea and Forgejo the names are repository or organization variables plus the secret; on GitLab they are CI/CD variables; on Jenkins `DOCKER_USERNAME`, `DOCKER_REGISTRY` and `DOCKER_ORG` are environment values and the token is a Secret text credential whose ID in the credentials store is `DOCKER_TOKEN`, bound with `withCredentials` to the `DOCKER_TOKEN` variable. Without `DOCKER_USERNAME` these steps are skipped.
+- Works with gitea.com, self-hosted Gitea, and self-hosted Forgejo
+- Container registry auto-detected from server URL (e.g., `git.example.com/owner/repo`)
+- Self-hosted runners: change `runs-on: ubuntu-26.04` to your runner label
+- Forgejo can use `.gitea/workflows/` directory for Gitea compatibility
+- Some advanced GitHub features may not be available on older versions
+
+---
+
+# GITLAB CI
+
+**For projects hosted on GitLab (gitlab.com or self-hosted), use this equivalent CI/CD configuration.**
+
+GitLab CI uses a single `.gitlab-ci.yml` file in the repository root with stages instead of separate workflow files.
+
+## Self-Hosted Configuration (GitLab CI)
+
+| Setting | Value |
+|---------|-------|
+| GitLab version | 13.0+ (recommended 15.0+) |
+| Runners | Register via `gitlab-runner register` |
+| Container Registry | Enable in Admin Area → Settings → Container Registry |
+| CI/CD Variables | Project → Settings → CI/CD → Variables |
+
+All `$CI_*` variables are auto-populated by GitLab (works with self-hosted).
+
+## Key Differences from GitHub/Gitea Actions
+
+| Feature | GitHub/Gitea Actions | GitLab CI |
+|---------|---------------------|-----------|
+| Config location | `.github/workflows/*.yml` | `.gitlab-ci.yml` (single file) |
+| Job grouping | Separate workflow files | Stages in single file |
+| Triggers | `on:` block | `rules:` or `only/except` |
+| Secrets | `${{ secrets.NAME }}` | `$NAME` (CI/CD variables) |
+| Artifacts | `actions/upload-artifact` | `artifacts:` block |
+| Matrix builds | `strategy.matrix` | `parallel:matrix` |
+| Container registry | `ghcr.io` | `$CI_REGISTRY` |
+
+## GitLab CI Configuration
+
+**Image pinning:** the examples below show floating tags (`trufflehog:latest`, `docker:latest`, `docker:dind`, `release-cli:latest`, `trivy:latest`) only for readability. A project pins every third-party `image:` and `services:` entry in `.gitlab-ci.yml`, and every agent image in the `Jenkinsfile`, by digest (`name@sha256:{digest}`), resolved when the file is written and kept current by Renovate `pinDigests`. Every image a Jenkins stage starts with `docker run` (the secret and vulnerability scanners) is pinned the same way. The workflow policy check fails any other third-party image reference without `@sha256:`: on GitLab it reads every `image:` (one-line or `name:` object form) and every `services:` entry of `.gitlab-ci.yml` and `.gitlab/*.yml`, and on Jenkins every image written on a `docker run`, `docker.image(`, agent `docker` or `image '...'` line of the `Jenkinsfile` (continuation lines joined), and the two examples below carry exactly those checks; the floating tags in the examples are the only exemption, and only in this document, never in a project. The one deliberate floating tag is the maintained `casjaysdev/blood:latest` toolchain image.
+
+**File:** `.gitlab-ci.yml`
+
+GitLab uploads job artifacts after the job's last step, so the staged files are removed by the runner's cleanup of the disposable workspace, not by the job. Every release asset (binaries, SBOM, source archive, `version.txt` and the checksum files) is staged in `binaries/` of the job workspace, the same name the other providers use and one that `.gitignore` lists; no asset is written at the checkout root.
+
+```yaml
+# GitLab CI/CD Pipeline for {project_name}
+# Equivalent to GitHub Actions: release.yml, beta.yml, devel.yml, docker.yml and the jobs of ci.yml (lint, secret-scan, workflow-policy, image-scan)
+
+variables:
+  PROJECT_NAME: "{project_name}"
+  INTERNAL_NAME: "{internal_name}"
+  PROJECT_ORG: "{project_org}"
+  # Blood CI defaults to casjaysdev/blood:latest — a docker/Dockerfile.build only for a genuine custom need, and then FROM casjaysdev/blood:latest.
+  BUILD_IMAGE: "casjaysdev/blood:latest"
+
+stages:
+  - lint
+  - security
+  - build
+  - test
+  - release
+  - docker
+
+# =============================================================================
+# BUILD TEMPLATES
+# =============================================================================
+
+.blood-build-template: &blood-build
+  image: $BUILD_IMAGE
+  before_script:
+    # NOTE: all tooling (git, bash, shellcheck, shfmt, etc.) is pre-installed
+    # in casjaysdev/blood:latest — never install tools inside a CI job.
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
+    # Never guess or assume - must be explicitly defined by user
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+    - sh scripts/gen.sh && blood pkg fetch
+
+# =============================================================================
+# CI JOBS (the jobs of ci.yml: lint and the security jobs)
+# =============================================================================
+# lint skips the weekly schedule; the security jobs run on every pipeline, the weekly schedule included
+
+lint:
+  <<: *blood-build
+  stage: lint
+  script:
+    - blood check
+    - blood lint
+    - if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+secret-scan:
+  stage: security
+  image:
+    name: trufflesecurity/trufflehog:latest
+    entrypoint: [""]
+  variables:
+    # The whole history must be available to the scan
+    GIT_DEPTH: "0"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then
+        trufflehog git file://. --since-commit "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+      elif [ "$CI_PIPELINE_SOURCE" = "schedule" ] || [ -z "$CI_COMMIT_BEFORE_SHA" ] || [ "$CI_COMMIT_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+        trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail
+      else
+        trufflehog git file://. --since-commit "$CI_COMMIT_BEFORE_SHA" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+      fi
+
+workflow-policy:
+  stage: security
+  image: $BUILD_IMAGE
+  script:
+    - |
+      bad=$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)|uses:[[:space:]]*[.]/' || true)
+      if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
+      files=$(ls .gitlab-ci.yml .gitlab/*.yml 2>/dev/null || true)
+      bad=$(awk '
+        function ind(s) { match(s, /^ */); return RLENGTH }
+        function chk(r) {
+          gsub("[^-A-Za-z0-9._/:@$]", "", r)
+          if (r != "" && r != "$BUILD_IMAGE" && r != "casjaysdev/blood:latest" && r !~ /@sha256:[0-9a-f]+$/) print FILENAME ":" FNR ": " r
+        }
+        { sub(/[[:space:]]+#.*$/, "") }
+        /^[[:space:]]*$/ { next }
+        blk && (ind($0) < bi || (ind($0) == bi && $0 !~ /^[[:space:]]*- /)) { blk = 0 }
+        /^[[:space:]]*(image|services):[[:space:]]*$/ { blk = 1; bi = ind($0); next }
+        /^[[:space:]]*image:[[:space:]]*[^[:space:]]/ { r = $0; sub(/^[[:space:]]*image:[[:space:]]*/, "", r); chk(r); next }
+        blk && /^[[:space:]]*(- )?(name|image):[[:space:]]*[^[:space:]]/ { r = $0; sub(/^[[:space:]]*(- )?(name|image):[[:space:]]*/, "", r); chk(r); next }
+        blk && /^[[:space:]]*- [^[:space:]]+[[:space:]]*$/ { r = $0; sub(/^[[:space:]]*- /, "", r); chk(r) }
+      ' $files)
+      if [ -n "$bad" ]; then echo "unpinned images found:"; echo "$bad"; exit 1; fi
+
+image-build:
+  stage: security
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - docker build --pull --no-cache -t local/scan-target:ci -f docker/Dockerfile .
+    - mkdir -p binaries
+    - docker save local/scan-target:ci -o binaries/image.tar
+  artifacts:
+    paths:
+      - binaries/image.tar
+    expire_in: 1 hour
+  rules:
+    - exists:
+        - docker/Dockerfile
+
+image-scan:
+  stage: security
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  needs: [image-build]
+  script:
+    - trivy image --exit-code 1 --severity CRITICAL,HIGH --input binaries/image.tar
+  rules:
+    - exists:
+        - docker/Dockerfile
+
+# =============================================================================
+# BUILD GATE (eligible code-changing main pushes and pull requests: explicit blood build, nothing published)
+# =============================================================================
+
+build:check:
+  <<: *blood-build
+  stage: build
+  script:
+    - blood build "${INTERNAL_NAME}.main" --release -o "$(mktemp -d)/check"
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release -o "$(mktemp -d)/check"; fi
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release -o "$(mktemp -d)/check"; fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# =============================================================================
+# RELEASE BUILDS (stable tag push: MAJOR.MINOR.PATCH with an optional leading v or V)
+# =============================================================================
+
+build:linux-amd64:
+  <<: *blood-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - blood build "${INTERNAL_NAME}.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-amd64
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-amd64; fi
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-amd64; fi
+    # SBOM is release-level - generate once on this leg, from package.lock
+    - sh scripts/sbom.sh binaries/${PROJECT_NAME}-sbom.cdx.json
+    # release's declarative `release:` block can't shell-expand and can't see
+    # a dotenv report the release job exports on itself - only upstream
+    # dotenv (via `needs:`) reaches it - so RELEASE_VERSION is exported here,
+    # in a build job the release job needs, scoped to tag pipelines by this
+    # job's own rules below
+    - echo "RELEASE_VERSION=${CI_COMMIT_TAG#[vV]}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-linux-amd64*
+      - binaries/${PROJECT_NAME}-sbom.cdx.json
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+build:linux-arm64:
+  <<: *blood-build
+  stage: build
+  script:
+    - mkdir -p binaries
+    - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-arm64; fi
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-arm64; fi
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-linux-arm64*
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+# =============================================================================
+# TEST
+# =============================================================================
+
+test:
+  <<: *blood-build
+  stage: test
+  script:
+    - blood test
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "image"
+
+# =============================================================================
+# RELEASE (GitLab Release)
+# =============================================================================
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - build:linux-amd64
+    - build:linux-arm64
+    - test
+  script:
+    - mkdir -p binaries
+    - echo "Creating release ${CI_COMMIT_TAG}"
+    # RELEASE_VERSION comes from build:linux-amd64's dotenv (via `needs:`) -
+    # the declarative `release:` block below can't shell-expand
+    # ${CI_COMMIT_TAG#[vV]} itself, and a job's own dotenv report is never
+    # visible to that same job's declarative fields (dotenv only flows
+    # downstream to jobs that `needs:` the exporting job) - so the export
+    # must live upstream, not here
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    - git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+    - PREV_TAG="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${CI_COMMIT_TAG}^" 2>/dev/null || true)"
+    - RANGE="${CI_COMMIT_TAG}"
+    - if [ -n "$PREV_TAG" ]; then RANGE="${PREV_TAG}..${CI_COMMIT_TAG}"; fi
+    - |
+      {
+        echo "## Changes"
+        git log --no-merges --format='- %s (%h)' "$RANGE"
+        BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+        echo
+        echo "## Breaking changes"
+        echo "${BREAKING:-None.}"
+      } > binaries/release-notes.md
+    # Source archive - the job runs in the full repo checkout (not an
+    # isolated directory), so already-staged release assets (binaries, sbom,
+    # checksums) are excluded to avoid archiving our own output
+    - >
+      tar --exclude='.git' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='releases' --exclude='*.tar.gz' --exclude='binaries'
+      -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
+    # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
+    # binaries + SBOM + source archive) - the job runs in the full repo
+    # checkout, not an isolated directory, so the file list is explicitly
+    # scoped rather than a bare `ls`; pre-capturing it once (GitLab
+    # concatenates script items into one shell, so the var carries) ensures
+    # both checksum files cover the identical asset set and never hash each
+    # other or themselves
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Release $CI_COMMIT_TAG"
+    description: "./binaries/release-notes.md"
+    assets:
+      links:
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:linux-amd64"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:linux-arm64"
+        - name: "${PROJECT_NAME}-sbom.cdx.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-sbom.cdx.json?job=build:linux-amd64"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release"
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release"
+        - name: "version.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/version.txt?job=release"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+
+# =============================================================================
+# BETA BUILDS (push of a -beta tag: YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta)
+# =============================================================================
+
+build:beta:
+  <<: *blood-build
+  stage: build
+  before_script:
+    # all tooling is pre-installed in casjaysdev/blood:latest — never `apk add` inside a CI job
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+    - sh scripts/gen.sh && blood pkg fetch
+  script:
+    - mkdir -p binaries
+    # Build every release target
+    - blood build "${INTERNAL_NAME}.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-amd64
+    - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
+    # Build CLI if exists
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-amd64; fi
+    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-amd64; fi
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-arm64; fi
+    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-arm64; fi
+    # Build Agent if exists
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-amd64; fi
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-arm64; fi
+    # SBOM is release-level - generate once per build, from package.lock
+    - sh scripts/sbom.sh binaries/${PROJECT_NAME}-sbom.cdx.json
+    # Export VERSION via dotenv so release:beta can consume the exact version
+    # embedded in these binaries - the release identity must match the embedded
+    # identity, never recompute the timestamp downstream
+    - echo "RELEASE_VERSION=${VERSION}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+release:beta:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - build:beta
+    - test
+  script:
+    - mkdir -p binaries
+    - echo "Creating beta release ${RELEASE_VERSION}"
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    # Source archive - the job runs in the full repo checkout (not an
+    # isolated directory), so already-staged release assets are excluded to
+    # avoid archiving our own output
+    - >
+      tar --exclude='.git' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='releases' --exclude='*.tar.gz' --exclude='binaries'
+      -czf binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
+    # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
+    # binaries + SBOM + source archive) - the job runs in the full repo
+    # checkout, not an isolated directory, so the file list is explicitly
+    # scoped rather than a bare `ls`; pre-capturing it once ensures both
+    # checksum files cover the identical asset set and never hash each other
+    # or themselves
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 week
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "Beta $RELEASE_VERSION"
+    description: "Beta release created by GitLab CI"
+    assets:
+      links:
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:beta"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:beta"
+        - name: "${PROJECT_NAME}-sbom.cdx.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-sbom.cdx.json?job=build:beta"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:beta"
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release:beta"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release:beta"
+        - name: "version.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/version.txt?job=release:beta"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+# =============================================================================
+# DEVEL BUILDS (daily schedule + eligible code-changing main push) - All 8 platforms
+# =============================================================================
+
+build:devel:
+  <<: *blood-build
+  stage: build
+  before_script:
+    # all tooling is pre-installed in casjaysdev/blood:latest — never `apk add` inside a CI job
+    # Devel identity is the commit, not a timestamp - the devel
+    # release is a single rolling release, not a versioned tag
+    - export VERSION="${CI_COMMIT_SHA:0:7}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - echo "RELEASE_VERSION=${COMMIT_ID}" > release.env
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+    - sh scripts/gen.sh && blood pkg fetch
+  script:
+    - mkdir -p binaries
+    # Build every release target
+    - blood build "${INTERNAL_NAME}.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-amd64
+    - blood build "${INTERNAL_NAME}.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-linux-arm64
+    # Build CLI if exists
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-amd64; fi
+    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-amd64; fi
+    - if [ -d "src/client" ]; then blood build "${INTERNAL_NAME}.client.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-linux-arm64; fi
+    - if [ -d "src/client/gui" ]; then blood build "${INTERNAL_NAME}.client.gui.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-cli-gui-linux-arm64; fi
+    # Build Agent if exists
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target x86_64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-amd64; fi
+    - if [ -d "src/agent" ]; then blood build "${INTERNAL_NAME}.agent.main" --release --target aarch64-unknown-linux-musl -o binaries/${PROJECT_NAME}-agent-linux-arm64; fi
+    # SBOM is release-level - generate once per build, from package.lock
+    - sh scripts/sbom.sh binaries/${PROJECT_NAME}-sbom.cdx.json
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+release:devel:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - build:devel
+    - test
+  before_script:
+    # Delete the prior rolling `devel` release + tag - the devel channel is a
+    # single rolling release, not a versioned tag, so the old one must go
+    # before the new one is published
+    - >
+      curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
+      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/devel" || true
+    - >
+      curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
+      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/repository/tags/devel" || true
+  script:
+    - mkdir -p binaries
+    # Devel identity is the commit, not a timestamp - CI_COMMIT_SHA is a
+    # predefined variable, so it needs no cross-job dotenv passthrough
+    - echo "${CI_COMMIT_SHA:0:7}" > binaries/version.txt
+    # Source archive - the job runs in the full repo checkout (not an
+    # isolated directory), so already-staged release assets are excluded to
+    # avoid archiving our own output
+    - >
+      tar --exclude='.git' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='releases' --exclude='*.tar.gz' --exclude='binaries'
+      -czf binaries/${PROJECT_NAME}-${CI_COMMIT_SHA:0:7}-source.tar.gz .
+    # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
+    # binaries + SBOM + source archive) - the job runs in the full repo
+    # checkout, not an isolated directory, so the file list is explicitly
+    # scoped rather than a bare `ls`; pre-capturing it once ensures both
+    # checksum files cover the identical asset set and never hash each other
+    # or themselves
+    - cd binaries
+    - FILES="version.txt ${PROJECT_NAME}-*"
+    - sha256sum $FILES > sha256.txt
+    - sha512sum $FILES > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 day
+  release:
+    tag_name: "devel"
+    name: "Devel Build ${RELEASE_VERSION}"
+    description: "Devel build: ${RELEASE_VERSION}"
+    assets:
+      links:
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-sbom.cdx.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/${PROJECT_NAME}-sbom.cdx.json?job=build:devel"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:devel"
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/sha256.txt?job=release:devel"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/sha512.txt?job=release:devel"
+        - name: "version.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_BRANCH}/raw/binaries/version.txt?job=release:devel"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# =============================================================================
+# DOCKER BUILDS
+# =============================================================================
+
+docker:build:
+  stage: docker
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+  script:
+    - |
+      # Determine version and tags based on trigger
+      if [ "${CI_COMMIT_TAG%-beta}" != "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        YYMM=$(date +%y%m)
+        TAGS="-t $CI_REGISTRY_IMAGE:$VERSION -t $CI_REGISTRY_IMAGE:latest -t $CI_REGISTRY_IMAGE:$YYMM -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      else
+        VERSION="${CI_COMMIT_SHA:0:7}"
+        TAGS="-t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      fi
+      BUILD_EPOCH="$(date -u +%s)"
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      OFFICIAL_SITE="$SITE"
+      BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      # Build multi-arch with OCI labels and manifest annotations
+      docker buildx build \
+        -f docker/Dockerfile \
+        --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${VERSION}" \
+        --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+        --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.title=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+        --label "org.opencontainers.image.licenses={distribution_license}" \
+        --label "org.opencontainers.image.version=${VERSION}" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --label "maintainer={maintainer_label}" \
+        --label "org.opencontainers.image.schema-version=${VERSION}" \
+        --label "org.opencontainers.image.vcs-type=Git" \
+        --label "com.github.containers.toolbox=false" \
+        --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+        --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+        --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+        --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --annotation "manifest:maintainer={maintainer_label}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+        --annotation "manifest:com.github.containers.toolbox=false" \
+        $TAGS \
+        --push \
+        .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        printf '%s' "$DOCKER_TOKEN" | docker login "${DOCKER_REGISTRY:-docker.io}" -u "$DOCKER_USERNAME" --password-stdin
+        DEST="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        for ref in $TAGS; do [ "$ref" = -t ] || docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"; done
+      fi
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+docker:build-aio:
+  stage: docker
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+  script:
+    - |
+      # AIO uses same repo with -aio tag suffix: {repo}:{tag}-aio
+      IMAGE="${CI_REGISTRY_IMAGE}"
+      if [ "${CI_COMMIT_TAG%-beta}" != "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t ${IMAGE}:beta-aio -t ${IMAGE}:${CI_COMMIT_SHA:0:7}-aio"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        YYMM=$(date +%y%m)
+        TAGS="-t ${IMAGE}:${VERSION}-aio -t ${IMAGE}:latest-aio -t ${IMAGE}:${YYMM}-aio -t ${IMAGE}:${CI_COMMIT_SHA:0:7}-aio"
+      else
+        VERSION="${CI_COMMIT_SHA:0:7}"
+        TAGS="-t ${IMAGE}:${CI_COMMIT_SHA:0:7}-aio"
+      fi
+      BUILD_EPOCH="$(date -u +%s)"
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      OFFICIAL_SITE="$SITE"
+      BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      # Build multi-arch all-in-one with OCI labels and manifest annotations
+      docker buildx build \
+        -f docker/Dockerfile.aio \
+        --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${VERSION}" \
+        --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+        --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.title=${PROJECT_NAME}-aio" \
+        --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.description=${PROJECT_NAME} - all-in-one (debian + postgresql + valkey + tor)" \
+        --label "org.opencontainers.image.licenses={distribution_license}" \
+        --label "org.opencontainers.image.version=${VERSION}" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --label "maintainer={maintainer_label}" \
+        --label "org.opencontainers.image.schema-version=${VERSION}" \
+        --label "org.opencontainers.image.vcs-type=Git" \
+        --label "com.github.containers.toolbox=false" \
+        --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}-aio" \
+        --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - all-in-one (debian + postgresql + valkey + tor)" \
+        --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+        --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+        --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --annotation "manifest:maintainer={maintainer_label}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+        --annotation "manifest:com.github.containers.toolbox=false" \
+        $TAGS \
+        --push \
+        .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        printf '%s' "$DOCKER_TOKEN" | docker login "${DOCKER_REGISTRY:-docker.io}" -u "$DOCKER_USERNAME" --password-stdin
+        DEST="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        for ref in $TAGS; do [ "$ref" = -t ] || docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"; done
+      fi
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+
+# =============================================================================
+# DEVEL IMAGE (dedicated job — never folded into docker:build)
+# =============================================================================
+
+docker:build-devel:
+  stage: docker
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+  script:
+    - |
+      BUILD_EPOCH="$(date -u +%s)"
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      OFFICIAL_SITE="$SITE"
+      BUILD_DATE="$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      # Build multi-arch devel image with OCI labels and manifest annotations
+      docker buildx build \
+        -f docker/Dockerfile.dev \
+        --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${CI_COMMIT_SHA:0:7}" \
+        --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+        --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+        --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --label "org.opencontainers.image.title=${PROJECT_NAME}-devel" \
+        --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --label "org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+        --label "org.opencontainers.image.licenses={distribution_license}" \
+        --label "org.opencontainers.image.version=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --label "maintainer={maintainer_label}" \
+        --label "org.opencontainers.image.schema-version=${CI_COMMIT_SHA:0:7}" \
+        --label "org.opencontainers.image.vcs-type=Git" \
+        --label "com.github.containers.toolbox=false" \
+        --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+        --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}-devel" \
+        --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+        --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+        --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+        --annotation "manifest:org.opencontainers.image.version=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+        --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
+        --annotation "manifest:maintainer={maintainer_label}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${CI_COMMIT_SHA:0:7}" \
+        --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+        --annotation "manifest:com.github.containers.toolbox=false" \
+        -t $CI_REGISTRY_IMAGE:devel \
+        --push \
+        .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        printf '%s' "$DOCKER_TOKEN" | docker login "${DOCKER_REGISTRY:-docker.io}" -u "$DOCKER_USERNAME" --password-stdin
+        DEST="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        for ref in $CI_REGISTRY_IMAGE:devel; do [ "$ref" = -t ] || docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"; done
+      fi
+  # Never on tags. A schedule runs this job only when its SCHEDULE_TARGET is "image"; every push to main still runs it
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET != "image"
+      when: never
+    - if: $CI_COMMIT_BRANCH == "main"
+```
+
+## GitLab CI Variables
+
+Set these in GitLab Project → Settings → CI/CD → Variables:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `CI_REGISTRY` | GitLab container registry (auto-set) | `registry.gitlab.com` |
+| `CI_REGISTRY_USER` | Registry username (auto-set) | `gitlab-ci-token` |
+| `CI_REGISTRY_PASSWORD` | Registry password (auto-set) | `$CI_JOB_TOKEN` |
+| `CI_REGISTRY_IMAGE` | Full image path (auto-set) | `registry.gitlab.com/org/project` |
+| `GITLAB_TOKEN` | NOT auto-set. A project access token with the `api` scope, added as a MASKED variable (Settings → Access tokens, then Settings → CI/CD → Variables). The `release:devel` job uses it to delete the previous rolling `devel` release and tag through the Releases API | `{token}` |
+
+## GitLab Scheduled Pipelines (for Devel Builds)
+
+Create in GitLab Project → Build → Pipeline schedules:
+
+| Field | Value |
+|-------|-------|
+| Description | Devel Build |
+| Interval Pattern | `0 3 * * *` (3am UTC daily) |
+| Cron Timezone | UTC |
+| Target Branch | `main` |
+| Variables | `SCHEDULE_TARGET=binary` |
+| Activated | Yes |
+
+## GitLab Scheduled Pipelines (for Devel Images)
+
+Create a second pipeline schedule so `docker:build-devel` also runs daily, independent of pushes:
+
+| Field | Value |
+|-------|-------|
+| Description | Devel Image Build |
+| Interval Pattern | `0 4 * * *` (4am UTC daily) |
+| Cron Timezone | UTC |
+| Target Branch | `main` |
+| Variables | `SCHEDULE_TARGET=image` |
+| Activated | Yes |
+
+This schedule, combined with the `docker:build-devel` job's push rule, gives `:devel` the same "eligible code-changing push to main + daily" cadence as GitHub/Gitea's `docker.yml` `build-devel` job.
+
+`SCHEDULE_TARGET` is a schedule variable (Pipeline schedules → Variables) that says what a scheduled pipeline runs: `binary` runs the devel binary jobs (`test`, `build:devel` and the jobs that follow it), `image` runs `test` and then the devel image job (no image is built without the test suite), and a schedule without it runs neither, so the two schedules never start each other's jobs.
+
+## Variable Mapping
+
+| GitHub Actions | GitLab CI | Description |
+|----------------|-----------|-------------|
+| `${{ github.ref_name }}` | `$CI_COMMIT_REF_NAME` | Branch or tag name |
+| `${{ github.sha }}` | `$CI_COMMIT_SHA` | Full commit SHA |
+| `${{ github.repository }}` | `$CI_PROJECT_PATH` | Repo path (org/project) |
+| `${{ github.server_url }}` | `$CI_SERVER_URL` | Server URL |
+| `${{ secrets.NAME }}` | `$NAME` | CI/CD variables |
+| `GITHUB_ENV` | `dotenv` artifact | Pass vars between jobs |
+
+**Notes:**
+- GitLab CI uses a single `.gitlab-ci.yml` file instead of multiple workflow files
+- Use `rules:` (preferred) or `only/except` for conditional job execution
+- GitLab has built-in container registry at `$CI_REGISTRY_IMAGE`
+- Scheduled pipelines configured in GitLab UI, not in YAML
+- Use `needs:` for job dependencies (DAG mode) instead of linear stages
+
+---
+
+# JENKINS
+
+**For projects using Jenkins CI/CD (self-hosted).**
+
+Jenkins provides equivalent functionality to GitHub Actions, Gitea Actions, and GitLab CI for self-hosted environments.
+
+## Configuration
+
+| Setting | Value |
+|---------|-------|
+| Agents | `arm64`, `amd64` (both required) |
+| Build | All 8 platforms in parallel |
+| Triggers | Tag push (release and `*-beta`), main, scheduled daily |
+
+## Triggers (Matching GitHub Actions)
+
+| Trigger | Jenkins Config | Equivalent To |
+|---------|----------------|---------------|
+| Tag push | `when { buildingTag() }` | `release.yml` |
+| Beta tag | `when { tag '*-beta' }` | `beta.yml` |
+| Main | `when { branch 'main' }` | `devel.yml` (eligible code-changing pushes; documentation-only pushes are skipped) |
+| Change request (fork or bot) | The multibranch source discovers pull requests (`changeRequest()`); Setup and the build stages run with `BUILD_TYPE=dev`, and no stage that publishes or logs in to a registry runs (those need `main`, a tag or a release `BUILD_TYPE`) | `ci.yml` on `pull_request` |
+| Scheduled | `triggers { cron('0 3 * * *') }` | `devel.yml` schedule |
+| Docker stages | `when { anyOf { branch 'main'; buildingTag() } }` | `docker.yml` (eligible code-changing pushes to `main` and version/beta tags; documentation-only pushes are skipped) |
+| Devel image | `triggers { cron('0 4 * * *') }` + `when { branch 'main' }`; it runs for each eligible code-changing `main` push and scheduled main build (3am and 4am); documentation-only pushes are skipped | `docker.yml` `build-devel` job |
+
+## Jenkinsfile
+
+All projects MUST have a `Jenkinsfile` in the repository root.
+
+```groovy
+pipeline {
+    agent none
+
+    triggers {
+        // Devel build at 3am UTC (matches GitHub Actions devel.yml)
+        // Devel image rebuild at 4am UTC (matches docker.yml build-devel job schedule)
+        cron('0 3 * * *\n0 4 * * *')
+    }
+
+    environment {
+        PROJECT_NAME = '{project_name}'
+        PROJECT_ORG = '{project_org}'
+        INTERNAL_NAME = '{internal_name}'
+        // Configure the same shared absolute TMPDIR on every Jenkins agent; fallback is the agent HOME/.local/tmp.
+        PROJECT_TMP_DIR = "${env.TMPDIR ?: env.HOME + '/.local/tmp'}/${PROJECT_ORG}/${INTERNAL_NAME}"
+        BINDIR = "${PROJECT_TMP_DIR}/blood/bin"
+        RELDIR = "${PROJECT_TMP_DIR}/blood/release"
+        ARCHIVE_DIR = "binaries"
+        // Jenkins Blood package cache: the canonical project temporary directory shared by agents
+        BLOOD_CACHE = "${PROJECT_TMP_DIR}/blood/pkgs"
+
+        // =========================================================================
+        // GIT PROVIDER CONFIGURATION
+        // Credential scope: GIT_CREDENTIALS_ID is only the credential ID, never the secret. The secret is bound with
+        // withCredentials inside the stages that need it (registry login, release upload), which run only for branch 'main',
+        // a tag or a release BUILD_TYPE. REQUIRED job setting: the multibranch source's "Discover pull requests from forks"
+        // uses Trust: Nobody, so a fork pull request runs the TARGET branch's Jenkinsfile and its own code can never bind it
+        // Uncomment ONE block below based on your git hosting platform
+        // =========================================================================
+
+        // ----- GITHUB (default) -----
+        GIT_FQDN = 'github.com'
+        // Jenkins credentials ID
+        GIT_CREDENTIALS_ID = 'github-token'
+        REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+        DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
+
+        // ----- GITEA / FORGEJO (self-hosted) -----
+        // GIT_FQDN = 'git.example.com'  // Your Gitea/Forgejo domain
+        // GIT_CREDENTIALS_ID = 'gitea-token'  // Jenkins credentials ID
+        // REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+        // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/src/branch/main/docs"
+
+        // ----- GITLAB (gitlab.com or self-hosted) -----
+        // GIT_FQDN = 'gitlab.com'  // or your self-hosted GitLab domain
+        // GIT_CREDENTIALS_ID = 'gitlab-token'  // Jenkins credentials ID
+        // REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+        // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/-/tree/main/docs"
+
+        // ----- DOCKER HUB OR ANOTHER THIRD-PARTY REGISTRY -----
+        // Keep the provider block above; also set DOCKER_USERNAME here and add the DOCKER_TOKEN credential: the same tags are copied there
+
+        // =========================================================================
+    }
+
+    stages {
+        stage('Setup') {
+            agent { label 'amd64' }
+            steps {
+                script {
+                    // Determine build type and version
+                    if ((env.TAG_NAME ?: '') ==~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/) {
+                        // Beta build (a -beta tag: YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta) - matches beta.yml
+                        env.BUILD_TYPE = 'beta'
+                        env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
+                    } else if (env.TAG_NAME && !(env.TAG_NAME ==~ /^[vV]?\d+\.\d+\.\d+$/)) {
+                        // Neither a stable tag nor a -beta tag: nothing is built or published
+                        error("Tag '${env.TAG_NAME}' is not a release tag (MAJOR.MINOR.PATCH, optional leading v or V, or a -beta tag)")
+                    } else if (env.TAG_NAME) {
+                        // Release build (stable tag push) - matches release.yml
+                        env.BUILD_TYPE = 'release'
+                        env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
+                    } else if (env.BRANCH_NAME == 'main') {
+                        // Devel build - matches devel.yml
+                        // Devel identity is the commit, not a timestamp - the devel
+                        // release is a single rolling release, not a versioned tag
+                        env.BUILD_TYPE = 'devel'
+                        env.VERSION = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    } else {
+                        // Other branches exist only as change requests from forks or bots (the project's own branches are never pushed): dev build, never published
+                        env.BUILD_TYPE = 'dev'
+                        env.VERSION = sh(script: 'date -u +"%Y%m%d%H%M%S"', returnStdout: true).trim() + '-dev'
+                    }
+                    env.COMMIT_ID = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.BUILD_EPOCH = sh(script: 'date -u +%s', returnStdout: true).trim()
+                    env.BUILD_DATE = sh(script: "date -u -d @${env.BUILD_EPOCH} +\"%Y-%m-%dT%H:%M:%SZ\"", returnStdout: true).trim()
+                    // OFFICIAL_SITE (optional): site.txt wins; otherwise use Jenkins credentials or leave empty
+                    // Never guess or assume - must be explicitly defined by user
+                    env.OFFICIAL_SITE = sh(script: '''
+                        if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+                        case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+                        if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+                        printf '%s' "$SITE"
+                    ''', returnStdout: true).trim()
+                    env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
+                    env.HAS_AGENT = sh(script: '[ -d src/agent ] && echo true || echo false', returnStdout: true).trim()
+                }
+                sh 'mkdir -p ${BINDIR} ${RELDIR} ${BLOOD_CACHE}'
+                echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
+            }
+        }
+
+        stage('Build Server') {
+            parallel {
+                // Linux
+                stage('Linux AMD64') {
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release --target x86_64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-linux-amd64'
+                        '''
+                    }
+                }
+                stage('Linux ARM64') {
+                    agent { label 'arm64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.main --release --target aarch64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-linux-arm64'
+                        '''
+                    }
+                }
+            }
+        }
+
+        // CLI builds - only if src/client/ exists (matches GitHub Actions)
+        stage('Build CLI') {
+            when {
+                expression { env.HAS_CLI == 'true' }
+            }
+            parallel {
+                stage('CLI Linux AMD64') {
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.client.main --release --target x86_64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-cli-linux-amd64'
+                        '''
+                    }
+                }
+                stage('CLI Linux ARM64') {
+                    agent { label 'arm64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.client.main --release --target aarch64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-cli-linux-arm64'
+                        '''
+                    }
+                }
+            }
+        }
+
+        // Agent builds - only if src/agent/ exists (matches GitHub Actions)
+        stage('Build Agent') {
+            when {
+                expression { env.HAS_AGENT == 'true' }
+            }
+            parallel {
+                stage('Agent Linux AMD64') {
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.agent.main --release --target x86_64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-agent-linux-amd64'
+                        '''
+                    }
+                }
+                stage('Agent Linux ARM64') {
+                    agent { label 'arm64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                -v ${WORKSPACE}:/app \
+                                -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                                -w /app \
+                                -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE \
+                                casjaysdev/blood:latest \
+                                sh -c 'sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.agent.main --release --target aarch64-unknown-linux-musl -o ${BINDIR}/${PROJECT_NAME}-agent-linux-arm64'
+                        '''
+                    }
+                }
+            }
+        }
+
+        // Optional GUI client: separate dynamically linked artifact, Linux/macOS/Windows only, never BSD
+        stage('Build GUI client') {
+            when { expression { fileExists('src/client/gui') } }
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    for pair in amd64:x86_64-unknown-linux-musl arm64:aarch64-unknown-linux-musl; do
+                        arch=${pair%:*}; target=${pair#*:}
+                        docker run --rm -v ${WORKSPACE}:/app -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} -e VERSION -e COMMIT_ID -e BUILD_EPOCH -e OFFICIAL_SITE -w /app casjaysdev/blood:latest \
+                            sh -c "sh scripts/gen.sh && blood pkg fetch && blood build {internal_name}.client.gui.main --release --target $target -o ${BINDIR}/${PROJECT_NAME}-cli-gui-linux-$arch"
+                    done
+                '''
+            }
+        }
+
+        stage('Lint') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v ${WORKSPACE}:/app \
+                        -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                        -w /app \
+                        casjaysdev/blood:latest \
+                        sh -c 'sh scripts/gen.sh && blood pkg fetch && blood check && blood lint && if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi'
+                '''
+            }
+        }
+
+        stage('Test') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -v ${BLOOD_CACHE}:${BLOOD_CACHE} -e BLOOD_PKG_CACHE=${BLOOD_CACHE} \
+                        -w /app \
+                        casjaysdev/blood:latest \
+                        sh -c 'sh scripts/gen.sh && blood pkg fetch && blood test'
+                '''
+            }
+        }
+
+        // Security - matches the ci.yml security jobs (secret scan, workflow policy, vulnerability scan, image scan)
+        stage('Security') {
+            parallel {
+                stage('Secret scan') {
+                    agent { label 'amd64' }
+                    steps {
+                        // Scheduled (timer) and manual (user) builds scan the full history with verified results only;
+                        // every other build scans the new commit with verified,unknown (the same contract as ci.yml)
+                        script {
+                            env.SCAN_FULL = (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') || currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')) ? 'true' : 'false'
+                        }
+                        sh '''
+                            if [ "${SCAN_FULL}" = true ] || ! git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
+                                SCAN_ARGS="--results=verified"
+                            else
+                                SCAN_ARGS="--since-commit HEAD~1 --results=verified,unknown"
+                            fi
+                            docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog:latest \
+                                git file://. ${SCAN_ARGS} --exclude-paths=.github/trufflehog-exclude.txt --fail
+                        '''
+                    }
+                }
+                stage('Workflow policy') {
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            bad=$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)|uses:[[:space:]]*[.]/' || true)
+                            if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
+                            bad=$(awk '
+                              BEGIN { bs = sprintf("%c", 92) }
+                              { line = $0; if (substr(line, length(line)) == bs) { buf = buf substr(line, 1, length(line) - 1); next }; line = buf line; buf = "" }
+                              line ~ /docker run|docker[.]image[(]|agent[[:space:]]*[{][[:space:]]*docker|image[[:space:]]+[^[:space:]]/ {
+                                n = split(line, t, /[[:space:]]+/)
+                                for (i = 1; i <= n; i++) {
+                                  r = t[i]; gsub("[^-A-Za-z0-9._/:@$]", "", r)
+                                  if (r ~ "^[a-z0-9][a-z0-9._-]*([/][a-z0-9][a-z0-9._-]*)*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$" && r ~ "[/:]" && r !~ "@sha256:" && r != "casjaysdev/blood:latest" && r !~ "^local/") print FILENAME ":" FNR ": " r
+                                }
+                              }
+                            ' Jenkinsfile)
+                            if [ -n "$bad" ]; then echo "unpinned images found:"; echo "$bad"; exit 1; fi
+                        '''
+                    }
+                }
+                stage('Image scan') {
+                    when { expression { fileExists('docker/Dockerfile') } }
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker build --pull --no-cache -t local/scan-target:ci -f docker/Dockerfile .
+                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+                                image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
+                        '''
+                    }
+                    post {
+                        always {
+                            sh 'docker rmi local/scan-target:ci || true'
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stable Release - matches release.yml (tag push only)
+        stage('Release: Stable') {
+            agent { label 'amd64' }
+            when {
+                expression { env.BUILD_TYPE == 'release' }
+            }
+            steps {
+                sh '''
+                    echo "${VERSION}" > ${RELDIR}/version.txt
+
+                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
+                        [ -f "$f" ] || continue
+                        cp "$f" ${RELDIR}/
+                    done
+
+                    tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+                        --exclude='.forgejo' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='releases' --exclude='binaries' \
+                        --exclude='*.tar.gz' \
+                        -czf ${RELDIR}/${PROJECT_NAME}-${VERSION}-source.tar.gz .
+                '''
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -w /app \
+                        casjaysdev/blood:latest \
+                        sh scripts/sbom.sh ${RELDIR}/${PROJECT_NAME}-sbom.cdx.json
+                '''
+                sh '''
+                    cd ${RELDIR}
+                    FILES="$(ls)"
+                    sha256sum $FILES > sha256.txt
+                    sha512sum $FILES > sha512.txt
+                '''
+                sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
+                archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+            }
+        }
+
+        // Beta Release - matches beta.yml (*-beta tag only)
+        stage('Release: Beta') {
+            agent { label 'amd64' }
+            when {
+                expression { env.BUILD_TYPE == 'beta' }
+            }
+            steps {
+                sh '''
+                    echo "${VERSION}" > ${RELDIR}/version.txt
+
+                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
+                        [ -f "$f" ] || continue
+                        cp "$f" ${RELDIR}/
+                    done
+
+                    tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+                        --exclude='.forgejo' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='releases' --exclude='binaries' \
+                        --exclude='*.tar.gz' \
+                        -czf ${RELDIR}/${PROJECT_NAME}-${VERSION}-source.tar.gz .
+                '''
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -w /app \
+                        casjaysdev/blood:latest \
+                        sh scripts/sbom.sh ${RELDIR}/${PROJECT_NAME}-sbom.cdx.json
+                '''
+                sh '''
+                    cd ${RELDIR}
+                    FILES="$(ls)"
+                    sha256sum $FILES > sha256.txt
+                    sha512sum $FILES > sha512.txt
+                '''
+                sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
+                archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+            }
+        }
+
+        // Devel Release - matches devel.yml (main + scheduled)
+        stage('Release: Devel') {
+            agent { label 'amd64' }
+            when {
+                expression { env.BUILD_TYPE == 'devel' }
+            }
+            steps {
+                sh '''
+                    echo "${VERSION}" > ${RELDIR}/version.txt
+
+                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
+                        [ -f "$f" ] || continue
+                        cp "$f" ${RELDIR}/
+                    done
+
+                    tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
+                        --exclude='.forgejo' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='releases' --exclude='binaries' \
+                        --exclude='*.tar.gz' \
+                        -czf ${RELDIR}/${PROJECT_NAME}-${VERSION}-source.tar.gz .
+                '''
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -w /app \
+                        casjaysdev/blood:latest \
+                        sh scripts/sbom.sh ${RELDIR}/${PROJECT_NAME}-sbom.cdx.json
+                '''
+                sh '''
+                    cd ${RELDIR}
+                    FILES="$(ls)"
+                    sha256sum $FILES > sha256.txt
+                    sha512sum $FILES > sha512.txt
+                '''
+                sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
+                archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+            }
+        }
+
+        // Docker - matches docker.yml (eligible code-changing pushes to main, version tags and *-beta tags; documentation-only pushes are skipped)
+        stage('Docker') {
+            agent { label 'amd64' }
+            when {
+                anyOf {
+                    branch 'main'
+                    buildingTag()
+                }
+            }
+            steps {
+                script {
+                    def tags = "-t ${REGISTRY}:${COMMIT_ID}"
+
+                    if (env.BUILD_TYPE == 'release') {
+                        // Release tag - version, latest, YYMM
+                        def yymm = new Date().format('yyMM')
+                        tags += " -t ${REGISTRY}:${VERSION}"
+                        tags += " -t ${REGISTRY}:latest"
+                        tags += " -t ${REGISTRY}:${yymm}"
+                    } else if (env.BUILD_TYPE == 'beta') {
+                        // *-beta tag - beta
+                        tags += " -t ${REGISTRY}:beta"
+                    }
+                    // An eligible code-changing push to main - {commit_id} only (no :devel tag — see Docker Devel stage)
+
+                    // Login to container registry
+                    // Works with: ghcr.io, registry.gitlab.com, gitea/forgejo, docker.io
+                    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+                        sh """
+                            echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
+                        """
+                    }
+
+                    // Build multi-arch with OCI labels and manifest annotations
+                    sh """
+                        docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+                        docker buildx build \
+                            -f docker/Dockerfile \
+                            --platform linux/amd64,linux/arm64 \
+                            --build-arg VERSION="${VERSION}" \
+                            --build-arg COMMIT_ID="${COMMIT_ID}" \
+                            --build-arg BUILD_DATE="${BUILD_DATE}" \
+                            --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+                            --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+                            --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.title=${PROJECT_NAME}" \
+                            --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --label "org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+                            --label "org.opencontainers.image.licenses={distribution_license}" \
+                            --label "org.opencontainers.image.version=${VERSION}" \
+                            --label "org.opencontainers.image.created=${BUILD_DATE}" \
+                            --label "org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --label "maintainer={maintainer_label}" \
+                            --label "org.opencontainers.image.schema-version=${VERSION}" \
+                            --label "org.opencontainers.image.vcs-type=Git" \
+                            --label "com.github.containers.toolbox=false" \
+                            --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - standard image (alpine)" \
+                            --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+                            --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+                            --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+                            --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --annotation "manifest:maintainer={maintainer_label}" \
+                            --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+                            --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+                            --annotation "manifest:com.github.containers.toolbox=false" \
+                            ${tags} \
+                            --push \
+                            .
+                    """
+                    if (env.DOCKER_USERNAME) {
+                        withCredentials([string(credentialsId: 'DOCKER_TOKEN', variable: 'DOCKER_TOKEN')]) {
+                            sh """
+                                printf '%s' "\$DOCKER_TOKEN" | docker login "\${DOCKER_REGISTRY:-docker.io}" -u "\$DOCKER_USERNAME" --password-stdin
+                                DEST="\$(printf '%s' "\${DOCKER_REGISTRY:-docker.io}/\${DOCKER_ORG:-\$DOCKER_USERNAME}/${INTERNAL_NAME}" | tr '[:upper:]' '[:lower:]')"
+                                for ref in ${tags}; do [ "\$ref" = -t ] || docker buildx imagetools create -t "\$DEST:\${ref##*:}" "\$ref"; done
+                            """
+                        }
+                    }
+                }
+            }
+        }
+
+        // Docker All-in-One - matches docker.yml build-aio (eligible code-changing pushes to main, version tags and *-beta tags; documentation-only pushes are skipped)
+        // AIO uses same repo with -aio tag suffix: {repo}:{tag}-aio
+        stage('Docker AIO') {
+            agent { label 'amd64' }
+            when {
+                anyOf {
+                    branch 'main'
+                    buildingTag()
+                }
+            }
+            steps {
+                script {
+                    def tags = "-t ${REGISTRY}:${COMMIT_ID}-aio"
+
+                    if (env.BUILD_TYPE == 'release') {
+                        // Release tag - version, latest, YYMM
+                        def yymm = new Date().format('yyMM')
+                        tags += " -t ${REGISTRY}:${VERSION}-aio"
+                        tags += " -t ${REGISTRY}:latest-aio"
+                        tags += " -t ${REGISTRY}:${yymm}-aio"
+                    } else if (env.BUILD_TYPE == 'beta') {
+                        // *-beta tag - beta-aio
+                        tags += " -t ${REGISTRY}:beta-aio"
+                    }
+                    // All other branches - {commit_id}-aio only (no :devel-aio tag — Dockerfile.dev.aio does not exist)
+
+                    // Login to container registry
+                    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+                        sh """
+                            echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
+                        """
+                    }
+
+                    // Build multi-arch all-in-one with OCI labels and manifest annotations
+                    sh """
+                        docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+                        docker buildx build \
+                            -f docker/Dockerfile.aio \
+                            --platform linux/amd64,linux/arm64 \
+                            --build-arg VERSION="${VERSION}" \
+                            --build-arg COMMIT_ID="${COMMIT_ID}" \
+                            --build-arg BUILD_DATE="${BUILD_DATE}" \
+                            --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+                            --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+                            --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.title=${PROJECT_NAME}-aio" \
+                            --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --label "org.opencontainers.image.description=${PROJECT_NAME} - all-in-one (debian + postgresql + valkey + tor)" \
+                            --label "org.opencontainers.image.licenses={distribution_license}" \
+                            --label "org.opencontainers.image.version=${VERSION}" \
+                            --label "org.opencontainers.image.created=${BUILD_DATE}" \
+                            --label "org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --label "maintainer={maintainer_label}" \
+                            --label "org.opencontainers.image.schema-version=${VERSION}" \
+                            --label "org.opencontainers.image.vcs-type=Git" \
+                            --label "com.github.containers.toolbox=false" \
+                            --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}-aio" \
+                            --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - all-in-one (debian + postgresql + valkey + tor)" \
+                            --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+                            --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+                            --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+                            --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --annotation "manifest:maintainer={maintainer_label}" \
+                            --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
+                            --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+                            --annotation "manifest:com.github.containers.toolbox=false" \
+                            ${tags} \
+                            --push \
+                            .
+                    """
+                    if (env.DOCKER_USERNAME) {
+                        withCredentials([string(credentialsId: 'DOCKER_TOKEN', variable: 'DOCKER_TOKEN')]) {
+                            sh """
+                                printf '%s' "\$DOCKER_TOKEN" | docker login "\${DOCKER_REGISTRY:-docker.io}" -u "\$DOCKER_USERNAME" --password-stdin
+                                DEST="\$(printf '%s' "\${DOCKER_REGISTRY:-docker.io}/\${DOCKER_ORG:-\$DOCKER_USERNAME}/${INTERNAL_NAME}" | tr '[:upper:]' '[:lower:]')"
+                                for ref in ${tags}; do [ "\$ref" = -t ] || docker buildx imagetools create -t "\$DEST:\${ref##*:}" "\$ref"; done
+                            """
+                        }
+                    }
+                }
+            }
+        }
+
+        // Docker Devel - matches docker.yml build-devel job (eligible code-changing push to main + daily 4am cron, never tags)
+        // Guarded by branch 'main': it runs for eligible code-changing pushes and the scheduled main builds (3am and 4am); markdown-only commits are skipped by the SCM Skip plugin
+        // Dedicated stage, never folded into Docker/Docker AIO — no :devel-aio (Dockerfile.dev.aio does not exist)
+        stage('Docker Devel') {
+            agent { label 'amd64' }
+            when {
+                branch 'main'
+            }
+            steps {
+                script {
+                    // Login to container registry
+                    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+                        sh """
+                            echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
+                        """
+                    }
+
+                    // Build multi-arch devel image with OCI labels and manifest annotations
+                    sh """
+                        docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
+                        docker buildx build \
+                            -f docker/Dockerfile.dev \
+                            --platform linux/amd64,linux/arm64 \
+                            --build-arg VERSION="${COMMIT_ID}" \
+                            --build-arg COMMIT_ID="${COMMIT_ID}" \
+                            --build-arg BUILD_DATE="${BUILD_DATE}" \
+                            --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
+                            --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
+                            --label "org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --label "org.opencontainers.image.title=${PROJECT_NAME}-devel" \
+                            --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --label "org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+                            --label "org.opencontainers.image.licenses={distribution_license}" \
+                            --label "org.opencontainers.image.version=${COMMIT_ID}" \
+                            --label "org.opencontainers.image.created=${BUILD_DATE}" \
+                            --label "org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --label "org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --label "maintainer={maintainer_label}" \
+                            --label "org.opencontainers.image.schema-version=${COMMIT_ID}" \
+                            --label "org.opencontainers.image.vcs-type=Git" \
+                            --label "com.github.containers.toolbox=false" \
+                            --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
+                            --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}-devel" \
+                            --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - development image (alpine, debug mode)" \
+                            --annotation "manifest:org.opencontainers.image.licenses={distribution_license}" \
+                            --annotation "manifest:org.opencontainers.image.version=${COMMIT_ID}" \
+                            --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
+                            --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
+                            --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.source=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
+                            --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL}" \
+                            --annotation "manifest:maintainer={maintainer_label}" \
+                            --annotation "manifest:org.opencontainers.image.schema-version=${COMMIT_ID}" \
+                            --annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+                            --annotation "manifest:com.github.containers.toolbox=false" \
+                            -t ${REGISTRY}:devel \
+                            --push \
+                            .
+                    """
+                    if (env.DOCKER_USERNAME) {
+                        withCredentials([string(credentialsId: 'DOCKER_TOKEN', variable: 'DOCKER_TOKEN')]) {
+                            sh """
+                                printf '%s' "\$DOCKER_TOKEN" | docker login "\${DOCKER_REGISTRY:-docker.io}" -u "\$DOCKER_USERNAME" --password-stdin
+                                DEST="\$(printf '%s' "\${DOCKER_REGISTRY:-docker.io}/\${DOCKER_ORG:-\$DOCKER_USERNAME}/${INTERNAL_NAME}" | tr '[:upper:]' '[:lower:]')"
+                                for ref in ${REGISTRY}:devel; do [ "\$ref" = -t ] || docker buildx imagetools create -t "\$DEST:\${ref##*:}" "\$ref"; done
+                            """
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // Removes the disposable workspace, the binaries/ staging included, after archiveArtifacts.
+            cleanWs()
+        }
+    }
+}
+```
+
+## Jenkins Configuration
+
+### Required Settings
+
+| Setting | Value |
+|---------|-------|
+| Agent labels | `amd64` and `arm64` MUST be available |
+| Docker | Required on all agents (builds use casjaysdev/blood:latest) |
+| Docker buildx | Required on amd64 agent for multi-arch builds |
+| Project temporary directory | `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}`; configure the same absolute `TMPDIR` on all Jenkins agents |
+| Go caches and outputs | `${PROJECT_TMP_DIR}/blood/{pkgs,bin,release}`; `binaries/` of the Jenkins job workspace holds only the final artifact copies required by `archiveArtifacts` and is removed by `cleanWs()` |
+
+### Credentials Setup (Jenkins → Credentials → Add Credentials)
+
+Create a **Secret text** credential for your git provider's API token:
+
+| Git Provider | Credential ID | Token Source |
+|--------------|---------------|--------------|
+| GitHub | `github-token` | Settings → Developer settings → Personal access tokens |
+| Gitea | `gitea-token` | User Settings → Applications → Access Tokens |
+| Forgejo | `forgejo-token` | User Settings → Applications → Access Tokens |
+| GitLab | `gitlab-token` | User Settings → Access Tokens |
+| Docker Hub or another third-party registry | `DOCKER_TOKEN` | Account Settings → Security → Access Tokens |
+
+**Required Token Permissions:**
+
+| Provider | Permissions |
+|----------|-------------|
+| GitHub | `write:packages`, `read:packages`, `delete:packages` |
+| Gitea/Forgejo | `package:write` (or `write:package`) |
+| GitLab | `write_registry`, `read_registry` |
+| Docker Hub | Read/Write access |
+
+### Provider Configuration
+
+In the Jenkinsfile, uncomment the appropriate block:
+
+```groovy
+// ----- GITHUB (default) -----
+GIT_FQDN = 'github.com'
+GIT_CREDENTIALS_ID = 'github-token'
+REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
+
+// ----- GITEA / FORGEJO (self-hosted) -----
+// GIT_FQDN = 'git.example.com'
+// GIT_CREDENTIALS_ID = 'gitea-token'
+// REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+// DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/src/branch/main/docs"
+
+// ----- GITLAB (gitlab.com or self-hosted) -----
+// GIT_FQDN = 'gitlab.com'
+// GIT_CREDENTIALS_ID = 'gitlab-token'
+// REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
+// DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/-/tree/main/docs"
+```
+
+### Triggers Comparison
+
+| Release Type | GitHub Actions | Jenkins |
+|--------------|----------------|---------|
+| Stable | `release.yml` (tag push) | `BUILD_TYPE == 'release'` (tag) |
+| Beta | `beta.yml` (`*-beta` tag) | `BUILD_TYPE == 'beta'` (`*-beta` tag) |
+| Devel | `devel.yml` (schedule + main) | `BUILD_TYPE == 'devel'` (cron + main) |
+| Docker | `docker.yml` (eligible code-changing pushes to `main`, version and beta tags; documentation-only pushes skipped) | Docker stage (eligible code-changing pushes and tags; documentation-only pushes skipped) |
+| Docker devel | `docker.yml` `build-devel` job (eligible code-changing `main` pushes + daily schedule) | "Docker: Devel" stage (eligible main builds; documentation-only pushes skipped) + 4am cron |
+
+---
+
+# CHECKPOINT 5: BUILD & DEPLOYMENT VERIFICATION
+
+Before proceeding, confirm you understand:
+- [ ] Docker uses tini as init, Alpine base
+- [ ] Makefile has exactly 6 targets (build, test, release, docker, clean, help); no `all`
+- [ ] Binary naming: NEVER include -musl suffix
+- [ ] All 8 platform builds required (4 OS x 2 arch)
+- [ ] CLI builds (if src/client/ exists): 8 additional binaries with `-cli` suffix
+
+**CI/CD Equivalence:**
+
+| Feature | GitHub Actions | Gitea/Forgejo | GitLab CI | Jenkins |
+|---------|----------------|---------------|-----------|---------|
+| Stable release | `release.yml` | `release.yml` | `rules: tag` | `BUILD_TYPE == 'release'` |
+| Beta release | `beta.yml` | `beta.yml` | `rules: if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/` | `BUILD_TYPE == 'beta'` |
+| Devel release | `devel.yml` | `devel.yml` | `rules: schedule` | `BUILD_TYPE == 'devel'` |
+| Docker images | `docker.yml` | `docker.yml` | `docker:build` | Docker stage |
+| Self-hosted | No | Yes | Yes | Yes |
+
+---
 
 # PART 29: TESTING AND DEVELOPMENT
 
