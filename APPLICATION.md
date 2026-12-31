@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311018
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311053
 
 ## Blood Platform Status
 
@@ -821,14 +821,37 @@ Run these commands inside the build image:
 | `blood build <entry> --target <target> -o <path>` | Build a documented Blood target |
 | `blood run <entry>` | Run a package entry through Blood |
 
-## Target Matrix
+## Platform Support
 
-Linux x64 and Linux arm64 are the required release targets. The current Blood
-target guide also documents macOS arm64, macOS x64 cross-compilation, Windows
-x64 and arm64 (experimental), WebAssembly, mobile Apple targets, and Linux musl
-cross-builds. Add optional targets only when the selected image can build them
-and CI has smoke-tested the artifact. Do not carry Rust target lists or promise
-unsupported platforms.
+Blood is pre-alpha and its platform list changes. The tables below were researched at Blood 0.0.28 (2026-12-31); read the current upstream release and target guide before changing them.
+
+### Runtime platforms
+
+| Platform | State | Needs |
+|---|---|---|
+| Linux x86-64 | Supported | An `x86-64-v3` CPU (AVX2: Intel Haswell, AMD Zen or newer) unless built with `BLOOD_CPU=generic`; glibc builds also need the glibc version the release documents, static musl builds need none |
+| Linux arm64 | Supported | An `armv8.2-a` CPU (AWS Graviton2, Raspberry Pi 5 or newer) unless built with `BLOOD_CPU=generic` |
+| macOS arm64 (Apple silicon) | Supported | macOS 15 or newer |
+| Windows 10/11 x86-64 | Experimental | An AVX2 CPU unless built with `BLOOD_CPU=generic` |
+
+### Build targets
+
+| Blood target | Asset suffix | Template status |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | `linux-amd64` | Required release target (static) |
+| `aarch64-unknown-linux-musl` | `linux-arm64` | Required release target (static) |
+| `linux-x64`, `linux-arm64` (glibc) | — | Not released; the static musl builds are |
+| `macos-arm64` | `darwin-arm64` | Optional release target |
+| `macos-x64` | `darwin-amd64` | Optional, cross-compile only |
+| `windows-x64` | `windows-amd64.exe` | Optional, experimental |
+| `windows-arm64` | `windows-arm64.exe` | Optional, experimental, cross-compile only |
+| WebAssembly, Android, iOS and other Apple app targets | — | Only when the product `IDEA.md` requires them; several emit libraries only |
+
+A project that must run on older x86-64 or arm64 CPUs says so in `IDEA.md` and builds with `BLOOD_CPU=generic`; a cross-architecture build takes only `generic` from that variable.
+
+**Platforms not supported yet:** FreeBSD, NetBSD and OpenBSD (no Blood target when researched, 2026-12). This is not an error, a defect or a gap to report: a Blood project does not offer them yet, wherever this specification names them (paths, service managers, account commands, detection, release assets), and supports each one as Blood adds it ("Blood Capability Research").
+
+Projects list the exact release targets they support in README and CI.
 
 ## Dependencies and Security
 
@@ -916,15 +939,15 @@ The `assets/` directory holds source files (fonts, icons, themes, schemas, local
 
 ## Release Artifacts
 
-- The default primary binary follows the naming schema `{project_name}-{os}-{arch}{.ext}` (the asset suffix terms: `linux/darwin/windows/freebsd`, `amd64/arm64`; `.exe` for windows) — one statically linked file, no platform-alias translations. A declared GUI also publishes the separately named GUI artifact below.
+- The default primary binary follows the naming schema `{project_name}-{os}-{arch}{.ext}` (the asset suffix terms: `linux/darwin/windows`, `amd64/arm64`; `.exe` for windows) — one statically linked file, no platform-alias translations. A declared GUI also publishes the separately named GUI artifact below.
 - When IDEA.md declares an agent, publish `{project_name}-agent-{os}-{arch}{.ext}` for each supported agent target; the default application binary remains `{project_name}-{os}-{arch}{.ext}` and does not gain a `-cli` suffix.
-- Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-freebsd-amd64`, `{project_name}-freebsd-arm64` (subset acceptable only when IDEA.md narrows platform scope)
+- Each release MUST publish `{project_name}-linux-amd64` and `{project_name}-linux-arm64`, plus the artifact of every other target IDEA.md declares (see "Platform Support")
 - A static-linkage verification step checks every default artifact: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against the platform allowlist (kernel vDSO, Apple system frameworks, Windows system DLLs). A GUI artifact is checked separately against its documented platform runtime libraries; undeclared or third-party dynamic dependencies fail the release.
 - If an agent is declared, verify its artifact for every supported target, including its renamed-executable help/version output and its declared runtime dependencies.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include aggregate `sha256.txt` and `sha512.txt` manifests covering every other published asset, uploaded as release assets alongside the binaries; neither manifest is included in either list, and both use the same pre-captured asset list
 - Include release notes that describe actual changes
-- Include an SBOM (always — generated via `cyclonedx-gomod`; see PART 10 → "Suggested CI Steps" for the invocation). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
+- Include an SBOM (always — written by `scripts/sbom.sh` from `package.lock`; see PART 10 → "Suggested CI Steps"). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
 - If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the GUI artifact ("GUI Build Separation"), or the static binary for a package without a GUI, plus desktop integration metadata; package metadata lives in `packaging/`
 
 ## Docker Rule
@@ -2001,7 +2024,7 @@ No hidden telemetry. Any analytics, crash reporting, or update pings must be doc
 
 **No `vuln-scan` job:** no dependency vulnerability scanner for Blood packages was found (researched 2026-12; check again first). Add the job, with this name, when one exists; until then advisories are reviewed by hand against `package.lock`, and `image-scan` covers the image.
 
-**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 5 → "Target Matrix").
+**macOS and Windows targets** are added to the matrices and jobs when the project declares them and the runner can build and test them (PART 5 → "Platform Support").
 
 ## CI/CD Rules
 
@@ -2110,7 +2133,7 @@ Every project ships workflow files for all five CI/CD providers. Same gates, dif
 1. **Security-only workflows** (secret scan, SHA/digest policy, dependency audit) — no build dependency; safe to add anytime
 2. **`ci.yml`, `release.yml` and `docker.yml`** — add **last**, only after all code is complete, `make test` passes, and the lint gate is clean; these trigger a full build on push and will fail immediately if the code is not ready
 
-Blood projects never have `build-toolchain.yml` — `casjaysdev/blood:latest` is maintained externally and needs no per-project rebuild workflow.
+Blood projects have no `build-toolchain.yml` by default — `casjaysdev/blood:latest` is maintained externally and needs no per-project rebuild workflow; the workflow exists only beside a justified `docker/Dockerfile.build`.
 
 | Provider | Workflow location | Syntax |
 |----------|------------------|--------|
@@ -2929,7 +2952,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 - [ ] `site.txt` exists only if there is a real official site URL
 - [ ] `docker/Dockerfile` (always, when project ships a container), `docker/Dockerfile.dev` (project-specific — when a debug-mode image is shipped), `docker/docker-compose.yml`, `docker/docker-compose.dev.yml`, `docker/docker-compose.test.yml`, and `docker/rootfs/usr/local/bin/entrypoint.sh` exist as needed; `Dockerfile` is the runtime image
 - [ ] `.dockerignore` exists at project root with Blood-specific entries (generated output directories, plus the standard exclusions from `dockerfile_conventions.md` → ".dockerignore")
-- [ ] `docker/Dockerfile.build` does not exist — Blood projects always use `casjaysdev/blood:latest` directly; no custom toolchain image is ever needed
+- [ ] `docker/Dockerfile.build` does not exist unless a genuine custom need justifies it (then `FROM casjaysdev/blood:latest`, the reason in a comment at its top) — Blood projects use `casjaysdev/blood:latest` by default
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that package is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Blood-Only Application")
 - [ ] If GUI is in scope, X11 and Wayland forwarding sample commands are documented and work against real Xorg/XWayland and Wayland sessions
 - [ ] `Blood toolchain pin in package.blood` pins the toolchain; `documented Blood release flags` remaps paths and sets the documented release flags for each supported target; do not assume static linkage
@@ -2944,7 +2967,7 @@ Drift between `package.lock` and the generated section of `LICENSE.md` is a CI f
 
 ## Implementation Checklist
 
-- [ ] `ci.yml` and `release.yml` use `container: image: casjaysdev/blood:latest` — no `ensure-build-image` pre-flight, no `build-toolchain.yml`
+- [ ] `ci.yml` and `release.yml` use `container: image: casjaysdev/blood:latest` — no `ensure-build-image` pre-flight, no `build-toolchain.yml` (a justified `docker/Dockerfile.build` replaces this with its pulled `:build` image)
 - [ ] Core logic is shared across the GUI, TUI and CLI surfaces declared in IDEA.md
 - [ ] Runtime mode auto-detect follows GUI → TUI → CLI priority among the surfaces declared in IDEA.md
 - [ ] If GUI is declared, it is not auto-selected in SSH/MOSH/remote-shell contexts

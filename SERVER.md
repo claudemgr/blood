@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612311043
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612311053
 
 ## Blood Platform Status
 
@@ -473,11 +473,7 @@ Build the Blood package entry declared in `package.blood` from `.blood` source
 files. Run `blood check`, `blood lint`, `blood test`, and release builds inside
 `casjaysdev/blood:latest`.
 
-Linux x64 and Linux arm64 are the required release targets. Other targets are
-optional and must match Blood's current documented target matrix. Windows is
-experimental and macOS x64 is cross-compile only in that matrix. Do not require
-FreeBSD, NetBSD, OpenBSD, or a Rust-only target unless Blood adds and verifies
-that target.
+Release targets, runtime platforms and the platforms not supported yet are defined in "Platform Support".
 
 Deliver one executable per declared application entry and target. Do not assume
 every executable is self-contained or that every target can embed assets.
@@ -1329,8 +1325,8 @@ Quick reference: Accept `yes/no`, `true/false`, `1/0`, `on/off`, `enable/disable
 | Create enterprise/premium tiers | All features free for all users, always |
 | Use singular directory names | Use plural: `handlers/`, `models/`, not `handler/`, `model/` |
 | Run Blood locally | Use `make build` / `make test` (containers only) |
-| Create `docker/Dockerfile.build` | Blood uses `casjaysdev/blood:latest` directly in CI |
-| Create `build-toolchain.yml` | Blood projects have no build-toolchain workflow |
+| Create `docker/Dockerfile.build` without a genuine custom need | Blood uses `casjaysdev/blood:latest` directly in CI by default |
+| Create `build-toolchain.yml` without a justified `docker/Dockerfile.build` | Blood projects have no build-toolchain workflow by default |
 
 ## Files & Directories Master Rules
 
@@ -6809,26 +6805,35 @@ cd /path/to/project && docker build -f docker/Dockerfile .
 
 ## Platform Support
 
-Blood target names and support status come from the current upstream target
-matrix. Do not import Blood target triples or promise a target that the pinned
-Blood compiler has not verified.
+Blood is pre-alpha and its platform list changes. The tables below were researched at Blood 0.0.28 (2026-12-31); read the current upstream release and target guide before changing them.
 
-| Target | Template status |
-|---|---|
-| `linux-x64` | Required release target |
-| `linux-arm64` | Required release target |
-| `linux-x64` with `linux-x64` | Optional Linux artifact; linkage follows the documented Blood target |
-| `linux-arm64` with `linux-arm64` | Optional Linux artifact; linkage follows the documented Blood target |
-| `macos-arm64` | Optional release target |
-| `macos-x64` | Optional cross-compile target |
-| `windows-x64` | Optional experimental target |
-| `windows-arm64` | Optional experimental cross-compile target |
-| WebAssembly and mobile Apple targets | Optional only when the product IDEA explicitly requires them |
+### Runtime platforms
 
-Projects list the exact release targets they support in README and CI. Use
-Blood's accepted target names or LLVM triples from its current target guide.
-`blood build` must fail closed for unsupported targets; never add a Blood target
-or infer support from a similarly named Blood target.
+| Platform | State | Needs |
+|---|---|---|
+| Linux x86-64 | Supported | An `x86-64-v3` CPU (AVX2: Intel Haswell, AMD Zen or newer) unless built with `BLOOD_CPU=generic`; glibc builds also need the glibc version the release documents, static musl builds need none |
+| Linux arm64 | Supported | An `armv8.2-a` CPU (AWS Graviton2, Raspberry Pi 5 or newer) unless built with `BLOOD_CPU=generic` |
+| macOS arm64 (Apple silicon) | Supported | macOS 15 or newer |
+| Windows 10/11 x86-64 | Experimental | An AVX2 CPU unless built with `BLOOD_CPU=generic` |
+
+### Build targets
+
+| Blood target | Asset suffix | Template status |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | `linux-amd64` | Required release target (static) |
+| `aarch64-unknown-linux-musl` | `linux-arm64` | Required release target (static) |
+| `linux-x64`, `linux-arm64` (glibc) | — | Not released; the static musl builds are |
+| `macos-arm64` | `darwin-arm64` | Optional release target |
+| `macos-x64` | `darwin-amd64` | Optional, cross-compile only |
+| `windows-x64` | `windows-amd64.exe` | Optional, experimental |
+| `windows-arm64` | `windows-arm64.exe` | Optional, experimental, cross-compile only |
+| WebAssembly, Android, iOS and other Apple app targets | — | Only when the product `IDEA.md` requires them; several emit libraries only |
+
+A project that must run on older x86-64 or arm64 CPUs says so in `IDEA.md` and builds with `BLOOD_CPU=generic`; a cross-architecture build takes only `generic` from that variable.
+
+**Platforms not supported yet:** FreeBSD, NetBSD and OpenBSD (no Blood target when researched, 2026-12). This is not an error, a defect or a gap to report: a Blood project does not offer them yet, wherever this specification names them (paths, service managers, account commands, detection, release assets), and supports each one as Blood adds it ("Blood Capability Research").
+
+Projects list the exact release targets they support in README and CI.
 
 ## Blood Version
 
@@ -6955,7 +6960,7 @@ pub fn hash_token(token: &str) -> String {
 Before proceeding, confirm you understand:
 - [ ] Project directory structure
 - [ ] Variable syntax (`{}` = variable, no `{}` = literal)
-- [ ] All 4 OSes must be supported
+- [ ] Linux must be supported; macOS and Windows where declared ("Platform Support")
 - [ ] Both AMD64 and ARM64 must be supported
 - [ ] Use an exact Blood compiler version supported by `casjaysdev/blood:latest` and pin it in `package.blood`
 
@@ -48227,7 +48232,7 @@ All workflows MUST set these environment variables:
 
 **File:** `.github/workflows/ci.yml`
 
-Runs on push and pull requests; security jobs (`secret-scan`, `workflow-policy`, `image-scan`) also run on the weekly schedule. Every job except `secret-scan`, `image-scan` and the scheduled database-compatibility job runs inside `container: image: casjaysdev/blood:latest` — never installs tools inline. No `ensure-build-image` gate, no `build-toolchain.yml`.
+Runs on push and pull requests; security jobs (`secret-scan`, `workflow-policy`, `image-scan`) also run on the weekly schedule. Every job except `secret-scan`, `image-scan` and the scheduled database-compatibility job runs inside `container: image: casjaysdev/blood:latest` — never installs tools inline. No `ensure-build-image` gate, no `build-toolchain.yml` by default.
 
 **Host-runner jobs:** `secret-scan` and `image-scan` run directly on the host runner (`runs-on: ubuntu-26.04`, NO `container:`): the docker-based truffleHog action and the image build need the host Docker daemon, which a job inside the toolchain container does not have. They install no tool inline either (pinned actions only). `image-scan` has no `needs`: it builds its own image, so the weekly schedule, where `build` is skipped, still runs it.
 
@@ -51259,7 +51264,7 @@ release:beta:
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
 
 # =============================================================================
-# DEVEL BUILDS (daily schedule + eligible code-changing main push) - All 8 platforms
+# DEVEL BUILDS (daily schedule + eligible code-changing main push) - every declared target
 # =============================================================================
 
 build:devel:
@@ -51706,7 +51711,7 @@ Jenkins provides equivalent functionality to GitHub Actions, Gitea Actions, and 
 | Setting | Value |
 |---------|-------|
 | Agents | `arm64`, `amd64` (both required) |
-| Build | All 8 platforms in parallel |
+| Build | every declared target in parallel |
 | Triggers | Tag push (release and `*-beta`), main, scheduled daily |
 
 ## Triggers (Matching GitHub Actions)
@@ -52513,8 +52518,8 @@ Before proceeding, confirm you understand:
 - [ ] Docker uses tini as init, Alpine base
 - [ ] Makefile has exactly 6 targets (build, test, release, docker, clean, help); no `all`
 - [ ] Binary naming: NEVER include -musl suffix
-- [ ] All 8 platform builds required (4 OS x 2 arch)
-- [ ] CLI builds (if src/client/ exists): 8 additional binaries with `-cli` suffix
+- [ ] Linux amd64 and arm64 builds required, plus every other declared target ("Build Matrix")
+- [ ] CLI builds (if src/client/ exists): one additional `-cli` binary per built target
 
 **CI/CD Equivalence:**
 
@@ -73349,7 +73354,7 @@ make docker
 - [ ] The previous stable tag is found for every stable form (`1.2.3`, `v1.2.3`, `V1.2.3`) with beta tags excluded
 - [ ] GitLab schedules carry `SCHEDULE_TARGET` (`binary` for the devel binary run, `image` for the devel image run) and each job's schedule rule checks it
 - [ ] `.github/workflows/ci.yml` — build, test, lint, coverage, and all security jobs using `container: image: casjaysdev/blood:latest`
-- [ ] NO `build-toolchain.yml` — Blood projects use `casjaysdev/blood:latest` directly; never create a toolchain image workflow
+- [ ] No `build-toolchain.yml` unless a justified `docker/Dockerfile.build` exists — Blood projects use `casjaysdev/blood:latest` directly by default
 - [ ] release.yml - Stable releases (blood-dist)
 - [ ] beta.yml - Beta releases
 - [ ] License review is manual unless a verified external scanner is explicitly configured
@@ -74561,7 +74566,7 @@ When bootstrapping a new project from this specification:
 1. **Create docker/Dockerfile** - Multi-stage build (`casjaysdev/blood:latest` builder, Alpine runtime)
 2. **Create docker-compose files** - Production, dev, test
 3. **Create entrypoint.sh** - Container initialization
-4. **Create .github/workflows/** - All CI/CD workflows (use `container: image: casjaysdev/blood:latest` directly; no `build-toolchain.yml`)
+4. **Create .github/workflows/** - All CI/CD workflows (use `container: image: casjaysdev/blood:latest` directly; no `build-toolchain.yml` by default)
 5. **Create Makefile targets** - build, docker, release
 
 **Test:** Docker build succeeds, container runs
@@ -74700,7 +74705,7 @@ Implement the required client, then any project-specific optional features:
 
 - [ ] Docker builds successfully
 - [ ] Docker Compose files work (prod, dev, test)
-- [ ] CI uses `container: image: casjaysdev/blood:latest` directly — no `docker/Dockerfile.build`, no `build-toolchain.yml`
+- [ ] CI uses `container: image: casjaysdev/blood:latest` directly — no `docker/Dockerfile.build`, no `build-toolchain.yml` (unless a genuine custom need justifies them)
 - [ ] CI/CD workflows configured
 - [ ] Automated builds work
 - [ ] Multi-platform builds work (declared Blood targets)
@@ -74739,8 +74744,8 @@ Implement the required client, then any project-specific optional features:
 | Skipping documentation | Users can't use the project | Write docs as you build |
 | Building for one platform only | Fails CI/CD | Test multi-platform early |
 | Ignoring theme system | Hard to retrofit later | Implement themes from start |
-| Creating `docker/Dockerfile.build` | Violates Blood CI rules | Use `casjaysdev/blood:latest` directly in CI |
-| Adding `build-toolchain.yml` | Violates Blood CI rules | No toolchain workflow for Blood projects |
+| Creating `docker/Dockerfile.build` without a genuine custom need | Violates Blood CI rules | Use `casjaysdev/blood:latest` directly in CI |
+| Adding `build-toolchain.yml` without a justified `docker/Dockerfile.build` | Violates Blood CI rules | No toolchain workflow by default |
 
 ---
 
