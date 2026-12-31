@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311337
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311352
 
 ## Blood Platform Status
 
@@ -621,48 +621,61 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 ## Reference Detection Logic
 
-```text
-pub enum UiMode {
-    Gui,
-    Tui,
-    Cli,
+```blood
+@derive(Copy)
+pub enum UiMode { Gui, Tui, Cli }
+
+// forced is the mode the --ui flag or a configuration key asked for
+@derive(Copy)
+pub struct Capabilities {
+    forced: Option<UiMode>,
+    gui_supported: bool,
+    tui_supported: bool,
+    tui_requires_formatting: bool,
+    local_windows_session: bool,
+    local_macos_session: bool,
+    interactive_launch: bool,
+    stdin_tty: bool,
+    stdout_tty: bool,
+    machine_output_requested: bool,
 }
 
-pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
-    if let Some(forced) = env.forced_ui_mode() {
-        return forced;
+fn env_value(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+pub fn detect_ui_mode(caps: Capabilities) -> UiMode needs { std.sys.Env } {
+    if caps.forced is .Some(forced) { return forced }
+
+    let remote_shell = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "MOSH_IP", "MOSH_KEY"]
+    let remote = false
+    for name in remote_shell {
+        if std.sys.Env.var(name).is_some() { remote = true }
     }
 
-    let remote_shell = env.has_any(&[
-        "SSH_CONNECTION",
-        "SSH_CLIENT",
-        "SSH_TTY",
-        "MOSH_IP",
-        "MOSH_KEY",
-    ]);
-
-    let display_available = env.has("WAYLAND_DISPLAY")
-        || env.has("DISPLAY")
+    let display_available = std.sys.Env.var("WAYLAND_DISPLAY").is_some()
+        || std.sys.Env.var("DISPLAY").is_some()
         || caps.local_windows_session
-        || caps.local_macos_session;
+        || caps.local_macos_session
+    let dumb = env_value("TERM") == "dumb"
 
-    if caps.gui_supported && !env.is("TERM", "dumb") && !remote_shell && display_available && caps.interactive_launch {
-        return UiMode::Gui;
+    if caps.gui_supported && !dumb && !remote && display_available && caps.interactive_launch {
+        return .Gui
     }
 
     let plain_or_noninteractive = !caps.stdin_tty
         || !caps.stdout_tty
-        || env.is("TERM", "dumb")
-        || env.truthy("CI")
-        || (env.non_empty("NO_COLOR") && caps.tui_requires_formatting)
-        || caps.machine_output_requested;
+        || dumb
+        || truthy(env_value("CI"))
+        || (!env_value("NO_COLOR").is_empty() && caps.tui_requires_formatting)
+        || caps.machine_output_requested
 
-    if caps.tui_supported && !plain_or_noninteractive {
-        return UiMode::Tui;
-    }
+    if caps.tui_supported && !plain_or_noninteractive { return .Tui }
 
-    UiMode::Cli
+    .Cli
 }
+
+// truthy is the project's boolean helper ("Boolean Handling")
 ```
 
 ## Behavior Rules by Mode
@@ -1201,6 +1214,8 @@ Only the composition root reads `package::build_info` for startup metadata and p
 
 ## Makefile
 
+**Seven targets (`build`, `test`, `lint`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.**
+
 ```makefile
 # PROJECT_NAME and PROJECT_ORG: IDEA.md project variables first (the same source as {project_name}), then the git remote, then the directory path (NEVER hardcode)
 PROJECT_NAME := $(shell sed -n 's/^project_name:[[:space:]]*//p' IDEA.md 2>/dev/null | head -n1 | tr -d '[:space:]')
@@ -1690,32 +1705,17 @@ When `NO_COLOR` is set and non-empty, disable all ANSI color and emoji output: p
 
 ### Color Enablement Precedence
 
-```text
-/// Return true if color output should be used
-pub fn color_enabled(force_color: Option<bool>) -> bool {
-    // A non-empty NO_COLOR disables all color; nothing overrides it.
-    if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
-        return false;
-    }
-    if force_color == Some(false) {
-        return false;
-    }
-    // TERM=dumb blocks configured and automatic color; an explicit --color=on is the sole override.
-    if std::env::var("TERM").map(|v| v == "dumb").unwrap_or(false) {
-        return force_color == Some(true);
-    }
-    if let Some(forced) = force_color {
-        return forced;
-    }
-    if let Some(cfg) = get_config() {
-        if cfg.terminal.color_set {
-            return cfg.terminal.color;
-        }
-    }
-    if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
-        return false;
-    }
-    atty::is(atty::Stream::Stdout)
+```blood
+// color_enabled reports whether color output is used; forced is --color, configured is the config value
+pub fn color_enabled(forced: Option<bool>, configured: Option<bool>, stdout_tty: bool) -> bool needs { std.sys.Env } {
+    // A non-empty NO_COLOR disables all color; nothing overrides it
+    if !env_value("NO_COLOR").is_empty() { return false }
+    if forced == .Some(false) { return false }
+    // TERM=dumb blocks configured and automatic color; an explicit --color=on is the sole override
+    if env_value("TERM") == "dumb" { return forced == .Some(true) }
+    if forced is .Some(value) { return value }
+    if configured is .Some(value) { return value }
+    stdout_tty
 }
 ```
 
@@ -1826,40 +1826,34 @@ How each surface uses it:
 | `error` | `BrightRed` | `Red` |
 | `info` | `BrightBlue` | `Blue` |
 
-```text
-// TerminalPalette holds ANSI 16-color indices (0-15) for TUI/CLI.
-// tui::style::Color::Indexed() and the ESC[38;5;{n}m escape both
-// accept these indices directly.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+```blood
+// TerminalPalette holds ANSI 16-color indices (0-15) for TUI/CLI
+@derive(Copy)
 pub struct TerminalPalette {
-    pub foreground: String,
-    pub muted: String,
-    pub subtle: String,
-    pub disabled: String,
-    pub on_accent: String,
-    pub primary: String,
-    pub success: String,
-    pub warning: String,
-    pub error: String,
-    pub info: String,
-    pub border: String,
+    pub foreground: u8,
+    pub muted: u8,
+    pub subtle: u8,
+    pub disabled: u8,
+    pub on_accent: u8,
+    pub primary: u8,
+    pub success: u8,
+    pub warning: u8,
+    pub error: u8,
+    pub info: u8,
+    pub border: u8,
 }
 
 pub fn terminal_palette_dark() -> TerminalPalette {
     TerminalPalette {
-        foreground: "15".into(), muted: "7".into(), subtle: "8".into(),
-        disabled: "8".into(), on_accent: "0".into(), primary: "13".into(),
-        success: "10".into(), warning: "11".into(), error: "9".into(),
-        info: "12".into(), border: "13".into(),
+        foreground: 15, muted: 7, subtle: 8, disabled: 8, on_accent: 0, primary: 13,
+        success: 10, warning: 11, error: 9, info: 12, border: 13,
     }
 }
 
 pub fn terminal_palette_light() -> TerminalPalette {
     TerminalPalette {
-        foreground: "0".into(), muted: "8".into(), subtle: "8".into(),
-        disabled: "8".into(), on_accent: "15".into(), primary: "4".into(),
-        success: "2".into(), warning: "3".into(), error: "1".into(),
-        info: "4".into(), border: "4".into(),
+        foreground: 0, muted: 8, subtle: 8, disabled: 8, on_accent: 15, primary: 4,
+        success: 2, warning: 3, error: 1, info: 4, border: 4,
     }
 }
 ```
