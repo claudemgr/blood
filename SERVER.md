@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310806
+# {PROJECT_NAME} BLOOD SERVER Specification - 0.0.202612310820
 
 ## Blood Platform Status
 
@@ -687,7 +687,7 @@ let primary_ip = "192.168.1.50".parse::<Blood network-address type>().unwrap();
 | **Duration** | Connection check: hold the full target for 2 to 3 minutes after the ramp (3 minutes by default), never longer unless the user asks for it. Soak (part of the acceptance run): 2 minutes right after the connection check, under a steady load whose connection count and request rate are written in the report (default: 10% of the connection target, each connection sending one health request per interval); the memory and handle criteria below are measured over it against its own baseline (the Soak phase row). Long soak: 24 hours under the same load, ONLY when the user explicitly asks for it; it is never part of an automatic test, a checklist pass, a CI job or the acceptance run |
 | **Pass: connections** | At the end of the hold at least 99.9% of the target connections are established and received a valid response, at the end of the soak at least 99.9% of the soak share are, and the process did not crash, restart or get killed |
 | **Pass: latency** | The p99 of the health request during the hold is at most twice the p99 measured with 1% of the target open |
-| **Pass: memory and handles** | After the warm-up of each phase (the hold: the ramp and its first 10%; the soak: the closes and its first 10%) resident memory, the open-descriptor count and the goroutine or thread count each stay within 10% of their value at the end of that warm-up, with no steadily rising trend over the rest of the phase |
+| **Pass: memory and handles** | After the warm-up of each phase (the hold: the ramp and its first 10%; the soak: the closes and its first 10%) resident memory, the open-descriptor count and the task or thread count each stay within 10% of their value at the end of that warm-up, with no steadily rising trend over the rest of the phase |
 | **Output** | The run writes its report outside the project tree ("Temporary Directory Structure"), and a failed run names the first criterion that failed |
 
 **Concrete concurrency cap (required, not optional prose):** the "capped task pool" above MUST use `limit.max_active_requests`, distinct from the worker-thread-count example below (thread count sizes the executor; this caps in-flight requests):
@@ -5480,6 +5480,8 @@ By using this software, you acknowledge that you have read and understood this d
 
 #### URL Standards (PROJECT-WIDE)
 
+**OfficialSite usage:** public-site metadata, and the DEFAULT server of the CLI client and the agent. Their server is resolved in the order of "Server Address Resolution" (`--server`, the server environment variable, `DOMAIN` with `PORT`, the config's `server.url`, the discovered cluster nodes, then the embedded `OfficialSite`); every candidate must pass the `/api/autodiscover` check, and when none does an interactive CLI opens the setup wizard while noninteractive use and the agent stop with ONE error naming `--server`. A server found through the embedded `OfficialSite` is used, never written to `cli.yml` by itself (the setup wizard may offer to save it). `--help` shows it as the default when it is set.
+
 `official_site` is public project metadata and may be a GitHub repository URL. When it is a URL whose `GET /api/autodiscover` answers with this project's discovery document ("Server Address Resolution"), it is also the DEFAULT server of the CLI client and the agent ("OfficialSite usage"); documentation still never builds API example URLs from it.
 
 | Context | URL format | Rule |
@@ -6151,6 +6153,56 @@ revision, SPDX identifier, copyright notice, and any required license text in
 updated.
 
 The Blood package lock does not verify licenses or known vulnerabilities.
+
+## Embedded Datasets and Content (Provenance Before Embedding)
+
+**Provenance applies to licensed works, not to data.** A licensed work is something distributed under its own license or terms that the project ships: a font, an icon set, an image, sound or video asset, a GeoIP-style database, a published dataset or corpus, a third-party translation catalogue, or code. Only a licensed work has provenance to document. Everything else is used as given (`src/data/**`, test fixtures, sample data and any content the owner supplies, copied or exported from web pages included): no provenance record, license or permission check, ownership question or `source` key, ever. The owner supplying it is the authorization, and the AI never asks about it.
+
+| For a licensed work | Rule |
+|----------|------|
+| **Source and item-level license** | Record origin, author or publisher, version, license identifier and text/reference, retrieval date, and modifications for each independently licensed item (including each page in a multi-source corpus) |
+| **Terms** | Verify the license permits this exact copying, modification, packaging, and redistribution. Independent content may keep its own license when distributed separately; attribution alone does not grant permission |
+| **Attribution** | The notice the terms require (author, license, link, changes made) |
+| **Record** | In the project's third-party notices (`LICENSE.md`, "Third-Party Licenses") and on the attribution surface (`/server/about`, or the README when the project has no web page) |
+| **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
+| **Content the AI has to write** | When a feature needs records the owner did not supply and IDEA.md names no corpus, the AI writes original content: the records carry `source: "original"`, belong to the owner, are released under the project's license and add no third-party notice. It does not ask |
+| **Unknown or unusable terms** | A licensed work the AI would obtain itself, whose license is unknown or forbids redistribution, is not used: the AI takes another or writes original content |
+| **Generated content** | Content the AI writes at the owner's direction is the owner's, is listed under "Original content" on the attribution surface, and names no third party and never an invented source |
+| **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, I18N & A11Y → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
+
+# PART 3: PROJECT STRUCTURE
+
+## Project Information
+
+| Field | Value |
+|-------|-------|
+| **Name** | {project_name} |
+| **Organization** | {project_org} |
+| **Official Site** | `{official_site}` when defined; omitted otherwise |
+| **Repository** | {PLATFORM_REPO_URL} |
+| **README** | README.md |
+| **License** | `LICENSE.md`: source MIT, binaries GPL-3.0-or-later |
+| **Embedded Licenses** | The `# 3. Attributions` part of LICENSE.md |
+
+## Project Description
+
+{Brief description of what this project does}
+
+## Project-Specific Features
+
+{List features unique to this project}
+
+---
+
+## Variables
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `{project_name}` | Project name (inferred from path) | `jokes` |
+| `{project_org}` | Organization name (inferred from path) | `apimgr` |
+| `{gitprovider}` | Blood hosting provider | `github`, `gitlab`, `private` |
+| **Rule** | Anything in `{}` is a variable | |
+| **Rule** | Anything NOT in `{}` is literal | `/etc/letsencrypt/live` is a real path |
 
 ### Inferring Variables from Path
 
@@ -11947,7 +11999,7 @@ PHASE 5: Server startup (actual server start)
 |------|----------|
 | **One event, one line** | Every event is logged exactly once, as a plain-text log line (no icons, colors or box drawing: "Console Output Rules"). A decorated copy of the same event (`✅ GraphQL API enabled`, `⚠️ Failed to start ...`, `📡 For documentation see ...`, `🕐 Ready: ...`) is a second line and is forbidden. The startup banner and `--status` are the only decorated output |
 | **No extra console lines** | Nothing but the banner (step 20) and log lines is written to the console at startup. "Ready", "Documentation" and "feature enabled" announcements are NOT separate lines: the banner carries the URLs, and a feature is logged once at INFO when it starts |
-| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any goroutine (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
+| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any task (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
 | **Banner header** | Line 1 of "Responsive Startup Banner" (`{app_name}: {project_version}`) shows the version in every layout except small, the one layout that prints only the name, the first URL and, when this start generated `server.operator_token`, the token value without its label. The first-run state is the line after the banner, never a replacement for the version |
 | **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`, `Tor`, `I2P`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the token line (inside the banner, when this start generated `server.operator_token`) and then the setup URL line (after it, first run only) are part of the same write, and the setup token is never in console output except the TTY-only disclosure |
 | **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: I2P with `i2p.enabled` false (step 17b; I2P enabled with no provider is a requested feature that cannot start, so it logs the ONE WARN of that step), or a feature the project does not have. A missing Tor binary logs only the one INFO line of step 17 |
@@ -16653,14 +16705,14 @@ SQLite allows ONE writer at a time. Without the rules below, concurrent requests
 | Short transactions | A write transaction holds no network call, email send, file I/O, sleep or user callback. Target under 100 ms; `write` defaults to a 10 s deadline; only schema migrations and the other explicitly documented 5-minute atomic operations call `write_with_timeout(Duration::from_secs(300), f)`, which uses the same writer and retry path. The two operations the specification requires to be ONE atomic transaction, owner privacy deletion and PGP key rotation re-encryption (PART 11), are explicit exceptions to this target and to the batch limit below: each runs as one transaction under a dedicated 5-minute deadline, bounded by the owner's own rows or the stored reports, and keeps its crash-recovery marker inside the same transaction. Schema migrations are another explicit exception and use a 5-minute `write` deadline |
 | Rows are closed first | Rows from a query are fully read and closed before a write in the same flow: collect the ids, close, then write. A cursor held open across a write is a defect |
 | Batches | Cleanup, retention, audit purge and import work in batches of at most 500 rows per transaction, with a short yield between batches (the scheduler tasks of PART 19). `VACUUM` runs only from a maintenance task on the write handle, never inside a transaction and never during a request |
-| Hot counters | Rate-limit counters, request metrics, session `last_used` and other per-request bookkeeping are NOT written per request. They live in memory and one goroutine flushes them every 30 s and on shutdown, in one transaction per database file (a single transaction cannot span `server.db` and `users.db`): a failed flush of one file leaves its counters in memory for the next flush and never blocks or rolls back the other. `last_used` (a token's `last_used_at`, and a session's where the template has sessions) is updated only when the stored value is older than 60 seconds and then reaches the database with the next flush, so a token or session is written at most once a minute |
+| Hot counters | Rate-limit counters, request metrics, session `last_used` and other per-request bookkeeping are NOT written per request. They live in memory and one task flushes them every 30 s and on shutdown, in one transaction per database file (a single transaction cannot span `server.db` and `users.db`): a failed flush of one file leaves its counters in memory for the next flush and never blocks or rolls back the other. `last_used` (a token's `last_used_at`, and a session's where the template has sessions) is updated only when the stored value is older than 60 seconds and then reaches the database with the next flush, so a token or session is written at most once a minute |
 | Retry | `write` makes at most 5 attempts (the first one and 4 retries) on a busy or locked error (`SQLITE_BUSY`, `SQLITE_LOCKED` and their extended codes) with exponential backoff (25 ms base, doubled each time) plus jitter, always inside the context deadline. A callback is never retried after its commit succeeded |
 | One process | Only the server process writes the file. A CLI or `--maintenance` command that runs while the server is up uses the same store helper (same pragmas, same busy timeout, short transactions). A second server instance is refused by the PID check; `--maintenance restore` requires the server to be stopped (the WebUI and API restore run the same flow inside the running server, see "Restore Behavior"). A CLI or `--maintenance` command started as root drops to `{internal_name}:{internal_name}` (after creating any missing directory and repairing ownership as start steps 8b-8d do) BEFORE it opens the database or writes any app file, so no `-wal`, `-shm`, database, backup, key or `secrets.yml` file is ever left owned by root (the ONE exception is the step that replaces the installed binary, `--update yes` and the install step of `--maintenance update`: it stays root because replacing the binary needs it, and it touches only the binary path and its temporary sibling; every other update command, `--update check` and `--update branch` included, drops to the service user like any other command before it writes update state or `server.yml`): such a file makes every write of the server fail with `attempt to write a readonly database` (or a permission error) until the next start repairs it |
 | Location | A local disk only, never NFS, SMB or a FUSE mount. The `-wal` and `-shm` files stay next to the database. In Docker the data volume is a local volume or bind mount |
 | Backups | The SQLite online backup API or `VACUUM INTO` through the write handle, never `cp` of a live file |
 | Shutdown | After in-flight requests drain: `PRAGMA wal_checkpoint(TRUNCATE)`, then close `read pool`, then `write pool` |
 | Observability | A write that waited more than 1 s logs WARN `db.busy` with `wait_ms` and the caller (never SQL parameters). The metrics `db_busy_total` and `db_write_wait_seconds` are exported (PART 21 → "Database Metrics") |
-| Test | A concurrency test runs 20 writer goroutines and 20 reader goroutines for 10 s against a temporary database and asserts zero `database is locked` errors; a failure test makes the callback fail, makes the commit fail and (Blood) drops the write future between BEGIN and COMMIT, and asserts each time that the next write succeeds (the write connection is never left inside a transaction); and a path test opens the database from a `file:///` URL and an absolute path and asserts both reach the same file |
+| Test | A concurrency test runs 20 writer tasks and 20 reader tasks for 10 s against a temporary database and asserts zero `database is locked` errors; a failure test makes the callback fail, makes the commit fail and (Blood) drops the write future between BEGIN and COMMIT, and asserts each time that the next write succeeds (the write connection is never left inside a transaction); and a path test opens the database from a `file:///` URL and an absolute path and asserts both reach the same file |
 
 ```text
 use futures::future::BoxFuture;
@@ -29628,7 +29680,7 @@ document.querySelectorAll(".site-banner .site-banner-dismiss").forEach((form) =>
 </div>
 ```
 
-No JS required — the button is a real form submit whose target is the server-computed next mode (dark → light → auto → dark; see "Theme Cycle Logic"), so repeated clicks keep cycling; it sets the `theme` cookie server-side and redirects back (303 See Other), exactly like the authenticated theme toggle. External JS may preview the theme class instantly but never replaces the submit (progressive enhancement, not a requirement). The footer's `/server/preferences` link (see "Default Application Footer" above) remains — it's an additional path, not the only one.
+No JS required — the button is a real form submit whose target is the server-computed next mode (dark → light → auto → dark), so repeated clicks keep cycling; it sets the `theme` cookie server-side and redirects back (303 See Other), exactly like the authenticated theme toggle. External JS may preview the theme class instantly but never replaces the submit (progressive enhancement, not a requirement). The footer's `/server/preferences` link (see "Default Application Footer" above) remains — it's an additional path, not the only one.
 
 ### Profile Icon
 
@@ -38273,7 +38325,7 @@ The admin panel MUST include a scheduler section with:
 
 **Pending admin and completion.** The admin row written by the `account` step is a pending admin until `complete`: it has no session, cannot sign in, and neither its password nor the generated API token authenticates anything (every route outside setup still treats the instance as not yet set up), so a half-finished setup can never be used as an account. `complete` is ONE transaction: it checks that every required step is `done` and that the generated token is acknowledged (the web `token_ack`; for an API client the disclosure itself is the acknowledgement), then activates the admin row and the token hash, marks setup complete and invalidates the setup token; when any check fails nothing changes and it answers `409 SETUP_STEP_ORDER` naming the pending steps. A restart, a crash or an abandoned wizard loses nothing: the progress is stored data, so the same setup token (or its replacement from `--maintenance setup-token`) resumes at the first pending step with the earlier results intact, and a pending admin never expires or becomes usable on its own.
 
-**Setup web actions (HTML, no JavaScript).** Every row except the first is a form `POST` (CSRF plus the hidden `setup_token`, form-encoded) that calls the same service as the API route of the same name and answers `200` with the next wizard page at the same URL (never a redirect, so no token travels in a URL), except `complete`: once its transaction has committed the setup token is invalid, so it answers `303` to `/server/auth/login` (no token in that URL, no session created). The first row, `POST /server/{admin_path}/setup`, is the explicit token-entry exception: its visible `setup_token` field carries the token the operator typed and it has no CSRF field, because the token is itself the credential and no cookie or hidden value exists yet; a missing or wrong token fails exactly like an invalid Bearer setup token. The `200` page that POST renders is the one non-GET response that issues the CSRF token (cookie and hidden field) for the forms that follow, because the token-entry form carries none and the setup page has no earlier issuing GET; every other CSRF token is issued or refreshed on a frontend GET ("Token construction and lifecycle").
+**Setup web actions (HTML, no JavaScript).** Every row except the first is a form `POST` (CSRF plus the hidden `setup_token`, form-encoded) that calls the same service as the API route of the same name and answers `200` with the next wizard page at the same URL (never a redirect, so no token travels in a URL), except `complete`: once its transaction has committed the setup token is invalid, so it answers `303` to `/server/auth/login` (no token in that URL, no session created). The first row, `POST /server/{admin_path}/setup`, is the explicit token-entry exception: its visible `setup_token` field carries the token the operator typed and it has no CSRF field, because the token is itself the credential and no cookie or hidden value exists yet; a missing or wrong token fails exactly like an invalid Bearer setup token. The `200` page that POST renders is the one non-GET response that issues the CSRF token (cookie and hidden field) for the forms that follow, because the token-entry form carries none and the setup page has no earlier issuing GET; every other CSRF token is issued or refreshed on a frontend GET.
 
 | Web action | Form fields | Paired API route |
 |------------|-------------|------------------|
@@ -59822,7 +59874,7 @@ Organizations - only for projects with multi-user collaboration.
 | `/api/{api_version}/server/{admin_path}/stats` | GET | Statistics |
 | `/api/{api_version}/server/{admin_path}/restart` | POST | Restart server: body `{ "confirm": "RESTART" }` (the same typed word as the web form; anything else is `422`); answers `202` with the standard envelope `{ "ok": true, "data": { "restarting": true } }` and then exits for the service manager to restart it (exit `75`, "Restart support"); without a supervising service manager it answers `409 NO_SUPERVISOR` and does not exit; audit `server.restart_requested` |
 
-`GET /api/{api_version}/server/{admin_path}/status` returns `{ "version", "started_at", "uptime_seconds", "health", "checks" }`; each check has only `status` (`ok`, `degraded`, `error`) and a stable `code`. It excludes credentials, private IPs, filesystem paths, raw errors, and user identifiers. `GET /api/{api_version}/server/{admin_path}/stats` returns an interval timestamp and aggregate `requests_total`, `requests_per_second`, `active_requests`, `goroutines`, `memory_bytes`, `database_connections`, plus capability-gated aggregate counts for users/orgs/resources; it never returns per-user or per-token activity. Sampling uses process/runtime counters and existing database counts; unsupported metrics are `null`, not fabricated zeroes.
+`GET /api/{api_version}/server/{admin_path}/status` returns `{ "version", "started_at", "uptime_seconds", "health", "checks" }`; each check has only `status` (`ok`, `degraded`, `error`) and a stable `code`. It excludes credentials, private IPs, filesystem paths, raw errors, and user identifiers. `GET /api/{api_version}/server/{admin_path}/stats` returns an interval timestamp and aggregate `requests_total`, `requests_per_second`, `active_requests`, `tasks`, `memory_bytes`, `database_connections`, plus capability-gated aggregate counts for users/orgs/resources; it never returns per-user or per-token activity. Sampling uses process/runtime counters and existing database counts; unsupported metrics are `null`, not fabricated zeroes.
 
 ### Admin - Server Roles (`/api/{api_version}/server/{admin_path}/roles/`)
 
@@ -63592,6 +63644,55 @@ maintainer_email: jane@example.com
 ---
 
 
+## Temporary Directory Structure
+
+Every project uses ONE stable temporary root. Do not create a new project root for each build, test, or E2E run:
+
+```text
+${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/
+├── blood/{build,bin,release}/ # Blood build caches and local outputs
+├── android/{gradle,build}/ # Gradle user cache and Android build outputs
+└── runs/{run-id}/        # disposable runtime, test, coverage, and build outputs
+```
+
+Only create the language-specific cache paths the project uses. `{internal_name}` is stable; never add a random suffix to the project root. The single root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}`. `$TMPDIR` wins when set; otherwise use `$HOME/.local/tmp` on every platform. Never fall back to `/tmp` directly.
+
+### Shared project root and per-run isolation
+
+```bash
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
+trap 'rm -rf "$RUN_DIR"' EXIT INT TERM
+```
+
+`mktemp` is allowed only for a disposable child under this one root when concurrent runs need isolation. Save its exact path and clean only that run directory. Never make run-specific copies of a language cache; every build and test uses the same cache path for that project and language. Persistence between jobs or runs through a provider cache is optional; every job must succeed from a cold cache.
+
+### Runtime code uses the same stable root
+
+Runtime code resolves this same root: `PROJECT_TMP_DIR` when it is set, else `TMPDIR` (else `$HOME/.local/tmp`) joined with `{project_org}/{internal_name}`, created with mode `0700`.
+
+Create run directories only under `runs/` of this root; never use the operating system's shared temporary directory directly.
+
+### Language cache locations
+
+| Language | Canonical project cache paths | Tool settings |
+|----------|-------------------------------|---------------|
+| Blood | `$PROJECT_TMP_DIR/blood/{build,bin,release}` | Pass the output path to `blood build` with `-o` |
+| Android/Kotlin/Java | `$PROJECT_TMP_DIR/android/gradle` and `$PROJECT_TMP_DIR/android/build` | Set `GRADLE_USER_HOME`; configure every module's Gradle build directory under `android/build`. |
+
+Do not put caches or generated outputs in the source checkout, a container workspace, `$HOME/.cache`, `$HOME/.blood`, `$HOME/.gradle`, or a provider-specific alternate cache path. All CI agents use `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}` for canonical caches, build outputs, coverage, and releases. Where the build starts containers itself (local development and Jenkins), bind-mount the canonical host paths; in a provider job container use the same paths inside the container; either way set the corresponding tool variables inside the container. CI may use its native cache service only to persist these same canonical paths; it must not create a second cache tree. Jenkins `archiveArtifacts` accepts workspace files only, so Jenkins copies only final release files into the `binaries/` staging directory of its disposable job workspace (the name the other providers use for upload-only assets, and one that `.gitignore` lists) immediately before archiving; `cleanWs()` removes it after the build and it is never committed. No directory named `.ci-tmp`, and no staging directory that `.gitignore` does not list, is ever created in the project root. The source checkout is never the build, cache, or release-output root.
+
+### Output and cleanup rules
+
+Persistent local build outputs go in the language-specific `bin`, `release`, or `target` paths listed above. Run-specific test data, coverage files, logs, E2E data, compose files, and runtime volumes go under `$PROJECT_TMP_DIR/runs/{run-id}/`. The repository contains source and intentional project files only. Local runs never create `binaries/`, `releases/`, `target/`, `.gradle/`, `.cache/`, `coverage.out`, or test logs in the checkout. CI may stage in its disposable job workspace under `binaries/` the final upload-only release assets AND the files one job hands to a later job (the image-scan tarball is one), because a provider's artifact mechanism needs workspace-relative paths; CI removes them after upload and never commits them. A provider that uploads artifacts only after the job's last step (GitLab) leaves the removal to the runner's cleanup of the disposable workspace; its jobs write every such file into `binaries/` and never at the checkout root.
+
+Clean the current run directory with its saved exact path when the run ends. At least weekly, inspect `$PROJECT_TMP_DIR/runs/` and remove only run directories older than 7 days after confirming no process or container is using them. At least monthly, inspect the sizes of the project's language caches and outputs. Keep one cache per language; never create `fresh`, test-specific, or build-specific cache copies. Clear the Blood build cache under `blood/build` only to reclaim space. Gradle manages unused cache entries automatically, and `./gradlew clean` removes project build outputs. Stop active builds before cleanup and follow each tool version's documented cache behavior. Never delete the project root or caches as part of ordinary run cleanup.
+
+Use mode `0700` for the project root and run directories when they may hold credentials, test secrets, or private runtime data. Keep credentials out of build caches and logs.
+
+**A test that runs a binary as another user** (a real `chown` or `setuid` to `nobody` or the service account, as in a lifecycle or privilege-drop test) needs every ancestor directory of that executable to be traversable by that user. A root container's `$HOME` is `/root` with mode `0700`, so a run directory under it stays unreachable even when the run directory itself is accessible, and the test fails with `permission denied`. Such a test therefore stages its executable and working directory in a fresh directory of the container's own `/tmp` (`mktemp -d /tmp/{internal_name}-XXXXXX`, mode `0755`, holding no credential or test secret), runs it from there and removes it when the test ends. `/tmp` is written explicitly, never `$TMPDIR`, because `$TMPDIR` can point back under `$HOME`: a test names that directory itself and never takes the default temporary directory, which follows `$TMPDIR`. This is the one use of `/tmp` the rules allow: the container is disposable (`--rm`, or the CI job container), the directory never reaches the host and holds no project data, and every other run file stays under the project temp root. It applies to every provider example alike, and the default of recording the steps with fakes (no real `chown` or `setuid`) is unchanged.
 # FINAL CHECKPOINT: COMPLIANCE CHECKLIST
 
 ---
@@ -64299,6 +64400,18 @@ make docker
 
 - [ ] The ordinary unit-test suite covers signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402207200`, including schema-declared text timestamp round-trips; these checks need no database and run with the normal test gate
 - [ ] `./tests/database_compatibility.sh` uses only disposable local databases and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run); it verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
+
+## NO MIGRATIONS, RESET & DATABASE CHECKLIST
+
+- [ ] No migration code exists: no migration files, tools, conversions, backfills or legacy key handling ("No Migrations")
+- [ ] Every table is written in its final form; no `ADD COLUMN` older than the reset cutoff
+- [ ] The version is recorded at first run as `template_version`
+- [ ] The reset exists only when `SPEC.md` sets `app_reset` truthy; `AppReset` and `AppResetCutoff` are build-time constants and a test fails when they disagree with `SPEC.md`
+- [ ] Step 0 runs in the written order: paths, read configuration, connect, compare records, reset the database, wipe directories, continue; nothing is wiped when the database reset fails
+- [ ] After a wipe the connection settings, `ssl/`, `tor/`, `i2p/` and the audit log remain; README and docs warn that the reset is destructive
+- [ ] After a newer reset cutoff the generated Markdown was regenerated, `IDEA.md` updated and `SPEC.md` checked
+- [ ] With no `db.cluster` key nothing about database clustering runs
+- [ ] With `db.cluster`: one writer, the outbox is replayed by the primary node only, failover promotes the healthy member furthest along and records `db.promotion`, a returning primary stays secondary
 
 ## SECURITY AUDIT CHECKLIST
 

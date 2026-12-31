@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310758
+# {PROJECT_NAME} BLOOD API Specification - 0.0.202612310820
 
 ## Blood Platform Status
 
@@ -682,7 +682,7 @@ let primary_ip = "192.168.1.50";
 | **Duration** | Connection check: hold the full target for 2 to 3 minutes after the ramp (3 minutes by default), never longer unless the user asks for it. Soak (part of the acceptance run): 2 minutes right after the connection check, under a steady load whose connection count and request rate are written in the report (default: 10% of the connection target, each connection sending one health request per interval); the memory and handle criteria below are measured over it against its own baseline (the Soak phase row). Long soak: 24 hours under the same load, ONLY when the user explicitly asks for it; it is never part of an automatic test, a checklist pass, a CI job or the acceptance run |
 | **Pass: connections** | At the end of the hold at least 99.9% of the target connections are established and received a valid response, at the end of the soak at least 99.9% of the soak share are, and the process did not crash, restart or get killed |
 | **Pass: latency** | The p99 of the health request during the hold is at most twice the p99 measured with 1% of the target open |
-| **Pass: memory and handles** | After the warm-up of each phase (the hold: the ramp and its first 10%; the soak: the closes and its first 10%) resident memory, the open-descriptor count and the goroutine or thread count each stay within 10% of their value at the end of that warm-up, with no steadily rising trend over the rest of the phase |
+| **Pass: memory and handles** | After the warm-up of each phase (the hold: the ramp and its first 10%; the soak: the closes and its first 10%) resident memory, the open-descriptor count and the task or thread count each stay within 10% of their value at the end of that warm-up, with no steadily rising trend over the rest of the phase |
 | **Output** | The run writes its report outside the project tree ("Temporary Directory Structure"), and a failed run names the first criterion that failed |
 
 **Example scaling:**
@@ -5877,6 +5877,56 @@ updated.
 
 The Blood package lock does not verify licenses or known vulnerabilities.
 
+## Embedded Datasets and Content (Provenance Before Embedding)
+
+**Provenance applies to licensed works, not to data.** A licensed work is something distributed under its own license or terms that the project ships: a font, an icon set, an image, sound or video asset, a GeoIP-style database, a published dataset or corpus, a third-party translation catalogue, or code. Only a licensed work has provenance to document. Everything else is used as given (`src/data/**`, test fixtures, sample data and any content the owner supplies, copied or exported from web pages included): no provenance record, license or permission check, ownership question or `source` key, ever. The owner supplying it is the authorization, and the AI never asks about it.
+
+| For a licensed work | Rule |
+|----------|------|
+| **Source and item-level license** | Record origin, author or publisher, version, license identifier and text/reference, retrieval date, and modifications for each independently licensed item (including each page in a multi-source corpus) |
+| **Terms** | Verify the license permits this exact copying, modification, packaging, and redistribution. Independent content may keep its own license when distributed separately; attribution alone does not grant permission |
+| **Attribution** | The notice the terms require (author, license, link, changes made) |
+| **Record** | In the project's third-party notices (`LICENSE.md`, "Third-Party Licenses") and on the attribution surface (`/server/about`, or the README when the project has no web page) |
+| **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
+| **Content the AI has to write** | When a feature needs records the owner did not supply and IDEA.md names no corpus, the AI writes original content: the records carry `source: "original"`, belong to the owner, are released under the project's license and add no third-party notice. It does not ask |
+| **Unknown or unusable terms** | A licensed work the AI would obtain itself, whose license is unknown or forbids redistribution, is not used: the AI takes another or writes original content |
+| **Generated content** | Content the AI writes at the owner's direction is the owner's, is listed under "Original content" on the attribution surface, and names no third party and never an invented source |
+| **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, I18N & A11Y → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
+
+# PART 3: PROJECT STRUCTURE
+
+## Project Information
+
+| Field | Value |
+|-------|-------|
+| **Name** | {project_name} |
+| **Organization** | {project_org} |
+| **Official Site** | `{official_site}` when defined; omitted otherwise |
+| **Repository** | {PLATFORM_REPO_URL} |
+| **README** | README.md |
+| **License** | `LICENSE.md`: source MIT, binaries GPL-3.0-or-later |
+| **Embedded Licenses** | The `# 3. Attributions` part of LICENSE.md |
+
+## Project Description
+
+{Brief description of what this project does}
+
+## Project-Specific Features
+
+{List features unique to this project}
+
+---
+
+## Variables
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `{project_name}` | Project name (inferred from path) | `jokes` |
+| `{project_org}` | Organization name (inferred from path) | `apimgr` |
+| `{gitprovider}` | Blood hosting provider | `github`, `gitlab`, `private` |
+| **Rule** | Anything in `{}` is a variable | |
+| **Rule** | Anything NOT in `{}` is literal | `/etc/letsencrypt/live` is a real path |
+
 ### Inferring Variables from Path
 
 **NEVER hardcode `{project_name}` or `{project_org}`. Resolve them in ONE order everywhere (the Auto-Detecting table, the Makefile, scripts): 1) IDEA.md `## Project variables`; 2) the git remote; 3) the directory path.** The repository slug and `{project_name}` may differ (a slug `whois` with `project_name: caswhois`): IDEA.md wins, and nothing derives `{project_name}` from the slug once IDEA.md holds the value. The methods below are fallbacks 2 and 3, for a project whose IDEA.md has no value yet.
@@ -7968,7 +8018,7 @@ A request "client" is the token when the request carries a valid one, otherwise 
 | `web.robots.allow` | `["/", "/api"]` | | Paths search engines may crawl |
 | `web.robots.deny` | `[]` | | Paths they may not; these also leave the sitemap |
 | `web.security_txt.report_url` | `"https://github.com/{project_org}/{project_name}/security/advisories/new"` | | First place to report a vulnerability |
-| `web.security_txt.policy` | `""` | | Your disclosure policy page (Markdown, at most 65,536 bytes); empty uses the built-in safe-harbor text ("Disclosure policy storage") |
+| `web.security_txt.policy` | `""` | | Your disclosure policy page (Markdown, at most 65,536 bytes); empty uses the built-in safe-harbor text |
 | `web.security_txt.keyservers` | `["keys.openpgp.org"]` | | Where the security PGP key is published; `[]` publishes nowhere |
 
 The `Expires` line of `security.txt` is calculated at generation, one year ahead; it has no key.
@@ -8330,7 +8380,7 @@ These values are constants in code, never settings. A key of this name in a conf
 - **A newer reset cutoff also regenerates the project's Markdown.** The AI reads and does everything in PARTS 0–4 again: every Markdown file this specification has the project generate (loaders, `.claude/rules/`, README, license notices) is regenerated from the current `AI.md`, and generated rules and files it no longer defines are removed; a hand-written document is brought up to date, not deleted. `AI.md` is never changed by this. `IDEA.md` is not regenerated but is updated wherever it relies on a rule, key, name or feature of an older `AI.md`, without changing the product it describes. `SPEC.md` is checked against the current `AI.md`: an entry that is now covered or contradicted is removed or corrected. `TODO.AI.md` keeps only items that still apply. The regenerated `CLAUDE.md` records the cutoff, so this happens once per cutoff.
 - Changing the database type and moving an existing code base onto this specification are features, not migrations, and keep their own procedures. The database-type switch (SQLite to remote, remote to SQLite, the export when a node leaves) copies rows between databases that both have the current schema; it never converts an older schema, and a reset below the cutoff happens before it. So is moving a hand-written credential (a URL token included) into `secrets.yml`.
 
-**Scheduler tasks.** A built-in task an operator may turn off has the keys `scheduler.{id}.enabled` and, where listed, `scheduler.{id}.schedule`; every other built-in task has no key. A project task `scheduler.{id}` declared in IDEA.md has `enabled` and `schedule`. A task's deadline is the smaller of 1 hour and half the gap between runs ("Task deadline"); the lock lease is twice that with a 10-minute minimum ("Task Locking"). Backup retention lives only in `backup.retention`. A task's description is built-in metadata, never a key.
+**Scheduler tasks.** A built-in task an operator may turn off has the keys `scheduler.{id}.enabled` and, where listed, `scheduler.{id}.schedule`; every other built-in task has no key. A project task `scheduler.{id}` declared in IDEA.md has `enabled` and `schedule`. A task's deadline is the smaller of 1 hour and half the gap between runs ("Task deadline"); the lock lease is twice that with a 10-minute minimum. Backup retention lives only in `backup.retention`. A task's description is built-in metadata, never a key.
 
 **Layout.** A file the server creates lists sections and keys in the order this specification lists them; a file it edits keeps its own order, so a change never reshuffles a file and diffs stay small.
 
@@ -11086,7 +11136,7 @@ PHASE 5: Server startup (actual server start)
 |------|----------|
 | **One event, one line** | Every event is logged exactly once, as a plain-text log line (no icons, colors or box drawing: "Console Output Rules"). A decorated copy of the same event (`✅ GraphQL API enabled`, `⚠️ Failed to start ...`, `📡 For documentation see ...`, `🕐 Ready: ...`) is a second line and is forbidden. The startup banner and `--status` are the only decorated output |
 | **No extra console lines** | Nothing but the banner (step 20) and log lines is written to the console at startup. "Ready", "Documentation" and "feature enabled" announcements are NOT separate lines: the banner carries the URLs, and a feature is logged once at INFO when it starts |
-| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any goroutine (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
+| **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (the process stdout lock, which the logger's console writer takes for every line), so no log line from any task (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
 | **Banner header** | Line 1 of "Responsive Startup Banner" (`{app_name}: {project_version}`) shows the version in every layout except small, the one layout that prints only the name, the first URL and, when this start generated `server.operator_token`, the token value without its label. The first-run state is the token line inside the banner (line 9), never a replacement for the version |
 | **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`, `Tor`, `I2P`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the first-start `token: ... (shown once)` line is part of the banner (in every layout) and the setup URL line follows it in the same write; neither is printed earlier or in any other wording |
 | **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: I2P with no provider (step 17b), or a feature the project does not have. A missing Tor binary logs only the one INFO line of step 17 |
@@ -14732,7 +14782,7 @@ SQLite allows ONE writer at a time. Without the rules below, concurrent requests
 | Backups | The SQLite online backup API or `VACUUM INTO` through the write handle, never `cp` of a live file |
 | Shutdown | After in-flight requests drain: `PRAGMA wal_checkpoint(TRUNCATE)`, then close `read pool`, then `write pool` |
 | Observability | A write that waited more than 1 s logs WARN `db.busy` with `wait_ms` and the caller (never SQL parameters). The metrics `db_busy_total` and `db_write_wait_seconds` are exported (PART 20 → "Database Metrics") |
-| Test | A concurrency test runs 20 writer goroutines and 20 reader goroutines for 10 s against a temporary database and asserts zero `database is locked` errors; a failure test makes the callback fail, makes the commit fail and (Blood) drops the write future between BEGIN and COMMIT, and asserts each time that the next write succeeds (the write connection is never left inside a transaction); and a path test opens the database from a `file:///` URL and an absolute path and asserts both reach the same file |
+| Test | A concurrency test runs 20 writer tasks and 20 reader tasks for 10 s against a temporary database and asserts zero `database is locked` errors; a failure test makes the callback fail, makes the commit fail and (Blood) drops the write future between BEGIN and COMMIT, and asserts each time that the next write succeeds (the write connection is never left inside a transaction); and a path test opens the database from a `file:///` URL and an absolute path and asserts both reach the same file |
 
 ```text
 use futures::future::BoxFuture;
@@ -46349,6 +46399,16 @@ make docker
 
 - [ ] The ordinary unit-test suite covers signed 64-bit epoch values `2147483647`, `2147483648`, `2208988800`, and `253402207200`, including schema-declared text timestamp round-trips; these checks need no database and run with the normal test gate
 - [ ] `./tests/database_compatibility.sh` uses only disposable local databases and needs no CI secret and never requires, stores, logs, or commits a user, project, production, or managed-service credential (an engine that insists on a password gets a throwaway one generated for the run); it verifies each supported SQL driver against the schema mapping table (MySQL/MariaDB use `DATETIME`, never `TIMESTAMP`), runs directly from quarterly scheduled CI where supported and after driver/schema/date-time mapping changes, and is excluded from `make test` and from the fixed Makefile target set
+
+## NO MIGRATIONS, RESET & DATABASE CHECKLIST
+
+- [ ] No migration code exists: no migration files, tools, conversions, backfills or legacy key handling ("No Migrations")
+- [ ] Every table is written in its final form; no `ADD COLUMN` older than the reset cutoff
+- [ ] The version is recorded at first run as `template_version`
+- [ ] The reset exists only when `SPEC.md` sets `app_reset` truthy; `AppReset` and `AppResetCutoff` are build-time constants and a test fails when they disagree with `SPEC.md`
+- [ ] Step 0 runs in the written order: paths, read configuration, connect, compare records, reset the database, wipe directories, continue; nothing is wiped when the database reset fails
+- [ ] After a wipe the connection settings, `ssl/`, `tor/`, `i2p/` and the audit log remain; README and docs warn that the reset is destructive
+- [ ] After a newer reset cutoff the generated Markdown was regenerated, `IDEA.md` updated and `SPEC.md` checked
 
 ## SECURITY AUDIT CHECKLIST
 

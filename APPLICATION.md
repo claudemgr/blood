@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310806
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612310820
 
 ## Blood Platform Status
 
@@ -217,7 +217,7 @@ The Blood toolchain and any compiled artifact from this project MUST NOT run on 
 - Never invoke `blood`, `Blood compiler`, `blood lint`, `blood test`, `blood run`, `blood check`, `blood build`, `blood toolchain install`, or any project binary from `target/` directly on the host
 - Every build, test, lint, format-check, doc-gen, run, install, package, and manual debug session executes inside a project-provided Docker container
 - The host's role is limited to editing source files, version control, and orchestrating Docker
-- CI and local commands documented in this spec are illustrative shapes; the **actual invocation** is always Docker-wrapped (see PART 5 → "Docker Rule")
+- CI and local commands documented in this spec are illustrative shapes; the **actual invocation** is always Docker-wrapped (see PART 5)
 - If a contributor's environment cannot run Docker, they cannot build/test this project — that is intentional, not a bug
 
 This rule has no opt-out. There is no "just this once" exception for `blood test` on the host.
@@ -230,7 +230,7 @@ If this project ships a GUI surface, it MUST support **both** X11 and Wayland as
 - X11-only GUIs are not acceptable
 - The chosen GUI stack/toolkit must be one that natively supports both, or the app must integrate both backends
 - Display detection at runtime must consider `WAYLAND_DISPLAY` AND `DISPLAY` and pick the appropriate backend
-- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket: virtual ones inside the container (no desktop needed, "GUI verification") or, where the host has a desktop, forwarded from it (see PART 5 → "Docker Rule")
+- GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket: virtual ones inside the container (no desktop needed, "GUI verification") or, where the host has a desktop, forwarded from it (see PART 5)
 - IDEA.md may declare GUI out of scope, but it may NOT declare "X11 only" or "Wayland only"
 - GUI display support uses Blood packages documented for each required backend. Do not infer X11, Wayland, or native-library support from Rust ecosystem packages.
 
@@ -332,7 +332,7 @@ separate file and update the product's packaging and runtime requirements.
 | **site.txt** | Optional official site/homepage URL | Official site changes |
 | **manual license inventory** | `manual package license review` configuration (allowlist of accepted licenses for attribution generation) | Accepted-licenses set changes |
 | **LICENSE.md attribution section** | Manually maintained package notices and required license texts | Attribution format changes |
-| **Makefile** | Build, test, run targets for local development. Convenience wrappers around the Docker-wrapped commands. **Never called from CI workflow `run:` steps** (PART 10 → "CI/CD Rules") | Local-dev targets change |
+| **Makefile** | Build, test, run targets for local development. Convenience wrappers around the Docker-wrapped commands. **Never called from CI workflow `run:` steps** (PART 10) | Local-dev targets change |
 | **.dockerignore** | Build-context exclusions; generated output entries. See `dockerfile_conventions.md` → ".dockerignore" for the full standard entry set (version control, `.env`, build artifacts, `volumes/`, OS files, markdown/LICENSE). `docker/`, `src/`, `package.blood`, `package.lock`, and `release.txt` are NEVER excluded. | Build-context surface changes |
 | **renovate.json** | Single Renovate config covering blood deps, GitHub Actions SHAs, and Docker digests across all five providers. Dependabot forbidden (PART 9 → "Dependency Governance") | Update-policy changes |
 
@@ -756,6 +756,8 @@ Prefer platform-standard user directories:
 
 **Creating and checking these paths:** "Path Checks" below.
 
+**Local database:** an application that keeps a database uses SQLite, with every database file in `{data_dir}/db/` (the Data directory above, plus `db/`; directory `0700`, files `0600`). It needs no database server.
+
 **Rule:** Both `{internal_name}` and `{internal_org}` anchor on-disk identifiers and stable OS-registered names (Bundle IDs, package IDs, dbus names, keychain entries, updater channels). A rename of `{project_name}` or `{project_org}` MUST NOT silently move user data or change those identifiers.
 
 ### Path Checks
@@ -1151,7 +1153,7 @@ Rules:
 
 - The mode is the config key `theme` (`dark` default, `light`, `auto`) in the user config file. The GUI/TUI settings screen has one theme control that cycles dark, light, auto and writes the key. There is no `--theme` flag: the standard flag set (see "Standard CLI Flags") is unchanged, and `--color` controls color output only (`auto`/`yes`/`no`), never light versus dark.
 - The user's choice always wins over OS detection and persists across restarts.
-- `auto` resolves through OS theme detection (see "Theme detection") and re-resolves on live OS changes without a restart where the OS API supports it. Where no preference can be read (most terminals, BSD without a GUI), `auto` resolves to dark.
+- `auto` resolves through OS theme detection and re-resolves on live OS changes without a restart where the OS API supports it. Where no preference can be read (most terminals, BSD without a GUI), `auto` resolves to dark.
 - The mode is resolved once into a single `Theme` value that is passed down the UI tree. Widgets never read the OS theme and never hold color values themselves.
 - Automatic color is disabled by non-empty `NO_COLOR`, `TERM=dumb`, or non-TTY stdout. `--color=off` always disables color; `--color=on` forces ANSI, including under `TERM=dumb` (never under a non-empty `NO_COLOR`); configured `terminal.color: true` applies only while `NO_COLOR` is unset and never overrides `TERM=dumb`; nothing overrides a non-empty `NO_COLOR`. These output choices never change the stored `theme` setting.
 - Colors come only from the design tokens (`~/.claude/memory/ui_ux_conventions.md` → Design Token System) and only in the pre-checked token pairings (WCAG 2.1 AA, 4.5:1 minimum). The OS or toolkit high-contrast mode is honored where it exposes one.
@@ -1376,7 +1378,7 @@ Plugin downloads are an additional case and apply only when IDEA.md defines a ha
 - **Renovate is the only supported dependency-update tool** — covers blood deps, GitHub Actions SHAs, and Docker image digests from a single `renovate.json` at the repo root. Works on GitHub, GitLab, Gitea, Forgejo, and Jenkins.
 - **Dependabot is forbidden** — GitHub-only, duplicates Renovate's work on GitHub, and cannot serve the other four providers. Never enable both.
 - Public repos MUST ship `renovate.json` so blood / Actions / Docker updates land as PRs automatically; Renovate uses `pinDigests: true` to keep all `uses:` lines pinned to immutable SHAs
-- Renovate only updates the SHA; the **runtime-still-supported** verification (e.g., node24 vs deprecated runtimes) remains a manual check on every SHA bump (PART 10 → "Third-party Action Pinning")
+- Renovate only updates the SHA; the **runtime-still-supported** verification (e.g., node24 vs deprecated runtimes) remains a manual check on every SHA bump (PART 10)
 - Security advisories are blockers until triaged
 - Run `blood pkg lock` to validate the pinned package graph; it is not a vulnerability scan
 Blood has no documented dependency vulnerability scanner; package-lock validation does not replace vulnerability review.
@@ -1790,6 +1792,14 @@ rerun the lint gate until it passes.
 - [ ] No unsafe downloaded-code execution
 - [ ] Dependency/license/security checks remain enabled
 
+## No Migrations and Reset Checklist
+
+- [ ] No migration code exists: no migration files, tools, conversions, backfills or legacy key handling ("No Migrations")
+- [ ] Every table is written in its final form; no `ADD COLUMN` older than the reset cutoff
+- [ ] The version is recorded at first run as `template_version`
+- [ ] The reset exists only when `SPEC.md` sets `app_reset` truthy; `AppReset` and `AppResetCutoff` are build-time constants and a test fails when they disagree with `SPEC.md`
+- [ ] A database is SQLite in `{data_dir}/db/`
+
 ## Release Checklist
 
 - [ ] CI version comes from the pushed tag (a leading `v` or `V` stripped); only the Makefile reads `release.txt`
@@ -1993,7 +2003,7 @@ maintainer_email: jane@example.com
 
 **Platform constraints:**
 - GUI requires X11 or Wayland on Linux/BSD (PART 0 → "X11 AND Wayland Are Both Required")
-- No internet access required; works fully offline (PART 0 → "Self-Contained Assets")
+- No internet access required; works fully offline (PART 0)
 
 **Trust boundaries & abuse cases:**
 - All data is local and owned by the user; the only untrusted input is imported markdown, which is parsed for rendering and never executed
@@ -2004,7 +2014,7 @@ maintainer_email: jane@example.com
 **Outbound network use:** none
 
 **Stored data location (per-user):**
-- Notes database: `~/.local/share/casjay/notes/notes.db`
+- Notes database: `~/.local/share/casjay/notes/db/notes.db`
 - Config: `~/.config/casjay/notes/config.toml`
 - Cache: `~/.cache/casjay/notes/`
 
@@ -2077,7 +2087,7 @@ maintainer_email: jane@example.com
 - HTTPS GET to feed URLs the user adds. TLS via `Blood TLS` (PART 9 → "Security-First Design"). No telemetry, no tracking, no third-party analytics.
 
 **Stored data location (per-user):**
-- Feed / item database: `~/.local/share/casjay/feeds/feeds.db`
+- Feed / item database: `~/.local/share/casjay/feeds/db/feeds.db`
 - Config: `~/.config/casjay/feeds/config.toml`
 - Cache (article bodies, images): `~/.cache/casjay/feeds/`
 
