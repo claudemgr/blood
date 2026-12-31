@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612311544
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202612312145
 
 ## Blood Platform Status
 
@@ -19,13 +19,7 @@ these sources against the latest release because Blood is pre-alpha.
 
 ## Blood Example Status
 
-Blood source syntax is distinct from Rust. In this specification, `text` code
-blocks are behavioral examples or pseudocode inherited from the source
-specification; they are not compilable Blood. `package.blood` examples marked
-`blood` use Blood manifest syntax. Translate each behavioral example into Blood
-before implementation and verify it against the selected compiler. Source files
-use `.blood`; test files use `*_tests.blood`. Command examples are executable
-only where their Blood CLI form is documented in the toolchain section.
+Code blocks marked `blood` are Blood source written against the compiler and first-party packages researched 2026-12; they are examples of the required behavior, not a buildable package: a function they call without declaring is the project's own. Blocks marked `text` are contracts in plain words, used where Blood has no package or API for the job yet. Check every example against the latest Blood release before using it. Source files use `.blood`; test files use `*_tests.blood`. Command examples are executable only where their Blood CLI form is documented in the toolchain section.
 
 ## Detecting Unconfigured Project Setup
 
@@ -218,7 +212,7 @@ Example:
     resource_label: joke
     resource_label_plural: jokes
 
-**Resource labels (optional):** `resource_label` (singular) and `resource_label_plural` name what the product's users own or create ("paste"/"pastes", "search"/"searches"); defaults `item` / `items`. UI copy that needs the noun uses these (the header's `{{ .ResourceLabel }}` is `resource_label_plural`); a product noun is never hardcoded in the spec's templates.
+**Resource labels (optional):** `resource_label` (singular) and `resource_label_plural` name what the product's users own or create ("paste"/"pastes", "search"/"searches"); defaults `item` / `items`. UI copy that needs the noun uses these (the header's `${resource_label_plural}` value is `resource_label_plural`); a product noun is never hardcoded in the spec's templates.
 
 **`{plist_name}` is NOT stored** — it is derived at substitution time as
 `io.github.{internal_org}.{internal_name}`.
@@ -794,7 +788,7 @@ server:
 |-----------|-------------|------------|------------------|-------------|
 | **Blood** | 4 spaces | No limit (`blood lint` default; soft 100, hard 120) | Single `\n` | `blood lint --fix` |
 | **HTML** | 2 spaces | 120 | Single `\n` | Manual or prettier |
-| **JSON** | 2 spaces | 120 | Single `\n` | `serde_json::to_string_pretty` |
+| **JSON** | 2 spaces | 120 | Single `\n` | `std.json.format_pretty` |
 | **YAML** | 2 spaces | 120 | Single `\n` | Manual |
 | **CSS** | 2 spaces | 120 | Single `\n` | Manual or prettier |
 | **JavaScript** | 2 spaces | 120 | Single `\n` | Manual or prettier |
@@ -822,18 +816,19 @@ server:
 
 **Intent-revealing names — names MUST reveal intent without reading the implementation.** Never use bare generic names for types, functions, or variables that could mean multiple things — `Mode`, `Type`, `Status`, `State`, `Config`, `get()`, `set()`, `init()`, `new()`, `load()`, `save()`, `run()`, `start()`, `stop()`, `handle()`, `process()`, `validate()`, `create()`, `delete()`, `update()`, `check()`, `detect()` all need a qualifying prefix/suffix that says what they operate on (e.g. `AppMode` not `Mode`, `get_user_by_id()` not `get()`, `is_app_mode_dev()` not `is_development()`). The test: can someone understand the code WITHOUT reading the implementation?
 
-```text
+```blood
+pub struct UserError { message: str }
+
 // GOOD - Clear, self-documenting
-pub async fn get_user_by_email(email: &str, pool: &SqlitePool) -> Error::Result<User> {
+pub fn get_user_by_email(email: str) -> User needs { sql.Db } fails { UserError } {
     if !is_valid_email(email) {
-        return Err(Error::Error!("invalid email"));
+        fail UserError { message: "invalid email" }
     }
-    let user = sql::query_as::<_, User>("SELECT id, email, created_at FROM users WHERE email = ?")
-        .bind(email)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| Error::Error!("finding user: {}", e))?;
-    Ok(user)
+    try {
+        sql"SELECT id, email, created_at FROM users WHERE email = $email".query_one<User>()?
+    } catch {
+        e => fail UserError { message: "finding user: ${e}" }
+    }
 }
 ```
 
@@ -2048,14 +2043,18 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Or for Blood binaries, use std::env::current_exe()
 ```
 
-```text
+```blood
 // Determine project root in Blood
-fn get_project_root() -> std::path::PathBuf {
-    std::env::current_exe()
-        .expect("failed to get executable path")
-        .parent()
-        .expect("failed to get parent directory")
-        .to_path_buf()
+// current_exe is the project's own helper: the path of the running executable, or .None
+pub fn get_project_root() -> str needs { std.sys.Env } fails { ProjectRootError } {
+    let .Some(exe) = current_exe() else {
+        fail ProjectRootError { message: "failed to get executable path" }
+    }
+    try {
+        std.path.parent(exe)?
+    } catch {
+        e => fail ProjectRootError { message: "failed to get parent directory" }
+    }
 }
 ```
 
@@ -2472,59 +2471,59 @@ CLI is the **required** fallback and the default for non-interactive work.
 
 Server-persona selection has three inputs: an explicit `--server {user|system}` CLI flag; launch by a detected service manager; or headless detection (no TTY, no display and no command). There is no server-persona environment variable or config key. The separate application mode uses `--mode` / `MODE` or `server.mode` and only selects `production`, `development` or `debug`; it never selects the server persona.
 
-```text
+```blood
 pub enum UiMode {
     Gui,
     Tui,
     Cli,
     // Headless: forced, started by a service manager, or no terminal, display or command
-    Server
+    Server,
 }
 
-pub fn detect_ui_mode(explicit_server_flag: bool, env: &Env, caps: &Capabilities) -> UiMode {
+pub fn detect_ui_mode(explicit_server_flag: bool, env: Env, caps: Capabilities) -> UiMode {
     // The flag value comes only from a parsed --server CLI option.
     if explicit_server_flag || caps.launched_by_service_manager {
-        return UiMode::Server;
+        return .Server
     }
 
-    if let Some(forced) = env.forced_ui_mode() {
-        return forced;
+    if env.forced_ui_mode() is .Some(forced) {
+        return forced
     }
 
-    let remote_shell = env.has_any(&[
+    let remote_shell = env.has_any([
         "SSH_CONNECTION",
         "SSH_CLIENT",
         "SSH_TTY",
         "MOSH_IP",
         "MOSH_KEY",
-    ]);
+    ])
 
-    let display_available = env.has("WAYLAND_DISPLAY")
-        || env.has("DISPLAY")
-        || caps.local_windows_session
-        || caps.local_macos_session;
+    let display_available = (env.has("WAYLAND_DISPLAY") ||
+        env.has("DISPLAY") ||
+        caps.local_windows_session ||
+        caps.local_macos_session)
 
     // No terminal, no display and no command: headless (see "Headless")
     if !caps.stdin_tty && !caps.stdout_tty && !display_available && !caps.command_given {
-        return UiMode::Server;
+        return .Server
     }
 
     if caps.gui_supported && !env.is("TERM", "dumb") && !remote_shell && display_available && caps.interactive_launch {
-        return UiMode::Gui;
+        return .Gui
     }
 
-    let plain_or_noninteractive = !caps.stdin_tty
-        || !caps.stdout_tty
-        || env.is("TERM", "dumb")
-        || env.truthy("CI")
-        || (env.non_empty("NO_COLOR") && caps.tui_requires_formatting)
-        || caps.machine_output_requested;
+    let plain_or_noninteractive = (!caps.stdin_tty ||
+        !caps.stdout_tty ||
+        env.is("TERM", "dumb") ||
+        env.truthy("CI") ||
+        (env.non_empty("NO_COLOR") && caps.tui_requires_formatting) ||
+        caps.machine_output_requested)
 
     if caps.tui_supported && !plain_or_noninteractive {
-        return UiMode::Tui;
+        return .Tui
     }
 
-    UiMode::Cli
+    .Cli
 }
 ```
 
@@ -2944,56 +2943,45 @@ Current:
 
 ### Blood Implementation
 
-```text
-use std::collections::HashSet;
-use std::io;
+```blood
+@derive(Show)
+pub struct NoFreeId { pub message: str }
 
 /// Reserved UIDs/GIDs used by well-known services across distros.
 /// NEVER use these even if they appear available on current system.
-fn reserved_ids() -> HashSet<u32> {
-    let mut ids = HashSet::new();
+fn reserved_ids() -> Set<u32> {
+    let ids = Set.new<u32>()
     // nobody
-    ids.insert(65534);
+    ids.insert(65534)
     // systemd-*, docker
-    for id in [999u32, 998, 997, 996, 995] { ids.insert(id); }
+    for id in [999u32, 998, 997, 996, 995] { ids.insert(id) }
     // systemd-*, kvm
-    for id in [994u32, 993, 992, 991, 990] { ids.insert(id); }
+    for id in [994u32, 993, 992, 991, 990] { ids.insert(id) }
     // sgx, pipewire, colord
-    for id in [989u32, 988, 987, 986, 985] { ids.insert(id); }
+    for id in [989u32, 988, 987, 986, 985] { ids.insert(id) }
     // avahi, rtkit, saned
-    for id in [984u32, 983, 982, 981, 980] { ids.insert(id); }
+    for id in [984u32, 983, 982, 981, 980] { ids.insert(id) }
     // Database and common services (101-110, 170-179)
-    for id in 101u32..=110 { ids.insert(id); }
-    for id in 170u32..=179 { ids.insert(id); }
+    for id in 101u32..=110 { ids.insert(id) }
+    for id in 170u32..=179 { ids.insert(id) }
     ids
 }
 
-fn find_available_system_id() -> Error::Result<u32> {
-    let reserved = reserved_ids();
+// uid_exists and gid_exists are the project's own lookups
+fn find_available_system_id() -> u32 fails { NoFreeId } {
+    let reserved = reserved_ids()
     // Start from safe range top (899), work down to 200
     // Avoids well-known service IDs at top (900-999) and bottom (100-199)
-    for id in (200u32..=899).rev() {
-        // Skip reserved IDs
-        if reserved.contains(&id) {
-            continue;
+    let id: u32 = 899
+    while id >= 200 {
+        // Skip reserved IDs, then check that both the UID and the GID are free
+        if !reserved.contains(id) && !uid_exists(id) && !gid_exists(id) {
+            // Both available and not reserved
+            return id
         }
-
-        // Check if UID is available
-        if uid_exists(id) {
-            // UID exists, try next
-            continue;
-        }
-
-        // Check if GID is available
-        if gid_exists(id) {
-            // GID exists, try next
-            continue;
-        }
-
-        // Both available and not reserved
-        return Ok(id);
+        id = id - 1
     }
-    Err(Error::Error!("no available UID/GID in safe range 200-899"))
+    fail NoFreeId { message: "no available UID/GID in safe range 200-899" }
 }
 ```
 
@@ -3120,59 +3108,46 @@ dscl . -create /Users/{internal_name} IsHidden 1
 | launchd plist | `/Library/LaunchDaemons/{plist_name}.plist` | Service definition |
 
 **Blood Implementation (macOS):**
-```text
-#[cfg(target_os = "macos")]
-fn find_available_macos_system_id() -> Error::Result<u32> {
+```blood
+// macOS only
+fn find_available_macos_system_id() -> u32 fails { NoFreeId } {
     // macOS safe range: 200-399 (avoids well-known service IDs)
     // Uses same reserved_ids() as Linux (see above)
-    let reserved = reserved_ids();
-    for id in (200u32..=399).rev() {
-        // Skip reserved IDs (same list as Linux)
-        if reserved.contains(&id) {
-            continue;
+    let reserved = reserved_ids()
+    let id: u32 = 399
+    while id >= 200 {
+        // Skip reserved IDs (same list as Linux), then check that the UID and GID are free
+        if !reserved.contains(id) && !uid_exists(id) && !gid_exists(id) {
+            return id
         }
-
-        // Check if UID is available
-        if uid_exists(id) {
-            continue;
-        }
-
-        // Check if GID is available
-        if gid_exists(id) {
-            continue;
-        }
-
-        return Ok(id);
+        id = id - 1
     }
-    Err(Error::Error!("no available UID/GID in macOS safe range 200-399"))
+    fail NoFreeId { message: "no available UID/GID in macOS safe range 200-399" }
 }
 
-#[cfg(target_os = "macos")]
-fn create_macos_service_user(name: &str, id: u32, home_dir: &str) -> Error::Result<()> {
-    let id_str = id.to_string();
-    let commands: Vec<Vec<&str>> = vec![
+// macOS only. run_ignoring_exit_status is the project's own helper: it fails only when the
+// program cannot be started, with "failed to run {command}: {error}"
+fn create_macos_service_user(name: str, id: u32, home_dir: str) needs { std.sys.Process } fails { ServiceError } {
+    let id_str = "$id"
+    let commands: Vec<Vec<str>> = [
         // Create group
-        vec!["dscl", ".", "-create", &format!("/Groups/{}", name)],
-        vec!["dscl", ".", "-create", &format!("/Groups/{}", name), "PrimaryGroupID", &id_str],
-        vec!["dscl", ".", "-create", &format!("/Groups/{}", name), "Password", "*"],
+        ["dscl", ".", "-create", "/Groups/$name"],
+        ["dscl", ".", "-create", "/Groups/$name", "PrimaryGroupID", id_str.clone()],
+        ["dscl", ".", "-create", "/Groups/$name", "Password", "*"],
         // Create user
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name)],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "UniqueID", &id_str],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "PrimaryGroupID", &id_str],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "UserShell", "/usr/bin/false"],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "RealName", &format!("{} service account", name)],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "NFSHomeDirectory", home_dir],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "Password", "*"],
-        vec!["dscl", ".", "-create", &format!("/Users/{}", name), "IsHidden", "1"],
-    ];
+        ["dscl", ".", "-create", "/Users/$name"],
+        ["dscl", ".", "-create", "/Users/$name", "UniqueID", id_str.clone()],
+        ["dscl", ".", "-create", "/Users/$name", "PrimaryGroupID", id_str.clone()],
+        ["dscl", ".", "-create", "/Users/$name", "UserShell", "/usr/bin/false"],
+        ["dscl", ".", "-create", "/Users/$name", "RealName", "$name service account"],
+        ["dscl", ".", "-create", "/Users/$name", "NFSHomeDirectory", home_dir.clone()],
+        ["dscl", ".", "-create", "/Users/$name", "Password", "*"],
+        ["dscl", ".", "-create", "/Users/$name", "IsHidden", "1"]
+    ]
 
-    for cmd in &commands {
-        std::process::Command::new(cmd[0])
-            .args(&cmd[1..])
-            .status()
-            .map_err(|e| Error::Error!("failed to run {:?}: {}", cmd, e))?;
+    for cmd in commands {
+        run_ignoring_exit_status(cmd[0], cmd[1..cmd.len()])?
     }
-    Ok(())
 }
 ```
 
@@ -3221,39 +3196,26 @@ New-Service -Name "{internal_name}" `
 
 **Blood Implementation (Windows):**
 ```text
-#[cfg(target_os = "windows")]
-use windows_service::{
-    service::{ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceType},
-    service_manager::{ServiceManager, ServiceManagerAccess}
-};
+install_windows_service (Windows builds only)
 
-#[cfg(target_os = "windows")]
-fn install_windows_service() -> Error::Result<()> {
-    let manager = ServiceManager::local_computer(
-        None::<&str>,
-        ServiceManagerAccess::CREATE_SERVICE,
-    )?;
+not supported yet (researched 2026-12): the Windows service manager API; added
+as Blood supports it.
 
-    let exe_path = std::env::current_exe()?;
-
-    // HYBRID system mode runs as LocalSystem, so no service account is named
-    let service_info = ServiceInfo {
-        // Service name is always {internal_name}
-        name: std::ffi::OsString::from("{internal_name}"),
-        display_name: std::ffi::OsString::from("{project_name}"),
-        service_type: ServiceType::OWN_PROCESS,
-        start_type: ServiceStartType::AutoStart,
-        error_control: ServiceErrorControl::Normal,
-        executable_path: exe_path,
-        launch_arguments: vec![],
-        dependencies: vec![],
-        account_name: None,
-        account_password: None
-    };
-
-    manager.create_service(&service_info, ServiceAccess::empty())?;
-    Ok(())
-}
+1. Open the local computer's service manager with the create-service right.
+2. exe_path = the path of the running executable.
+3. HYBRID system mode runs as LocalSystem, so no service account is named.
+   Create the service with:
+   - name: {internal_name} (the service name is always {internal_name})
+   - display name: {project_name}
+   - type: own process
+   - start type: automatic
+   - error control: normal
+   - executable path: exe_path
+   - launch arguments: none
+   - dependencies: none
+   - account name: none; account password: none
+   - requested access on the new service handle: none
+4. Any failing step returns its error.
 ```
 
 **Windows Directory Structure:**
@@ -3531,22 +3493,40 @@ port: 8080
 
 ### Path Security Functions
 
-```text
-use std::path::{Path, PathBuf};
-
-#[derive(Debug, Error::Error)]
+```blood
+@derive(Copy, Eq, Show)
 pub enum PathError {
-    #[error("path traversal attempt detected")]
     PathTraversal,
-    #[error("invalid path characters")]
     InvalidPath,
-    #[error("path exceeds maximum length")]
-    PathTooLong
+    PathTooLong,
 }
 
-// Valid path segment: lowercase alphanumeric, hyphens, underscores
-static VALID_PATH_SEGMENT: once_cell::sync::Lazy<regex::Regex> =
-    once_cell::sync::Lazy::new(|| regex::Regex::new(r"^[a-z0-9_-]+$").expect("invariant: valid regex pattern"));
+pub fn PathError.message(e: PathError) -> str {
+    match e {
+        .PathTraversal => "path traversal attempt detected",
+        .InvalidPath => "invalid path characters",
+        .PathTooLong => "path exceeds maximum length",
+    }
+}
+
+fn is_lower_or_digit(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+}
+
+fn is_alnum(b: u8) -> bool {
+    is_lower_or_digit(b) || (b >= 'A' && b <= 'Z')
+}
+
+// Valid path segment: lowercase alphanumeric, hyphens, underscores (^[a-z0-9_-]+$)
+fn is_valid_path_segment(segment: str) -> bool {
+    for i in 0..segment.len() {
+        let b = segment.byte(i)
+        if !(is_lower_or_digit(b) || b == '_' || b == '-') {
+            return false
+        }
+    }
+    !segment.is_empty()
+}
 
 // normalize_path cleans a path for safe use
 // - Strips leading/trailing slashes
@@ -3554,105 +3534,105 @@ static VALID_PATH_SEGMENT: once_cell::sync::Lazy<regex::Regex> =
 // - Drops "." segments; a ".." segment refuses the whole path (traversal is rejected, never resolved)
 // - Returns empty string for invalid input
 // safe_path validates BEFORE this runs and its segment rule rejects every dot segment, so none reaches this helper through safe_path
-pub fn normalize_path(input: &str) -> String {
+pub fn normalize_path(input: str) -> str {
     if input.is_empty() {
-        return String::new();
+        return ""
     }
 
-    // Rebuild segment by segment: PathBuf does NOT collapse '..', '.', or '//',
-    // so normalization must be done manually. Empty segments (from '//' and
-    // leading/trailing slashes) and '.' segments are dropped; a '..' segment
-    // rejects the whole path — traversal is refused, never resolved.
-    let mut segments: Vec<&str> = Vec::new();
-    for seg in input.split('/') {
-        match seg {
-            "" | "." => continue,
-            ".." => return String::new(),
-            s => segments.push(s)
+    // Rebuild segment by segment so normalization is explicit. Empty segments
+    // (from '//' and leading/trailing slashes) and '.' segments are dropped; a
+    // '..' segment rejects the whole path: traversal is refused, never resolved.
+    let segments: Vec<str> = []
+    for seg in input.split("/") {
+        if seg == ".." {
+            return ""
+        }
+        if seg != "" && seg != "." {
+            segments.push(seg.clone())
         }
     }
 
-    let cleaned = segments.join("/");
+    let cleaned = std.text.join(segments, "/")
 
     // Reject if a segment still smuggles .. (e.g. '..%2f' decoded late)
     if cleaned.contains("..") {
-        return String::new();
+        return ""
     }
 
     cleaned
 }
 
 // validate_path_segment checks a single path segment (e.g., "admin" in "/server/{admin_path}/dashboard")
-pub fn validate_path_segment(segment: &str) -> Result<(), PathError> {
+pub fn validate_path_segment(segment: str) fails { PathError } {
     if segment.is_empty() {
-        return Err(PathError::InvalidPath);
+        fail .InvalidPath
     }
     if segment.len() > 64 {
-        return Err(PathError::PathTooLong);
+        fail .PathTooLong
     }
     // Dot segments are traversal, not merely invalid characters: checked before the character rule
     if segment == "." || segment == ".." {
-        return Err(PathError::PathTraversal);
+        fail .PathTraversal
     }
-    if !VALID_PATH_SEGMENT.is_match(segment) {
-        return Err(PathError::InvalidPath);
+    if !is_valid_path_segment(segment) {
+        fail .InvalidPath
     }
-    Ok(())
 }
 
 // validate_path checks an entire path
-pub fn validate_path(p: &str) -> Result<(), PathError> {
+pub fn validate_path(p: str) fails { PathError } {
     if p.len() > 2048 {
-        return Err(PathError::PathTooLong);
+        fail .PathTooLong
     }
 
     // Check for traversal attempts before normalization
     if p.contains("..") {
-        return Err(PathError::PathTraversal);
+        fail .PathTraversal
     }
 
     // Check each segment
-    for seg in p.trim_matches('/').split('/') {
-        if seg.is_empty() {
-            // Skip empty (from //)
-            continue;
+    for seg in p.split("/") {
+        // Skip empty (from //, leading and trailing slashes)
+        if !seg.is_empty() {
+            validate_path_segment(seg)?
         }
-        validate_path_segment(seg)?;
     }
-
-    Ok(())
 }
 
 // safe_path normalizes and validates - returns error if invalid
-pub fn safe_path(input: &str) -> Result<String, PathError> {
-    validate_path(input)?;
-    Ok(normalize_path(input))
+pub fn safe_path(input: str) -> str fails { PathError } {
+    validate_path(input)?
+    normalize_path(input)
 }
 
 // safe_resource_path validates a relative FILE or RESOURCE path (static files, downloads, an API file parameter).
 // Segments keep their dots and their case (main.css, robots.txt, Report_2024.pdf), never start with a dot, and the
 // input never contains ".." or a backslash; the name is accepted or rejected, never rewritten
-pub fn safe_resource_path(input: &str) -> Result<String, PathError> {
-    if input.len() > 2048 || input.contains("..") || input.contains('\\') {
-        return Err(PathError::PathTraversal);
+pub fn safe_resource_path(input: str) -> str fails { PathError } {
+    if input.len() > 2048 || input.contains("..") || input.contains("\\") {
+        fail .PathTraversal
     }
-    let mut kept: Vec<&str> = Vec::new();
-    for seg in input.trim_matches('/').split('/') {
-        if seg.is_empty() {
-            continue;
+    let kept: Vec<str> = []
+    for seg in input.split("/") {
+        if !seg.is_empty() {
+            let first_ok = is_alnum(seg.byte(0))
+            let rest_ok = true
+            for i in 1..seg.len() {
+                let b = seg.byte(i)
+                if !(is_alnum(b) || b == '.' || b == '_' || b == '-') {
+                    rest_ok = false
+                }
+            }
+            if seg.len() > 255 || !first_ok || !rest_ok {
+                fail .InvalidPath
+            }
+            kept.push(seg.clone())
         }
-        let mut chars = seg.chars();
-        let first_ok = chars.next().map_or(false, |c| c.is_ascii_alphanumeric());
-        let rest_ok = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-        if seg.len() > 255 || !first_ok || !rest_ok {
-            return Err(PathError::InvalidPath);
-        }
-        kept.push(seg);
     }
     if kept.is_empty() {
-        return Err(PathError::InvalidPath);
+        fail .InvalidPath
     }
-    Ok(kept.join("/"))
+    std.text.join(kept, "/")
 }
 ```
 
@@ -3678,46 +3658,67 @@ pub fn safe_resource_path(input: &str) -> Result<String, PathError> {
 **Configuration paths:**
 
 **CLI flags (filesystem directory overrides: `--config`, `--data`, `--cache`, `--log`, `--backup`):** these are real filesystem paths, so `safe_path` (URL and route normalization) is NOT used. It strips the leading slash and enforces the URL segment charset, which would turn `--data /var/lib/app` into the relative path `var/lib/app`. Use `safe_dir_path`: it preserves absolute paths, rejects NUL and control characters and any `..` component in the raw input, and returns the cleaned path. Relative inputs are accepted and resolved against the working directory at startup.
-```text
-use std::path::{Component, Path, PathBuf};
-
-// safe_dir_path validates a filesystem directory override and preserves absolute paths
-pub fn safe_dir_path(input: &str) -> Error::Result<PathBuf> {
-    if input.is_empty() || input.chars().any(|c| c.is_control()) {
-        Error::bail!("invalid characters");
+```blood
+// safe_dir_path validates a filesystem directory override and preserves absolute paths.
+// path_components and collect_components are the project's own platform path helpers:
+// split into components, and rebuild a path from them (dropping redundant separators and "." parts)
+pub fn safe_dir_path(input: str) -> str fails { DirPathError } {
+    let has_control = false
+    for c in input.chars() {
+        // Unicode control characters: U+0000-U+001F and U+007F-U+009F
+        if c <= 31 || (c >= 127 && c <= 159) {
+            has_control = true
+        }
     }
-    let path = Path::new(input);
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        Error::bail!("path traversal");
+    if input.is_empty() || has_control {
+        fail DirPathError { message: "invalid characters" }
     }
-    Ok(path.components().collect())
+    let parts = path_components(input)
+    if parts.contains("..") {
+        fail DirPathError { message: "path traversal" }
+    }
+    collect_components(parts)
 }
 
-fn parse_flags(matches: &cli::ArgMatches) -> Error::Result<()> {
-    let data_dir = matches.get_one::<String>("data").map(|s| s.as_str()).unwrap_or("/var/lib/app");
+// data_flag is the parsed --data value
+fn parse_flags(data_flag: Option<str>, mut cfg: Config) fails { DirPathError } {
+    let data_dir = data_flag ?? "/var/lib/app"
 
-    let safe = safe_dir_path(data_dir)
-        .map_err(|e| Error::Error!("invalid --data path: {}", e))?;
-    cfg.data_dir = safe.to_string_lossy().into_owned();
-    Ok(())
+    let safe = try {
+        safe_dir_path(data_dir)?
+    } catch {
+        e => fail DirPathError { message: "invalid --data path: ${e.message}" }
+    }
+    cfg.data_dir = safe
 }
 ```
 
 **API parameters:**
-```text
-pub async fn handle_file_request(
-    Query(params): Query<HashMap<String, String>>,
-    State(state): State<AppState>,
-) -> Result<impl IntoResponse, AppError> {
-    let filename = params.get("file").map(|s| s.as_str()).unwrap_or("");
+```blood
+// params is the request's query string, parsed; a query that cannot be parsed answers 400
+pub fn handle_file_request(req: http.Request, state: AppState) -> http.Response fails { AppError } {
+    let raw_query = std.text.from_utf8_lossy(req.query())
+    let filename = ""
+    try {
+        for pair in http.parse_query_pairs(raw_query)? {
+            if pair.0 == "file" {
+                filename = pair.1.clone()
+            }
+        }
+    } catch {
+        e => { return http.Response.status(400) }
+    }
 
-    let safe = safe_resource_path(filename)
-        .map_err(|_| AppError::bad_request("errors.invalid_format"))?;
+    let safe = try {
+        safe_resource_path(filename)?
+    } catch {
+        e => fail AppError.bad_request("errors.invalid_format")
+    }
 
     // Safe to use
-    let full_path = std::path::Path::new(&state.config.data_dir).join(&safe);
+    let full_path = std.path.join(state.config.data_dir, safe)
     // ...
-    Ok(())
+    http.Response.status(200)
 }
 ```
 
@@ -3725,67 +3726,45 @@ pub async fn handle_file_request(
 
 **This middleware MUST run early in the chain — immediately after request-ID assignment, logging and URL normalization, and always before auth and route handlers.**
 
-```text
-// path_security_middleware normalizes paths and blocks traversal attempts
-pub async fn path_security_middleware(
-    request: http::extract::Request,
-    next: http::middleware::Next,
-) -> Result<http::response::Response, AppError> {
-    let uri = request.uri();
-    let original = uri.path();
-
-    // Check both raw path and URL-decoded for traversal
-    // Note: the path is already decoded by http, but check raw too
-    let raw_path = uri.path_and_query().map(|pq| pq.path()).unwrap_or(original);
-
+```blood
+// path_security_middleware normalizes paths and blocks traversal attempts.
+// not supported yet (researched 2026-12): rewriting the target of an http.Request; added as Blood supports it.
+// Until then it returns the cleaned target, which the router matches instead of the original.
+// path is the raw path of the request target, query is .None when the target has no "?".
+// ascii_lower is the project's own helper
+pub fn path_security_middleware(path: str, query: Option<str>) -> str fails { AppError } {
     // Block path traversal attempts (encoded and decoded)
     // %2e = . so %2e%2e = ..
-    if original.contains("..") ||
-        raw_path.contains("..") ||
-        raw_path.to_lowercase().contains("%2e") {
-        return Err(AppError::bad_request("errors.bad_request"));
+    if path.contains("..") || ascii_lower(path).contains("%2e") {
+        fail AppError.bad_request("errors.bad_request")
     }
 
     // Normalize the path: collapse duplicate slashes and drop '.' segments.
-    // PathBuf performs no normalization in Blood, so rebuild segment by segment.
+    // Rebuild segment by segment.
     // ('..' was already rejected above.)
-    let cleaned = {
-        let mut s = String::from("/");
-        for seg in original.split('/') {
-            if seg.is_empty() || seg == "." {
-                continue;
-            }
-            if s.len() > 1 {
-                s.push('/');
-            }
-            s.push_str(seg);
+    let cleaned = "/"
+    for seg in path.split("/") {
+        if seg.is_empty() || seg == "." {
+            continue
         }
-        s
-    };
+        if cleaned.len() > 1 {
+            cleaned.push("/")
+        }
+        cleaned.push(seg)
+    }
 
     // Preserve trailing slash for directory paths
-    let cleaned = if original != "/" && original.ends_with('/') && !cleaned.ends_with('/') {
-        format!("{}/", cleaned)
-    } else {
-        cleaned
-    };
+    if path != "/" && path.ends_with("/") && !cleaned.ends_with("/") {
+        cleaned.push("/")
+    }
 
-    // Rebuild URI with cleaned path and proceed
-    let mut parts = uri.clone().into_parts();
-    let new_pq = if let Some(query) = uri.query() {
-        format!("{}?{}", cleaned, query).parse().ok()
-    } else {
-        cleaned.parse().ok()
-    };
-    parts.path_and_query = new_pq;
-    let new_uri = http::http::Uri::from_parts(parts)
-        .map_err(|_| AppError::bad_request("errors.bad_request"))?;
-
-    let (mut parts, body) = request.into_parts();
-    parts.uri = new_uri;
-    let request = http::extract::Request::from_parts(parts, body);
-
-    Ok(next.run(request).await)
+    // Rebuild the target with the cleaned path and proceed; a target that
+    // does not parse answers 400 with "errors.bad_request"
+    if query is .Some(q) {
+        cleaned.push("?")
+        cleaned.push(q)
+    }
+    cleaned
 }
 ```
 
@@ -3806,61 +3785,58 @@ Repeated slashes are collapsed BEFORE any trailing-slash redirect, so `///` norm
 
 **When constructing file paths from user input, ALWAYS validate the result stays within bounds:** A path inside the bounds is still checked for its type before use ("Path Checks").
 
-```text
+```blood
 // safe_file_path ensures path stays within base directory
-pub fn safe_file_path(base_dir: &str, user_path: &str) -> Result<PathBuf, PathError> {
+// canonical_path (resolve to an absolute real path, .None when it cannot) and
+// path_starts_with (component-wise prefix test) are the project's own helpers
+pub fn safe_file_path(base_dir: str, user_path: str) -> str needs { std.sys.Fs } fails { PathError } {
     // Validate the user-supplied resource path (dots and case allowed, traversal never)
-    let safe = safe_resource_path(user_path)?;
+    let safe = safe_resource_path(user_path)?
 
     // Construct full path
-    let full_path = Path::new(base_dir).join(&safe);
+    let full_path = std.path.join(base_dir, safe)
 
     // Resolve to absolute
-    let abs_path = full_path.canonicalize()
-        .map_err(|_| PathError::InvalidPath)?;
+    let .Some(abs_path) = canonical_path(full_path) else { fail PathError.InvalidPath }
 
-    let abs_base = Path::new(base_dir).canonicalize()
-        .map_err(|_| PathError::InvalidPath)?;
+    let .Some(abs_base) = canonical_path(base_dir) else { fail PathError.InvalidPath }
 
     // Verify path is still within base
-    if !abs_path.starts_with(&abs_base) {
-        return Err(PathError::PathTraversal);
+    if !path_starts_with(abs_path, abs_base) {
+        fail PathError.PathTraversal
     }
 
-    Ok(abs_path)
+    abs_path
 }
 ```
 
 ### Middleware Order
 
-```text
-fn setup_middleware(router: Router<AppState>) -> Router<AppState> {
-    // ServiceBuilder applies layers top-to-bottom on incoming requests,
-    // so request execution order is 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10.
-    // (Chaining Router::layer() directly would run LAST-added FIRST — do not do that here.)
-    router.layer(
-        http_middleware::ServiceBuilder::new()
-            // 1. FIRST - attach the request ID (every response, redirects included, carries X-Request-ID and every log line carries the request_id)
-            .layer(http::middleware::from_fn(request_id_middleware))
-            // 2. Log requests (outside every other layer, so a request answered by a later layer, a normalization redirect included, still gets its log entry)
-            .layer(http::middleware::from_fn(logging_middleware))
-            // 3. Normalize URLs (trailing slash, etc.): its redirects already carry the request ID and are logged
-            .layer(http::middleware::from_fn(url_normalize_middleware))
-            // 4. Validate paths, block traversal
-            .layer(http::middleware::from_fn(path_security_middleware))
-            // 5. Add security headers
-            .layer(http::middleware::from_fn(security_headers_middleware))
-            // 6. Set allowlisted flag (bypasses blocklist/ratelimit/geoip, NOT auth)
-            .layer(http::middleware::from_fn(allowlist_middleware))
-            // 7. IP/domain blocklist check
-            .layer(http::middleware::from_fn(blocklist_middleware))
-            // 8. Rate limiting
-            .layer(http::middleware::from_fn(rate_limit_middleware))
-            // 9. Country blocking
-            .layer(http::middleware::from_fn(geoip_middleware))
-            // 10. Check auth
-            .layer(http::middleware::from_fn(auth_middleware)),
-    )
+```blood
+// Each middleware takes the request and the rest of the chain. The nesting runs
+// from the outside in, so request execution order is 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10.
+pub fn run_middleware(mut req: http.Request, route: (mut http.Request) -> http.Response) -> http.Response {
+    // 1. FIRST - attach the request ID (every response, redirects included, carries X-Request-ID and every log line carries the request_id)
+    request_id_middleware(mut req, { mut r1 =>
+    // 2. Log requests (outside every other layer, so a request answered by a later layer, a normalization redirect included, still gets its log entry)
+    logging_middleware(mut r1, { mut r2 =>
+    // 3. Normalize URLs (trailing slash, etc.): its redirects already carry the request ID and are logged
+    url_normalize_middleware(mut r2, { mut r3 =>
+    // 4. Validate paths, block traversal
+    path_security_middleware(mut r3, { mut r4 =>
+    // 5. Add security headers
+    security_headers_middleware(mut r4, { mut r5 =>
+    // 6. Set allowlisted flag (bypasses blocklist/ratelimit/geoip, NOT auth)
+    allowlist_middleware(mut r5, { mut r6 =>
+    // 7. IP/domain blocklist check
+    blocklist_middleware(mut r6, { mut r7 =>
+    // 8. Rate limiting
+    rate_limit_middleware(mut r7, { mut r8 =>
+    // 9. Country blocking
+    geoip_middleware(mut r8, { mut r9 =>
+    // 10. Check auth
+    auth_middleware(mut r9, route)
+    }) }) }) }) }) }) }) }) })
 }
 ```
 
@@ -4203,7 +4179,7 @@ Optional feature tables are listed in the owning feature section and must use th
 
 ## Boolean Handling
 
-**ALL boolean parsing in the application MUST use the helpers of the boolean module: `config::parse_bool_or_default()` for configuration input (files, environment variables, flags), `config::parse_bool()` for request input, and `config::is_truthy()` / `config::is_falsy()` only where an empty or invalid value simply means no.**
+**ALL boolean parsing in the application MUST use the helpers of the boolean module: `config.parse_bool_or_default()` for configuration input (files, environment variables, flags), `config.parse_bool()` for request input, and `config.is_truthy()` / `config.is_falsy()` only where an empty or invalid value simply means no.**
 
 This applies to:
 - Environment variables (`DEBUG`, `ENABLE_*`, etc.)
@@ -4260,133 +4236,142 @@ This applies to:
 
 **Blood Implementation (`src/config/bool.blood`):**
 
-```text
-use std::collections::HashSet;
-use once_cell::sync::Lazy;
-
+```blood
 // Truthy values (case-insensitive)
-static TRUTHY_VALUES: Lazy<HashSet<&'static str>> = Lazy::new(|| {
+fn truthy_values() -> Vec<str> {
     [
         "1", "y", "t", "yes", "true", "on", "ok", "okay",
         "enable", "enabled", "yep", "yup", "yeah", "ja", "aye", "si",
         "oui", "da", "hai", "affirmative", "accept", "allow", "grant", "agree",
         "approve", "confirm", "permit", "include", "active", "sure", "totally", "always",
-    ].iter().cloned().collect()
-});
+    ]
+}
 
 // Falsy values (case-insensitive)
-static FALSY_VALUES: Lazy<HashSet<&'static str>> = Lazy::new(|| {
+fn falsy_values() -> Vec<str> {
     [
         "0", "n", "f", "no", "false", "off", "disable", "disabled",
         "nope", "nah", "nay", "nee", "nix", "nein", "non", "niet",
         "iie", "lie", "negative", "reject", "block", "revoke", "deny", "disagree",
         "decline", "cancel", "forbid", "exclude", "inactive", "noway", "never", "none",
-    ].iter().cloned().collect()
-});
+    ]
+}
+
+@derive(Show)
+pub struct BoolError { message: str }
+
+// unicode_lower (full Unicode lowercasing), quoted (quotes and escapes a string
+// for messages) and log_warn (over std.Log) are the project's own helpers
 
 // parse_bool parses a string into a boolean using truthy/falsy values.
-// Returns the parsed value and None error on success.
-// Returns false and an error for invalid values.
+// Returns the parsed value on success.
+// Fails for invalid values.
 // Empty string returns the provided default value.
-pub fn parse_bool(s: &str, default_val: bool) -> Result<bool, Error::Error> {
-    let s = s.trim().to_lowercase();
+pub fn parse_bool(s: str, default_val: bool) -> bool fails { BoolError } {
+    let v = unicode_lower(s.trim())
 
-    if s.is_empty() {
-        return Ok(default_val);
+    if v.is_empty() {
+        return default_val
     }
 
-    if TRUTHY_VALUES.contains(s.as_str()) {
-        return Ok(true);
+    if truthy_values().contains(v) {
+        return true
     }
 
-    if FALSY_VALUES.contains(s.as_str()) {
-        return Ok(false);
+    if falsy_values().contains(v) {
+        return false
     }
 
-    Err(Error::Error!("invalid boolean value: {:?}", s))
+    fail BoolError { message: "invalid boolean value: ${quoted(v)}" }
 }
 
 // parse_bool_or_default parses a string into a boolean. An invalid value logs ONE warning
 // naming the setting and yields `default_val`, which the caller sets to what the next lower layer gives (the built-in default at the bottom): configuration never stops startup ("Startup Never Fails").
-pub fn parse_bool_or_default(name: &str, s: &str, default_val: bool) -> bool {
-    parse_bool(s, default_val).unwrap_or_else(|e| {
-        log::warn!("invalid {} value ({}); ignoring this layer, using {}", name, e, default_val);
-        default_val
-    })
+pub fn parse_bool_or_default(name: str, s: str, default_val: bool) -> bool needs { std.Log } {
+    try {
+        parse_bool(s, default_val)?
+    } catch {
+        e => {
+            log_warn("invalid ${name} value (${e.message}); ignoring this layer, using ${default_val}")
+            default_val
+        }
+    }
 }
 
 // is_truthy returns true if the string is a truthy value.
 // Returns false for empty, invalid, or falsy values (no error).
-pub fn is_truthy(s: &str) -> bool {
-    TRUTHY_VALUES.contains(s.trim().to_lowercase().as_str())
+pub fn is_truthy(s: str) -> bool {
+    truthy_values().contains(unicode_lower(s.trim()))
 }
 
 // is_falsy returns true if the string is a falsy value.
 // Returns false for empty, invalid, or truthy values (no error).
-pub fn is_falsy(s: &str) -> bool {
-    FALSY_VALUES.contains(s.trim().to_lowercase().as_str())
+pub fn is_falsy(s: str) -> bool {
+    falsy_values().contains(unicode_lower(s.trim()))
 }
 ```
 
 **Usage Examples:**
 
-```text
+```blood
 // Environment variables
-let debug = config::parse_bool_or_default("DEBUG", &std::env::var("DEBUG").unwrap_or_default(), false);
+let debug = config.parse_bool_or_default("DEBUG", std.sys.Env.var("DEBUG") ?? "", false)
 
-// Config file values (after YAML/TOML unmarshal to string)
-let ssl_enabled = config::parse_bool_or_default("ssl.enabled", &cfg.ssl.enabled, false);
+// Config file values (after YAML/TOML decoding to string)
+let ssl_enabled = config.parse_bool_or_default("ssl.enabled", cfg.ssl.enabled, false)
 
 // CLI flags (custom parsing)
-if config::is_truthy(&flag_value) {
-    enable_feature();
+if config.is_truthy(flag_value) {
+    enable_feature()
 }
 
-// API request parameters
-pub async fn handle_request(
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<impl IntoResponse, AppError> {
-    let include_deleted = config::parse_bool(
-        params.get("include_deleted").map(|s| s.as_str()).unwrap_or(""),
-        false,
-    )
-    .map_err(|_| AppError::validation("errors.invalid_format"))?;
+// API request parameters; params is the parsed query string
+pub fn handle_request(params: Map<str, str>) -> http.Response fails { AppError } {
+    let include_deleted = try {
+        config.parse_bool(params.lookup("include_deleted") ?? "", false)?
+    } catch {
+        e => fail AppError.validation("errors.invalid_format")
+    }
     // ...
-    Ok(())
+    http.Response.status(200)
 }
 
-// Form inputs
-pub async fn handle_form(Form(data): Form<HashMap<String, String>>) -> Result<impl IntoResponse, AppError> {
-    let newsletter = config::parse_bool(
-        data.get("subscribe_newsletter").map(|s| s.as_str()).unwrap_or(""),
-        false,
-    )
-    .map_err(|_| AppError::validation("errors.invalid_format"))?;
+// Form inputs; data is the parsed form body
+pub fn handle_form(data: Map<str, str>) -> http.Response fails { AppError } {
+    let newsletter = try {
+        config.parse_bool(data.lookup("subscribe_newsletter") ?? "", false)?
+    } catch {
+        e => fail AppError.validation("errors.invalid_format")
+    }
     // ...
-    Ok(())
+    http.Response.status(200)
 }
 
 // JSON API body
 // All fields are strings to accept flexible boolean input (true/false, yes/no, 1/0)
-#[derive(Debug, Deserialize)]
+@derive(std.Json, Show)
 pub struct CreateResourceRequest {
-    pub name: String,
-    pub enabled: String,
-    pub public: String
+    pub name: str,
+    pub enabled: str,
+    pub public: str
 }
 
-impl CreateResourceRequest {
-    pub fn parse(&self) -> Result<Resource, Error::Error> {
-        let enabled = config::parse_bool(&self.enabled, false)
-            .map_err(|e| Error::Error!("invalid enabled: {}", e))?;
-        let public = config::parse_bool(&self.public, false)
-            .map_err(|e| Error::Error!("invalid public: {}", e))?;
-        Ok(Resource { name: self.name.clone(), enabled, public })
+pub fn CreateResourceRequest.parse(r: CreateResourceRequest) -> Resource fails { RequestError } {
+    let enabled = try {
+        config.parse_bool(r.enabled, false)?
+    } catch {
+        e => fail RequestError { message: "invalid enabled: ${e.message}" }
     }
+    let public = try {
+        config.parse_bool(r.public, false)?
+    } catch {
+        e => fail RequestError { message: "invalid public: ${e.message}" }
+    }
+    Resource { name: r.name.clone(), enabled, public }
 }
 ```
 
-**NEVER use `str::parse::<bool>()` directly** - it only accepts `true/false`. Always use the helpers above for consistent behavior across the application.
+**NEVER compare a string with `true`/`false` directly to parse a boolean** - it only accepts `true/false`. Always use the helpers above for consistent behavior across the application.
 
 ## Environment Variables
 
@@ -5371,86 +5356,84 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 1. **Platform-independent privilege detection (REQUIRED):**
 
-   ```text
+   ```blood
    // src/privilege/unix.blood
-   #[cfg(not(target_os = "windows"))]
-   pub mod unix {
-       use std::process::Command;
+   // not supported yet (researched 2026-12): per-OS compilation; added as Blood supports it.
+   // The project calls this file's functions only when host_os() is a Unix.
+   // effective_uid, real_uid and run_status (runs a program with arguments, returns
+   // its exit status) are the project's own helpers
+   namespace app.privilege.unix
 
-       // is_elevated returns true if running as root (Unix)
-       pub fn is_elevated() -> bool {
-           unsafe { libc::geteuid() == 0 }
+   // is_elevated returns true if running as root (Unix)
+   pub fn is_elevated() -> bool {
+       effective_uid() == 0
+   }
+
+   // can_escalate checks if user can escalate privileges (Unix)
+   pub fn can_escalate() -> bool needs { std.sys.Process } {
+       // Check sudo -n (non-interactive) to see if user has sudo access
+       let passwordless = try {
+           run_status("sudo", ["-n", "true"])?.success
+       } catch {
+           e => false
+       }
+       if passwordless {
+           // Has passwordless sudo
+           return true
        }
 
-       // can_escalate checks if user can escalate privileges (Unix)
-       pub fn can_escalate() -> bool {
-           // Check sudo -n (non-interactive) to see if user has sudo access
-           if Command::new("sudo").args(["-n", "true"]).output()
-               .map(|o| o.status.success()).unwrap_or(false) {
-               // Has passwordless sudo
-               return true;
-           }
+       // Check if user is in sudo/wheel/admin group
+       // (platform-specific group membership check)
+       is_in_privileged_group()
+   }
 
-           // Check if user is in sudo/wheel/admin group
-           // (platform-specific group membership check)
-           is_in_privileged_group()
-       }
+   fn is_in_privileged_group() -> bool {
+       // Check /etc/group for sudo/wheel/admin membership
+       let uid = real_uid()
+       // ... group membership lookup
+       false
+   }
 
-       fn is_in_privileged_group() -> bool {
-           // Check /etc/group for sudo/wheel/admin membership
-           let uid = unsafe { libc::getuid() };
-           // ... group membership lookup
-           false
-       }
-
-       // exec_elevated re-executes with elevated privileges (Unix)
-       pub fn exec_elevated(args: &[String]) -> Error.Result<()> {
-           let mut sudo_args = vec!["sudo".to_string()];
-           sudo_args.extend_from_slice(args);
-           let status = Command::new(&sudo_args[0])
-               .args(&sudo_args[1..])
-               .status()?;
-           if !status.success() {
-               return Err(fail .Error("sudo failed with status: {}", status));
-           }
-           Ok(())
+   // exec_elevated re-executes with elevated privileges (Unix)
+   pub fn exec_elevated(args: [str]) -> () needs { std.sys.Process } fails { std.sys.IoError, PrivilegeError } {
+       let status = run_status("sudo", args)?
+       if !status.success {
+           fail PrivilegeError { message: "sudo failed with status: ${status}" }
        }
    }
    ```
 
-   ```text
+   ```blood
    // src/privilege/windows.blood
-   #[cfg(target_os = "windows")]
-   pub mod windows {
-       // is_elevated returns true if running as Administrator (Windows)
-       pub fn is_elevated() -> bool {
-           // Check via Windows API if current token has admin privileges
-           use windows::Win32::Security::*;
-           use windows::Win32::System::Threading::*;
-           // ... Windows token check
-           false
-       }
+   // not supported yet (researched 2026-12): per-OS compilation; added as Blood supports it.
+   // The project calls this file's functions only when host_os() is "windows".
+   namespace app.privilege.windows
 
-       // can_escalate checks if user can escalate via UAC (Windows)
-       pub fn can_escalate() -> bool {
-           if is_elevated() {
-               return true;
-           }
-           is_in_admin_group()
-       }
+   // is_elevated returns true if running as Administrator (Windows)
+   pub fn is_elevated() -> bool {
+       // Check via Windows API if current token has admin privileges
+       // ... Windows token check
+       false
+   }
 
-       // is_in_admin_group checks if user is member of Administrators group
-       fn is_in_admin_group() -> bool {
-           // ... Windows group membership check
-           false
+   // can_escalate checks if user can escalate via UAC (Windows)
+   pub fn can_escalate() -> bool {
+       if is_elevated() {
+           return true
        }
+       is_in_admin_group()
+   }
 
-       // exec_elevated re-executes with elevated privileges via UAC (Windows)
-       pub fn exec_elevated(args: &[String]) -> Error.Result<()> {
-           // Use ShellExecute with "runas" verb for UAC elevation
-           // ... Windows ShellExecute implementation
-           Ok(())
-       }
+   // is_in_admin_group checks if user is member of Administrators group
+   fn is_in_admin_group() -> bool {
+       // ... Windows group membership check
+       false
+   }
+
+   // exec_elevated re-executes with elevated privileges via UAC (Windows)
+   pub fn exec_elevated(args: [str]) -> () fails { PrivilegeError } {
+       // Use ShellExecute with "runas" verb for UAC elevation
+       // ... Windows ShellExecute implementation
    }
    ```
 
@@ -5464,34 +5447,34 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
    ```
 
 3. **Smart escalation flow:**
-   ```text
-   pub fn handle_escalation(action: &str) -> Error.Result<()> {
+   ```blood
+   pub struct EscalationError { message: str }
+
+   // is_elevated, can_escalate, current_lang, read_stdin_line, full_argv,
+   // exec_elevated and the i18n functions are the project's own
+   pub fn handle_escalation(action: str) needs { std.sys.Env, std.sys.Stdio } fails { EscalationError, std.sys.IoError } {
        if is_elevated() {
            // Already elevated
-           return Ok(());
+           return
        }
 
        if !can_escalate() {
            // User CANNOT escalate by a detected method - don't ask, just inform (su alone never causes a prompt, PART 23)
-           return Err(fail .Error(
-               "{} requires administrator privileges\n\nYou do not have sudo/admin access. Contact your system administrator.",
-               action
-           ));
+           fail EscalationError { message: "${action} requires administrator privileges\n\nYou do not have sudo/admin access. Contact your system administrator." }
        }
 
        // User CAN escalate - ask and re-exec with elevated privileges
-       println!("{}", i18n::tf(lang, "cli.requires_privileges", action));
-       print!("{}", i18n::t(lang, "cli.escalate_prompt"));
+       let lang = current_lang()
+       std.sys.Stdio.write_out("${i18n.tf(lang, "cli.requires_privileges", action)}\n")?
+       std.sys.Stdio.write_out(i18n.t(lang, "cli.escalate_prompt"))?
 
-       let mut response = String::new();
-       std::io::stdin().read_line(&mut response)?;
-       let response = response.trim();
-       if response.is_empty() || response.to_lowercase() == "y" {
+       let response = read_stdin_line()?.trim()
+       if response.is_empty() || response == "y" || response == "Y" {
            // Re-execute with elevated privileges
-           let args: Vec<String> = std::env::args().collect();
-           return exec_elevated(&args);
+           exec_elevated(full_argv())?
+           return
        }
-       Err(fail .Error("escalation declined"))
+       fail EscalationError { message: "escalation declined" }
    }
    ```
 
@@ -5509,18 +5492,25 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 5. **Bind privileged ports before dropping privileges (Unix only):**
    ```text
-   #[cfg(not(target_os = "windows"))]
-   // Unix: bind privileged port while still root, then drop privileges; listen_addr is the resolved --address/LISTEN/peek IpAddr, brackets stripped before parsing
-   if is_elevated() && port < 1024 {
-       let sa = Blood socket-address type::new(listen_addr, port);
-       let sock = socket2::Socket::new(socket2::Domain::for_address(sa), socket2::Type::STREAM, None)?;
-       if sa.is_ipv6() { sock.set_only_v6(false)?; }
-       sock.set_reuse_address(true)?;
-       sock.bind(&sa.into())?;
-       sock.listen(1024)?;
-       let listener: Blood TCP listener type = sock.into();
-       // Store listener, drop privileges later
-   }
+   Unix only (not compiled on Windows).
+   not supported yet (researched 2026-12): setting IPV6_V6ONLY and
+   SO_REUSEADDR before bind and choosing the listen backlog; added as Blood
+   supports it.
+
+   Bind the privileged port while still root, then drop privileges.
+   listen_addr is the resolved --address/LISTEN/peek IP address, brackets
+   stripped before parsing.
+
+   When is_elevated() and port < 1024:
+   1. Build the socket address from listen_addr and port.
+   2. Create a stream socket of that address's family.
+   3. If the address is IPv6, turn IPV6_V6ONLY off.
+   4. Turn SO_REUSEADDR on.
+   5. Bind to the address.
+   6. Listen with a backlog of 1024.
+   7. Store the listener; drop privileges later.
+
+   Any failing step returns its error.
    ```
 
    **Note:** Windows doesn't drop privileges (uses Virtual Service Account instead), so this pattern only applies to Unix-like systems.
@@ -5662,101 +5652,94 @@ Binary checks:
 
 #### How Binary Determines Escalation Need
 
-```text
+```blood
+// host_os, is_windows_service_installed and can_open_for_write are the project's own helpers
+
 // Service operations: check which type is installed
-fn needs_escalation_for_service() -> bool {
-    #[cfg(target_os = "windows")]
-    {
+fn needs_escalation_for_service() -> bool needs { std.sys.Fs } {
+    if host_os() == "windows" {
         // Windows: check if service is registered
-        return !is_elevated() && is_windows_service_installed();
+        return !is_elevated() && is_windows_service_installed()
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        // Unix: check for system service files
-        if std::path::Path::new("/etc/systemd/system/{internal_name}.service").exists() ||
-           std::path::Path::new("/Library/LaunchDaemons/{plist_name}.plist").exists() ||
-           std::path::Path::new("/usr/local/etc/rc.d/{internal_name}").exists() {
-            // System service installed - need elevated privileges to manage
-            return !is_elevated();
-        }
-        // User service or no service - no escalation needed
-        false
+    // Unix: check for system service files
+    if (std.sys.Fs.exists("/etc/systemd/system/{internal_name}.service") ?? false)
+        || (std.sys.Fs.exists("/Library/LaunchDaemons/{plist_name}.plist") ?? false)
+        || (std.sys.Fs.exists("/usr/local/etc/rc.d/{internal_name}") ?? false) {
+        // System service installed - need elevated privileges to manage
+        return !is_elevated()
     }
+    // User service or no service - no escalation needed
+    false
 }
 
 // Port binding: check if privileged
 fn needs_escalation_for_port(port: u16) -> bool {
     if port >= 1024 {
         // Unprivileged port
-        return false;
+        return false
     }
     // Windows: no concept of privileged ports (any user can bind any port)
-    #[cfg(target_os = "windows")]
-    return false;
+    if host_os() == "windows" {
+        return false
+    }
     // Unix: need root for <1024
-    #[cfg(not(target_os = "windows"))]
-    return !is_elevated();
+    !is_elevated()
 }
 
 // Update: check if binary is writable
-fn needs_escalation_for_update() -> Error::Result<bool> {
-    let binary_path = std::env::current_exe()?;
-    // Try to open for writing
-    match std::fs::OpenOptions::new().write(true).open(&binary_path) {
-        // Can write - no escalation
-        Ok(_) => Ok(false),
-        // Cannot write - need escalation
-        Err(_) => Ok(true)
-    }
+fn needs_escalation_for_update() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let binary_path = current_exe()?
+    // Try to open for writing: can write - no escalation; cannot write - need escalation
+    !can_open_for_write(binary_path)
 }
 
 // Backup: check directory access (no auth needed)
 // Uses the backup dir resolved and cached at startup step 7
-fn can_backup(backup_dir: &str) -> bool {
+fn can_backup(backup_dir: str) -> bool needs { std.sys.Fs } {
     is_writable(backup_dir)
 }
 
 // Setup: check authorization (not just access)
-fn can_setup() -> (bool, &'static str) {
+fn can_setup() -> (bool, str) needs { sql.Db } {
     // First-run: always allowed
     if is_database_empty() {
-        return (true, "first-run");
+        return (true, "first-run")
     }
     // Elevated (root/admin): allowed with confirmation
     if is_elevated() {
-        return (true, "elevated");
+        return (true, "elevated")
     }
     // No authorization
     (false, "")
 }
 
 // Restore: check authorization (destructive operation)
-fn can_restore() -> (bool, &'static str) {
+fn can_restore() -> (bool, str) needs { sql.Db } {
     // First-run/empty: nothing to protect
     if is_database_empty() {
-        return (true, "empty");
+        return (true, "empty")
     }
     // Elevated (root/admin): allowed
     if is_elevated() {
-        return (true, "elevated");
+        return (true, "elevated")
     }
     // Service user: requires the server token (prompted)
     if is_service_user() {
         // Caller must prompt for creds
-        return (false, "need-creds");
+        return (false, "need-creds")
     }
     // Random user: denied
     (false, "denied")
 }
 
 // Mode change: check authorization
-fn can_change_mode() -> (bool, &'static str) {
+fn can_change_mode() -> (bool, str) {
     if is_elevated() {
-        return (true, "elevated");
+        return (true, "elevated")
     }
     if is_service_user() {
         // Caller must prompt for creds
-        return (false, "need-creds");
+        return (false, "need-creds")
     }
     (false, "denied")
 }
@@ -5964,7 +5947,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 
 | Setting | Detection Method | NEVER Do |
 |---------|------------------|----------|
-| OS / architecture | `std::env::consts`, target info | hardcode dev machine values |
+| OS / architecture | runtime OS and architecture detection, target info | hardcode dev machine values |
 | Home/config/data dirs | platform APIs / env vars | hardcode absolute dev paths |
 | Locale | `LANG`, platform locale APIs | assume English-only unless documented |
 | Theme preference | OS theme APIs / config | assume dark/light universally |
@@ -6025,7 +6008,7 @@ The CLI side writes one log, `{cli_log_dir}/cli.log`; errors go into it with the
 | `--color` | — | `auto` (default) / `on` / `off` (any truthy/falsey value) | ANSI color output — `auto`: TTY detect; `on`: force on only when stdout is a TTY (never under a non-empty `NO_COLOR`); `off`: force ANSI off (emoji behavior is controlled separately) |
 
 - `--color auto` and `--color=auto` (space and `=` forms) must both work — `Blood CLI APIs` handles this natively; no extra parsing needed.
-- **No escalation** — `--help` and `--version` must never be gated behind privilege checks; never call `nix::unistd::geteuid()` (Unix) or an admin-token check (Windows) before help/version output.
+- **No escalation** — `--help` and `--version` must never be gated behind privilege checks; never query the effective user id (Unix) or an admin-token check (Windows) before help/version output.
 - These universal flags apply to every binary the project ships — GUI, TUI, CLI, server, and client (see PART 8) alike.
 
 ### Output Rules
@@ -6055,7 +6038,7 @@ When `NO_COLOR` is set and non-empty, disable ANSI color output. If the TUI depe
 
 Before proceeding, confirm you understand:
 - [ ] Config file is `server.yml` (not .yaml)
-- [ ] Boolean handling uses the "Boolean Handling" helpers - NEVER `str::parse::<bool>()`
+- [ ] Boolean handling uses the "Boolean Handling" helpers - NEVER a bare string comparison with `true`/`false`
 - [ ] All boolean inputs accept truthy/falsy values (yes, enable, oui, etc.)
 - [ ] Environment variables: some runtime, some init-only
 - [ ] `server.yml` and `secrets.yml` auto-created on first run; the server never creates a file in `server.d/`
@@ -7780,10 +7763,12 @@ Every outbound HTTP request a binary makes (remote URL fetches, webhooks, databa
 
 **Get actual binary name:**
 ```text
-let binary_name = std::env::current_exe()
-    .ok()
-    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-    .unwrap_or_else(|| "{project_name}".to_string());
+// current_executable_path and base_name are the project's own helpers
+let binary_name = if current_executable_path() is .Some(path) {
+    base_name(path)
+} else {
+    "{project_name}"
+}
 // User-Agent uses hardcoded project name, not binary_name
 ```
 
@@ -7804,37 +7789,32 @@ Default config: /etc/apimgr/jokes/  # Hardcoded project name
 
 ## Flag Parsing (Server Binary)
 
-**Use `Blood CLI APIs` (derive API) for all argument parsing — never hand-roll** (no manual `env::args()` loops for the primary flag set — see `rust_conventions.md` § CLI Flags). This applies to the server binary the same as the client CLI.
+**Use the Blood `cli` library for all argument parsing — never hand-roll** (no manual `std.os.args()` loops for the primary flag set). This applies to the server binary the same as the client CLI.
 
-```text
-#[derive(cli::Parser)]
-#[command(name = "{project_name}", version, about)]
+```blood
+// Flags of the server binary; parse_cli is the project's parser built on std cli.
+// --color defaults to "auto"
 struct Cli {
-    #[arg(long)]
-    config: Option<String>,
-    #[arg(long)]
-    data: Option<String>,
-    #[arg(long)]
+    config: Option<str>,
+    data: Option<str>,
     port: Option<u16>,
-    #[arg(long)]
-    mode: Option<String>,
-    #[arg(long)]
-    daemon: bool,
-    #[arg(long)]
-    debug: bool,
-    #[arg(long, default_value = "auto")]
-    color: String
+    mode: Option<str>,
+    daemon: bool = false,
+    debug: bool = false,
+    color: str = "auto"
 }
 
-fn main() -> Error::Result<()> {
-    let cli = Cli::parse();
-    // cli.config, cli.data, cli.port, cli.mode, cli.daemon, cli.debug, cli.color
-    // feed into config load / server startup below.
-    Ok(())
+pub fn main() fails { CliError } {
+    provide { std.sys.Host } {
+        // --help and --version report name "{project_name}", the version and the description
+        let cli = parse_cli(std.os.args())?
+        // cli.config, cli.data, cli.port, cli.mode, cli.daemon, cli.debug, cli.color
+        // feed into config load / server startup below.
+    }
 }
 ```
 
-`env::args()` usage elsewhere in this PART (e.g. daemon flag filtering for re-exec) operates on the raw args slice for process re-spawning, not as a substitute for this parser.
+`std.os.args()` usage elsewhere in this PART (e.g. daemon flag filtering for re-exec) operates on the raw args slice for process re-spawning, not as a substitute for this parser.
 
 ## Command-Flag Help (`--shell --help`)
 
@@ -7845,21 +7825,26 @@ fn main() -> Error::Result<()> {
 | `<flag> --help` or `<flag> -h` | `{project_name} --shell --help` |
 | `<flag> help` | `{project_name} --shell help` |
 
-```text
+```blood
 // command_help returns the command flag whose help was requested, matching both "--shell --help" and "--shell help"; it runs before cli parses
-fn command_help<'a>(args: &[String], commands: &[&'a str]) -> Option<&'a str> {
-    args.windows(2).find_map(|w| {
-        if !matches!(w[1].as_str(), "--help" | "-h" | "help") {
-            return None;
+fn command_help(args: Vec<str>, commands: Vec<str>) -> Option<str> {
+    for i in 1..args.len() {
+        if args[i] != "--help" && args[i] != "-h" && args[i] != "help" {
+            continue
         }
-        commands.iter().copied().find(|c| w[0] == format!("--{c}"))
-    })
+        for c in commands {
+            if args[i - 1] == "--$c" {
+                return .Some(c.clone())
+            }
+        }
+    }
+    .None
 }
 
-// in main, before the parser runs:
-if let Some(name) = command_help(&args, &["shell", "service", "maintenance", "update"]) {
-    print_command_help(name);
-    std::process::exit(0);
+// in main, before the parser runs; returning from main exits with status 0:
+if command_help(args, ["shell", "service", "maintenance", "update"]) is .Some(name) {
+    print_command_help(name)
+    return
 }
 ```
 
@@ -7940,42 +7925,43 @@ All output policy applies to stdout. ANSI color and emoji output are allowed onl
 
 **Implementation (ALL binaries):**
 
-```text
+```blood
 /// Return true if color output should be used.
-pub fn color_enabled(force_color: Option<bool>) -> bool {
+/// stdout_is_terminal and get_config are the project's own functions
+pub fn color_enabled(force_color: Option<bool>) -> bool needs { std.sys.Env } {
     // ANSI output is never enabled for a pipe or file.
-    if !atty::is(atty::Stream::Stdout) {
-        return false;
+    if !stdout_is_terminal() {
+        return false
     }
     // A non-empty NO_COLOR disables all color; nothing overrides it.
-    if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
-        return false;
+    if (std.sys.Env.var("NO_COLOR") ?? "") != "" {
+        return false
     }
     // An explicit --color decides next; --color=on is the only override for TERM=dumb.
-    if let Some(forced) = force_color {
-        return forced;
+    if force_color is .Some(forced) {
+        return forced
     }
-    if std::env::var("TERM").as_deref() == Ok("dumb") {
-        return false;
+    if (std.sys.Env.var("TERM") ?? "") == "dumb" {
+        return false
     }
-    if let Some(cfg) = get_config() {
+    if get_config() is .Some(cfg) {
         if cfg.terminal.color_set {
-            return cfg.terminal.color;
+            return cfg.terminal.color
         }
     }
     true
 }
 
 /// Return true if emoji output should be used.
-pub fn emoji_enabled() -> bool {
+pub fn emoji_enabled() -> bool needs { std.sys.Env } {
     // Emojis are never enabled for a pipe, a file, TERM=dumb or a non-empty NO_COLOR.
-    let no_color = std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false);
-    if !atty::is(atty::Stream::Stdout) || std::env::var("TERM").as_deref() == Ok("dumb") || no_color {
-        return false;
+    let no_color = (std.sys.Env.var("NO_COLOR") ?? "") != ""
+    if !stdout_is_terminal() || (std.sys.Env.var("TERM") ?? "") == "dumb" || no_color {
+        return false
     }
-    if let Some(cfg) = get_config() {
+    if get_config() is .Some(cfg) {
         if cfg.output.emoji_set {
-            return cfg.output.emoji;
+            return cfg.output.emoji
         }
     }
     true
@@ -8522,171 +8508,170 @@ PHASE 5: Server startup (actual server start)
 
 **Service Manager Detection:**
 
-```text
+```blood
+// parent_pid, own_exe_name, command_stdout (.None when the program cannot run)
+// and host_os are the project's own helpers
+
 // is_container returns true if running inside a container
-fn is_container() -> bool {
+fn is_container() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     // File-based detection
-    let container_files = [
+    let container_files: Vec<str> = [
         // Docker
         "/.dockerenv",
         // Podman
         "/run/.containerenv",
         // LXC/LXD/Incus
         "/dev/lxc",
-    ];
-    for f in &container_files {
-        if std::path::Path::new(f).exists() {
-            return true;
+    ]
+    for f in container_files {
+        if std.sys.Fs.exists(f) ?? false {
+            return true
         }
     }
 
     // Environment variable detection
-    if std::env::var("container").is_ok() {
+    if std.sys.Env.var("container").is_some() {
         // Generic (systemd-nspawn, lxc, etc.)
-        return true;
+        return true
     }
-    if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() {
+    if std.sys.Env.var("KUBERNETES_SERVICE_HOST").is_some() {
         // Kubernetes
-        return true;
+        return true
     }
 
     // Check parent process name for container init systems
-    let parent_name = get_parent_process_name();
-    match parent_name.as_deref() {
-        Some("tini") | Some("dumb-init") | Some("s6-svscan") |
-        Some("runsv") | Some("runsvdir") | Some("catatonit") => return true,
-        Some(n) if n == own_exe_name() => return true,
-        _ => {}
+    if get_parent_process_name() is .Some(n) {
+        let inits: Vec<str> = ["tini", "dumb-init", "s6-svscan", "runsv", "runsvdir", "catatonit"]
+        if inits.contains(n) || n == own_exe_name() {
+            return true
+        }
     }
 
     // Check cgroup for container indicators
-    if let Ok(data) = std::fs::read_to_string("/proc/1/cgroup") {
-        if data.contains("docker") || data.contains("kubepods") || data.contains("lxc") {
-            return true;
-        }
+    let data = std.sys.Fs.read_text("/proc/1/cgroup") ?? ""
+    if data.contains("docker") || data.contains("kubepods") || data.contains("lxc") {
+        return true
     }
 
     false
 }
 
 // detect_service_manager returns the active service manager
-fn detect_service_manager() -> &'static str {
+fn detect_service_manager() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     // systemd as init (incl. Incus/LXC/nspawn system containers) wins over generic container detection
-    if std::env::var("INVOCATION_ID").is_ok() {
-        return "systemd";
+    if std.sys.Env.var("INVOCATION_ID").is_some() {
+        return "systemd"
     }
 
     // OpenRC sets RC_SVCNAME for every init script it runs; like INVOCATION_ID it wins over
     // generic container detection (an Alpine Incus system container is a normal OpenRC host)
-    if std::env::var("RC_SVCNAME").is_ok() {
-        return "openrc";
+    if std.sys.Env.var("RC_SVCNAME").is_some() {
+        return "openrc"
     }
 
     // PID 1 is systemd or OpenRC's init, whatever the launch method (a manual shell launch included): a system container whose init is one of them is a host
-    if let Ok(comm) = std::fs::read_to_string("/proc/1/comm") {
-        let pid1 = comm.trim();
-        if pid1 == "systemd" {
-            return "systemd";
-        }
-        if pid1 == "openrc-init" || (pid1 == "init" && std::path::Path::new("/run/openrc").exists()) {
-            return "openrc";
-        }
+    let pid1 = (std.sys.Fs.read_text("/proc/1/comm") ?? "").trim()
+    if pid1 == "systemd" {
+        return "systemd"
+    }
+    if pid1 == "openrc-init" || (pid1 == "init" && (std.sys.Fs.exists("/run/openrc") ?? false)) {
+        return "openrc"
     }
 
     // Explicit runit (SVDIR) and s6 (S6_*) evidence wins over the container markers, so a supervised host is never reported as a container
     // runit: check for SVDIR
-    if std::env::var("SVDIR").is_ok() {
-        return "runit";
+    if std.sys.Env.var("SVDIR").is_some() {
+        return "runit"
     }
 
     // s6: check for S6_* vars
-    if std::env::var("S6_LOGGING").is_ok() {
-        return "s6";
+    if std.sys.Env.var("S6_LOGGING").is_some() {
+        return "s6"
     }
 
     // Check for container environment
     if is_container() {
-        return "container";
+        return "container"
     }
 
-    let ppid = unsafe { libc::getppid() };
+    let ppid = parent_pid()
 
     // systemd: parent is systemd or PPID=1 with systemd running
     if ppid == 1 {
-        if std::path::Path::new("/run/systemd/system").exists() {
-            return "systemd";
+        if std.sys.Fs.exists("/run/systemd/system") ?? false {
+            return "systemd"
         }
     }
     // Also check INVOCATION_ID (set by systemd)
-    if std::env::var("INVOCATION_ID").is_ok() {
-        return "systemd";
+    if std.sys.Env.var("INVOCATION_ID").is_some() {
+        return "systemd"
     }
 
     // launchd: macOS with PPID=1
-    #[cfg(target_os = "macos")]
-    if ppid == 1 {
-        return "launchd";
+    if host_os() == "macos" && ppid == 1 {
+        return "launchd"
     }
 
     // OpenRC: PPID=1 with OpenRC running. Checked BEFORE SysV: both use /etc/init.d
-    if ppid == 1 && std::path::Path::new("/run/openrc").exists() {
-        return "openrc";
+    if ppid == 1 && (std.sys.Fs.exists("/run/openrc") ?? false) {
+        return "openrc"
     }
 
     // SysV init: /etc/init.d script, no systemd, no OpenRC
     if ppid == 1 {
-        if std::path::Path::new("/etc/init.d").exists()
-            && !std::path::Path::new("/run/systemd/system").exists()
-        {
-            return "sysv";
+        if (std.sys.Fs.exists("/etc/init.d") ?? false)
+            && !(std.sys.Fs.exists("/run/systemd/system") ?? false) {
+            return "sysv"
         }
     }
 
     // rc.d (BSD): the rc.d script runs the server under daemon(8) -r, so its parent is "daemon";
     // rc.subr alone only proves a BSD host: a server started by hand there is "manual" (no supervisor)
-    if std::path::Path::new("/etc/rc.subr").exists() && get_parent_process_name().as_deref() == Some("daemon") {
-        return "rcd";
+    if (std.sys.Fs.exists("/etc/rc.subr") ?? false) && (get_parent_process_name() ?? "") == "daemon" {
+        return "rcd"
     }
 
     "manual"
 }
 
 // get_parent_process_name returns the name of the parent process
-fn get_parent_process_name() -> Option<String> {
-    let ppid = unsafe { libc::getppid() };
+fn get_parent_process_name() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let ppid = parent_pid()
 
     // Linux: read /proc/{ppid}/comm
-    if let Ok(data) = std::fs::read_to_string(format!("/proc/{}/comm", ppid)) {
-        return Some(data.trim().to_string());
+    let comm: Option<str> = try {
+        .Some(std.sys.Fs.read_text("/proc/${ppid}/comm")?)
+    } catch {
+        e => .None
+    }
+    if comm is .Some(data) {
+        return .Some(data.trim().clone())
     }
 
     // macOS/BSD: use ps command
-    let output = std::process::Command::new("ps")
-        .args(&["-p", &ppid.to_string(), "-o", "comm="])
-        .output()
-        .ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let .Some(output) = command_stdout("ps", ["-p", "$ppid", "-o", "comm="]) else { return .None }
+    .Some(output.trim().clone())
 }
 
 // should_daemonize determines if we should daemonize based on context
-fn should_daemonize(is_service_start: bool, daemon_flag: bool, config_daemonize: bool) -> bool {
+fn should_daemonize(is_service_start: bool, daemon_flag: bool, config_daemonize: bool) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if is_service_start {
         // Service start - detect manager and ignore config
         match detect_service_manager() {
             "systemd" | "openrc" | "sysv" | "rcd" | "launchd" | "runit" | "s6" | "docker" | "container" => {
                 // Always foreground: the init system, or its init script, does the backgrounding
-                return false;
+                return false
             }
             _ => {
                 // Unknown, default to foreground
-                return false;
+                return false
             }
         }
     }
 
     // Manual start - respect flag and config
     if daemon_flag {
-        return true;
+        return true
     }
     config_daemonize
 }
@@ -8704,75 +8689,67 @@ fn should_daemonize(is_service_start: bool, daemon_flag: bool, config_daemonize:
 
 **Daemonization Process (Unix):**
 
-```text
+```blood
+// parent_pid, current_exe, exit_process and spawn_detached (starts a program with
+// extra environment, stdin/stdout/stderr on the null device, in a new session on
+// Unix; returns the child PID) are the project's own helpers
+
 // daemonize forks the process and detaches from terminal
-fn daemonize() -> Error::Result<()> {
+fn daemonize() -> () needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, DaemonError } {
     // Already daemonized? Check if parent is init (PID 1)
-    if unsafe { libc::getppid() } == 1 {
-        return Ok(());
+    if parent_pid() == 1 {
+        return
     }
 
     // Fork by re-executing ourselves with a marker env var
-    if std::env::var("_DAEMON_CHILD").is_ok() {
+    if std.sys.Env.var("_DAEMON_CHILD").is_some() {
         // We are the child - continue execution
-        return Ok(());
+        return
     }
 
     // Prepare to re-exec as daemon
-    let exec_path = std::env::current_exe()
-        .map_err(|e| Error::Error!("getting executable path: {}", e))?;
-
-    // Build command with same args (minus --daemon to prevent loop)
-    let args: Vec<String> = filter_daemon_flag(std::env::args().skip(1).collect());
-
-    let mut cmd = std::process::Command::new(&exec_path);
-    cmd.args(&args);
-    cmd.env("_DAEMON_CHILD", "1");
-
-    // Detach from terminal
-    cmd.stdin(std::process::Stdio::null());
-    cmd.stdout(std::process::Stdio::null());
-    cmd.stderr(std::process::Stdio::null());
-
-    #[cfg(unix)]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
+    let exec_path = try {
+        current_exe()?
+    } catch {
+        e => fail DaemonError { message: "getting executable path: $e" }
     }
 
-    let child = cmd.spawn()
-        .map_err(|e| Error::Error!("starting daemon: {}", e))?;
+    // Build command with same args (minus --daemon to prevent loop)
+    let all = std.os.args()
+    let args = filter_daemon_flag(all.slice(std.num.min(1u64, all.len()), all.len()))
+
+    // Detach from terminal
+    let pid = try {
+        spawn_detached(exec_path, args, [("_DAEMON_CHILD", "1")])?
+    } catch {
+        e => fail DaemonError { message: "starting daemon: $e" }
+    }
 
     // Parent exits, child continues
-    println!("Daemon started with PID {}", child.id());
-    std::process::exit(0);
+    std.sys.Stdio.write_out("Daemon started with PID ${pid}\n")?
+    exit_process(0)
 }
 
 // filter_daemon_flag removes --daemon from args to prevent infinite loop
-fn filter_daemon_flag(args: Vec<String>) -> Vec<String> {
-    args.into_iter()
-        .filter(|arg| arg != "--daemon")
-        .collect()
+fn filter_daemon_flag(args: Vec<str>) -> Vec<str> {
+    args.filter { arg => arg != "--daemon" }
 }
 ```
 
 **Daemonization (Windows):**
 
-```text
-#[cfg(windows)]
+```blood
+// Windows only.
+// not supported yet (researched 2026-12): per-OS compilation; added as Blood supports it.
 // Windows does NOT support traditional Unix daemonization
 // Instead, use Windows Services
 
-fn daemonize() -> Error::Result<()> {
+fn daemonize() -> () needs { std.sys.Stdio } {
     // On Windows, --daemon flag is ignored with a warning
     // Use Windows Service (--service --install, which also starts it) instead
-    eprintln!("Warning: --daemon is not supported on Windows");
-    eprintln!("Use --service --install for Windows Service (it also enables and starts it)");
+    std.sys.Stdio.eprintln("Warning: --daemon is not supported on Windows")
+    std.sys.Stdio.eprintln("Use --service --install for Windows Service (it also enables and starts it)")
     // Continue in foreground
-    Ok(())
 }
 ```
 
@@ -8895,178 +8872,132 @@ Use --service --install for Windows Service (it also enables and starts it)
 **File: `src/signal/signal_unix.blood`**
 
 ```text
-#[cfg(unix)]
-pub mod unix {
-    use tasks::signal::unix::{signal, SignalKind};
-    use log::{info, warn};
+setup_signal_handler(shutdown channel, pid_file)   [Unix only]
+not supported yet (researched 2026-12): handlers for SIGQUIT, SIGUSR1,
+SIGUSR2 and raw signal numbers (only Int and Term are documented for
+std.sys.Signals); added as Blood supports it.
 
-    // setup_signal_handler configures graceful shutdown (Unix)
-    pub async fn setup_signal_handler(shutdown_tx: tasks::sync::broadcast::Sender<()>, pid_file: String) {
-        let mut sigterm = signal(SignalKind::terminate()).expect("SIGTERM handler");
-        let mut sigint = signal(SignalKind::interrupt()).expect("SIGINT handler");
-        let mut sigquit = signal(SignalKind::quit()).expect("SIGQUIT handler");
-        let mut sigusr1 = signal(SignalKind::user_defined1()).expect("SIGUSR1 handler");
-        let mut sigusr2 = signal(SignalKind::user_defined2()).expect("SIGUSR2 handler");
-        // SIGRTMIN+3 (Docker STOPSIGNAL) is signal 37 on Linux only; elsewhere the number is unrelated or invalid, so no handler
-        let mut sigrt = if cfg!(target_os = "linux") { signal(SignalKind::from_raw(37)).ok() } else { None };
+Install handlers for SIGTERM, SIGINT, SIGQUIT, SIGUSR1 and SIGUSR2;
+failing to install any of these is fatal ("SIGTERM handler", "SIGINT
+handler", "SIGQUIT handler", "SIGUSR1 handler", "SIGUSR2 handler").
+SIGRTMIN+3 (Docker STOPSIGNAL) is signal 37 on Linux only; elsewhere the
+number is unrelated or invalid, so no handler. On Linux a failure to
+install it is ignored.
 
-        tasks::spawn(async move {
-            loop {
-                tasks::select! {
-                    _ = sigterm.recv() => {
-                        info!("Received SIGTERM, starting graceful shutdown...");
-                        let _ = shutdown_tx.send(());
-                        break;
-                    }
-                    _ = sigint.recv() => {
-                        info!("Received SIGINT, starting graceful shutdown...");
-                        let _ = shutdown_tx.send(());
-                        break;
-                    }
-                    _ = sigquit.recv() => {
-                        info!("Received SIGQUIT, starting graceful shutdown...");
-                        let _ = shutdown_tx.send(());
-                        break;
-                    }
-                    _ = async {
-                        match sigrt.as_mut() {
-                            Some(s) => { s.recv().await; }
-                            None => std::future::pending::<()>().await
-                        }
-                    } => {
-                        info!("Received SIGRTMIN+3, starting graceful shutdown...");
-                        let _ = shutdown_tx.send(());
-                        break;
-                    }
-                    _ = sigusr1.recv() => {
-                        info!("Received SIGUSR1, reopening logs...");
-                        reopen_logs();
-                    }
-                    _ = sigusr2.recv() => {
-                        info!("Received SIGUSR2, dumping status...");
-                        dump_status();
-                    }
-                }
-            }
-        });
-    }
+A background task loops, waiting for whichever signal arrives:
+- SIGTERM: log "Received SIGTERM, starting graceful shutdown...", send
+  the shutdown notice, end the loop
+- SIGINT: log "Received SIGINT, starting graceful shutdown...", send the
+  shutdown notice, end the loop
+- SIGQUIT: log "Received SIGQUIT, starting graceful shutdown...", send
+  the shutdown notice, end the loop
+- SIGRTMIN+3: log "Received SIGRTMIN+3, starting graceful shutdown...",
+  send the shutdown notice, end the loop
+- SIGUSR1: log "Received SIGUSR1, reopening logs...", reopen logs
+- SIGUSR2: log "Received SIGUSR2, dumping status...", dump status
+Log lines are info level. A send with no receiver is ignored.
 
-    // kill_process sends signal to process (Unix)
-    pub fn kill_process(pid: u32, graceful: bool) -> Error::Result<()> {
-        let signal = if graceful { libc::SIGTERM } else { libc::SIGKILL };
-        let result = unsafe { libc::kill(pid as i32, signal) };
-        if result != 0 {
-            return Err(Error::Error!("kill failed: {}", std::io::Error::last_os_error()));
-        }
-        Ok(())
-    }
-}
+kill_process(pid, graceful)   [Unix only]
+- Send SIGTERM if graceful, otherwise SIGKILL, to pid.
+- If the call fails, return the error "kill failed: {last OS error}".
 ```
 
 **File: `src/signal/signal_windows.blood`**
 
 ```text
-#[cfg(windows)]
-pub mod windows {
-    use log::info;
+setup_signal_handler(shutdown channel, pid_file)   [Windows only]
+not supported yet (researched 2026-12): per-OS compilation and Windows
+process termination; added as Blood supports it.
 
-    // setup_signal_handler configures graceful shutdown (Windows)
-    // Windows only supports Ctrl+C (Interrupt)
-    pub async fn setup_signal_handler(shutdown_tx: tasks::sync::broadcast::Sender<()>, pid_file: String) {
-        tasks::spawn(async move {
-            tasks::signal::ctrl_c().await.expect("ctrl_c handler");
-            info!("Received Ctrl+C, starting graceful shutdown...");
-            let _ = shutdown_tx.send(());
-        });
-    }
+Windows only supports Ctrl+C (Interrupt).
+A background task waits for Ctrl+C (failure to install the handler is
+fatal: "ctrl_c handler"), logs "Received Ctrl+C, starting graceful
+shutdown..." at info level and sends the shutdown notice (a send with no
+receiver is ignored).
 
-    // kill_process terminates process (Windows)
-    // Windows doesn't have graceful signals - uses TerminateProcess
-    pub fn kill_process(pid: u32, _graceful: bool) -> Error::Result<()> {
-        // Windows: Kill() calls TerminateProcess - no graceful option
-        let handle = unsafe {
-            windows::Win32::System::Threading::OpenProcess(
-                windows::Win32::System::Threading::PROCESS_TERMINATE,
-                false,
-                pid,
-            )
-        }?;
-        unsafe { windows::Win32::System::Threading::TerminateProcess(handle, 1) }?;
-        Ok(())
-    }
+kill_process(pid, graceful)
+- Windows doesn't have graceful signals - it uses TerminateProcess;
+  graceful is ignored.
+- Open the process with PROCESS_TERMINATE access, handle not inherited.
+- TerminateProcess with exit code 1.
+- Either call failing returns its error.
 
-    // NOTE: For Windows Services, use windows-service package
-    // to handle SERVICE_CONTROL_STOP properly
-}
+NOTE: For Windows Services, use a Windows service wrapper to handle
+SERVICE_CONTROL_STOP properly.
 ```
 
 **File: `src/signal.blood`** (shared, platform-independent)
 
-```text
-use std::time::Duration;
-use log::info;
-
-// graceful_shutdown performs orderly shutdown (cross-platform)
-pub async fn graceful_shutdown(server_handle: axum_server::Handle<Blood socket-address type>, pid_file: &str) {
+```blood
+// graceful_shutdown performs orderly shutdown (cross-platform).
+// Returns the exit status, which main returns. set_shutting_down,
+// stop_child_processes, close_database, flush_logs and remove_file are the
+// project's own; their time limits are in seconds
+pub fn graceful_shutdown(server_handle: http.ServerHandle, pid_file: str) -> u8 {
     // Set shutdown flag for health checks
-    set_shutting_down(true);
+    set_shutting_down(true)
 
-    // Stop accepting new connections, wait for in-flight (30s timeout)
-    server_handle.graceful_shutdown(Some(Duration::from_secs(30)));
+    // Stop accepting new connections, wait for in-flight (30s timeout;
+    // set the server's drain_ms to 30000 as well)
+    server_handle.shutdown()
+    let _ = server_handle.wait_timeout(30_000_000_000)
 
-    stop_child_processes(Duration::from_secs(10)).await;
+    stop_child_processes(10)
 
     // Close database connections
-    close_database(Duration::from_secs(5)).await;
+    close_database(5)
 
     // Flush logs
-    flush_logs(Duration::from_secs(2)).await;
+    flush_logs(2)
 
-    // Remove PID file
+    // Remove PID file, ignoring errors
     if !pid_file.is_empty() {
-        let _ = std::fs::remove_file(pid_file);
+        let _ = try remove_file(pid_file)
     }
 
-    info!("Graceful shutdown complete");
-    std::process::exit(0);
+    std.Log.info("Graceful shutdown complete")
+    0
 }
 ```
 
 **Child Process Handling (Unix) - in `signal_unix.blood`:**
 
-```text
-#[cfg(unix)]
+```blood
+// Unix only.
+// get_child_pids, send_signal, process_alive, monotonic_ms and duration_ms (the
+// sleep duration) are the project's own helpers; SIGTERM and SIGKILL are its constants
+
 // stop_child_processes sends SIGTERM to children, SIGKILL after timeout (Unix)
-async fn stop_child_processes(timeout: Duration) {
+fn stop_child_processes(timeout_ms: u64) needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     for pid in get_child_pids() {
-        let _ = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        send_signal(pid, SIGTERM) ?? ()
     }
 
     // Wait with timeout, then SIGKILL
-    let deadline = tasks::time::Instant::now() + timeout;
+    let deadline = monotonic_ms() + timeout_ms
     for pid in get_child_pids() {
-        while tasks::time::Instant::now() < deadline {
-            let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+        while monotonic_ms() < deadline {
+            let alive = process_alive(pid)
             if !alive {
-                break;
+                break
             }
-            tasks::time::sleep(Duration::from_millis(100)).await;
+            std.tasks.sleep(duration_ms(100))
         }
         // Force kill if still running
-        let _ = unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        send_signal(pid, SIGKILL) ?? ()
     }
 }
 ```
 
 **Child Process Handling (Windows) - in `signal_windows.blood`:**
 
-```text
-#[cfg(windows)]
+```blood
+// Windows only.
 // stop_child_processes terminates children (Windows)
 // Windows cannot send graceful signals - immediate termination only
-async fn stop_child_processes(_timeout: Duration) {
+fn stop_child_processes(_timeout_ms: u64) needs { std.sys.Process } {
     for pid in get_child_pids() {
-        let _ = kill_process(pid, false);
+        kill_process(pid, false) ?? ()
     }
 }
 ```
@@ -9111,84 +9042,86 @@ The app automatically watches config files and hot-reloads what it can. Settings
 
 **Implementation:**
 
-```text
-use std::sync::{Arc, RwLock};
-use std::time::SystemTime;
-
+```blood
 // ConfigManager watches server.yml, server.d/, secrets.yml and {data_dir}/assets/ for changes and applies hot-reload or
 // signals restart-required. Configuration is file-only — no runtime mutation.
-pub struct ConfigManager {
-    // The PART 5 file set: server.yml (config_path), every server.d/ drop-in, secrets.yml and the files of {data_dir}/assets/
-    config_path: String,
-    drop_in_dir: String,
-    secrets_path: String,
-    assets_dir: String,
+pub struct ConfigState {
     // Fingerprint (path, size and modification time of every file of the set) at the last load
-    last_file_set: RwLock<String>,
+    last_file_set: str,
     // True if restart-required settings changed
-    pending_restart: RwLock<bool>,
+    pending_restart: bool,
     // Which settings need restart
-    restart_settings: RwLock<Vec<String>>
+    restart_settings: Vec<str>
 }
 
-impl ConfigManager {
-    pub fn start(self: Arc<Self>) {
-        tasks::spawn(async move {
-            let mut interval = tasks::time::interval(std::time::Duration::from_secs(5));
-            loop {
-                interval.tick().await;
-                self.check_file_changes();
-            }
-        });
+pub struct ConfigManager {
+    // The PART 5 file set: server.yml (config_path), every server.d/ drop-in, secrets.yml and the files of {data_dir}/assets/
+    config_path: str,
+    drop_in_dir: str,
+    secrets_path: str,
+    assets_dir: str,
+    state: std.sync.Shared<std.sync.Mutex<ConfigState>>
+}
+
+// The server forks this inside its own scope { fork { ... } }; cancelling the scope ends the loop
+pub fn ConfigManager.start(m: ConfigManager) needs { std.sys.Fs, std.tasks.Tasks, std.Log } {
+    let token = std.tasks.scope_token()
+    while !token.is_cancelled() {
+        m.check_file_changes()
+        // every 5 seconds; duration_ms is the project's own constructor of the sleep duration
+        std.tasks.sleep(duration_ms(5000))
+    }
+}
+
+// check_file_changes watches server.yml, server.d/, secrets.yml and {data_dir}/assets/ for external edits and hot-reloads.
+fn ConfigManager.check_file_changes(m: ConfigManager) needs { std.sys.Fs, std.Log } {
+    let stamp = try {
+        file_set_stamp(m.config_path, m.drop_in_dir, m.secrets_path, m.assets_dir)?
+    } catch {
+        e => { return }
+    }
+    let unchanged = std.sync.Shared.with_mutex(m.state, { s => s.last_file_set == stamp })
+    if unchanged {
+        return
+    }
+    std.sync.Shared.with_mutex(m.state, { mut s => s.last_file_set = stamp.clone() })
+
+    // Re-merge every layer of the file set in the PART 5 precedence; a bad file rejects the whole reload (config.reload_rejected) and the running configuration stays
+    let new_config = try {
+        load_merged_config(m.config_path, m.drop_in_dir, m.secrets_path, m.assets_dir)?
+    } catch {
+        e => {
+            // log_error and log_warn are the project's own helpers over std.Log
+            log_error("Config reload rejected: $e")
+            return
+        }
     }
 
-    // check_file_changes watches server.yml, server.d/, secrets.yml and {data_dir}/assets/ for external edits and hot-reloads.
-    fn check_file_changes(&self) {
-        let stamp = match file_set_stamp(&self.config_path, &self.drop_in_dir, &self.secrets_path, &self.assets_dir) {
-            Ok(s) => s,
-            Err(_) => return
-        };
-        {
-            let last = self.last_file_set.read().expect("invariant: lock not poisoned");
-            if *last == stamp {
-                return;
-            }
-        }
-        *self.last_file_set.write().expect("invariant: lock not poisoned") = stamp;
+    m.apply_config_changes(new_config)
+}
 
-        // Re-merge every layer of the file set in the PART 5 precedence; a bad file rejects the whole reload (config.reload_rejected) and the running configuration stays
-        let new_config = match load_merged_config(&self.config_path, &self.drop_in_dir, &self.secrets_path, &self.assets_dir) {
-            Ok(c) => c,
-            Err(e) => {
-                log::error!("Config reload rejected: {}", e);
-                return;
-            }
-        };
-
-        self.apply_config_changes(new_config);
+// apply_config_changes categorizes changed settings and applies or flags them.
+fn ConfigManager.apply_config_changes(m: ConfigManager, new_config: Config) needs { std.Log } {
+    let changes = compare_configs(current_config(), new_config)
+    if changes.is_empty() {
+        return
     }
 
-    // apply_config_changes categorizes changed settings and applies or flags them.
-    fn apply_config_changes(&self, new_config: Config) {
-        let changes = compare_configs(&current_config(), &new_config);
-        if changes.is_empty() {
-            return;
-        }
+    let (hot_reloadable, needs_restart) = categorize_changes(changes)
 
-        let (hot_reloadable, needs_restart) = categorize_changes(&changes);
+    // Apply hot-reloadable settings immediately
+    if !hot_reloadable.is_empty() {
+        apply_hot_reload_settings(new_config, hot_reloadable)
+        std.Log.info("Hot-reloaded from file: ${std.text.join(hot_reloadable, ", ")}")
+    }
 
-        // Apply hot-reloadable settings immediately
-        if !hot_reloadable.is_empty() {
-            apply_hot_reload_settings(&new_config, &hot_reloadable);
-            log::info!("Hot-reloaded from file: {:?}", hot_reloadable);
-        }
-
-        // Flag restart-required settings
-        if !needs_restart.is_empty() {
-            *self.pending_restart.write().expect("invariant: lock not poisoned") = true;
-            *self.restart_settings.write().expect("invariant: lock not poisoned") = needs_restart.clone();
-            log::warn!("Restart required for: {:?}", needs_restart);
-        }
+    // Flag restart-required settings
+    if !needs_restart.is_empty() {
+        std.sync.Shared.with_mutex(m.state, { mut s =>
+            s.pending_restart = true
+            s.restart_settings = needs_restart.clone()
+        })
+        log_warn("Restart required for: ${std.text.join(needs_restart, ", ")}")
     }
 }
 ```
@@ -9316,14 +9249,15 @@ The standalone `./tests/database_compatibility.sh` script runs directly from a q
 
 **Automatic Detection:**
 
-```text
+```blood
 // If db.url provided → remote, otherwise SQLite
-async fn open_database(cfg: &Config) -> Error::Result<Database> {
+// Database, open_remote_db and open_sqlite are the project's own
+fn open_database(cfg: Config) -> Database needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { sql.Error } {
     if !cfg.db.url.is_empty() {
-        return open_remote_db(&cfg.db.driver, &cfg.db.url).await;
+        return open_remote_db(cfg.db.driver, cfg.db.url)?
     }
     // Default to SQLite
-    open_sqlite(&cfg.data_dir).await
+    open_sqlite(cfg.data_dir)?
 }
 ```
 
@@ -9697,11 +9631,11 @@ CREATE TABLE IF NOT EXISTS system_users (
 
 On startup, merge all sources. ConfigManager watches server.yml, server.d/ and secrets.yml for changes.
 
-```text
+```blood
 // Settings that require restart - whole namespaces use a trailing dot
 // so starts_with covers every key under them (matches the Requires
 // Restart table: ssl.enabled/cert/key/min_version, db.*)
-const RESTART_REQUIRED_SETTINGS: &[&str] = &[
+const RESTART_REQUIRED_SETTINGS: [str; 12] = [
     "server.port",
     "server.address",
     "web.enabled",
@@ -9714,20 +9648,23 @@ const RESTART_REQUIRED_SETTINGS: &[&str] = &[
     "db.",
     "logging.audit_log.group",
     "logging.audit_log.file",
-];
+]
 
-fn categorize_changes(changes: &[String]) -> (Vec<String>, Vec<String>) {
-    let mut hot_reload = Vec::new();
-    let mut needs_restart = Vec::new();
+fn categorize_changes(changes: [str]) -> (Vec<str>, Vec<str>) {
+    let hot_reload: Vec<str> = []
+    let needs_restart: Vec<str> = []
 
     for setting in changes {
-        let requires_restart = RESTART_REQUIRED_SETTINGS
-            .iter()
-            .any(|rs| setting.starts_with(rs));
+        let requires_restart = false
+        for rs in RESTART_REQUIRED_SETTINGS {
+            if setting.starts_with(rs) {
+                requires_restart = true
+            }
+        }
         if requires_restart {
-            needs_restart.push(setting.clone());
+            needs_restart.push(setting.clone())
         } else {
-            hot_reload.push(setting.clone());
+            hot_reload.push(setting.clone())
         }
     }
     (hot_reload, needs_restart)
@@ -9746,69 +9683,69 @@ Operators check pending-restart state via CLI: `{project_name} status`
 
 **See PART 13 for full /server/healthz response format. Handler must return all dynamic data.**
 
-```text
-use http::{extract::State, http::StatusCode, response::IntoResponse, Json};
-
+```blood
 // GET /server/healthz - full health response (see PART 13 for JSON structure)
 // GET /healthz - same handler as /server/healthz when cfg.server.healthz.root.enabled
 // GET /api/{api_version}/server/healthz - same response, JSON by default
-pub async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
+pub fn health_handler(state: AppState) -> http.Response {
     // Content negotiation handled by middleware (PART 14)
     // This returns the data; middleware formats as HTML/JSON/text
 
-    let mut response = build_health_response(&state).await;
+    let response = build_health_response(state)
 
     // Health status → HTTP code (see Health Status Values & HTTP Codes)
-    let status_code = if is_shutting_down() {
-        response.status = "shutting_down".to_string();
-        StatusCode::SERVICE_UNAVAILABLE
+    let status_code: u16 = if is_shutting_down() {
+        response.status = "shutting_down"
+        503
     } else if state.maintenance_manager.active() {
-        response.status = "maintenance".to_string();
-        StatusCode::SERVICE_UNAVAILABLE
+        response.status = "maintenance"
+        503
     } else if response.status == "unhealthy" {
-        StatusCode::SERVICE_UNAVAILABLE
+        503
     } else if state.config_manager.pending_restart() {
-        response.status = "restart_required".to_string();
-        response.pending_restart = Some(true);
-        response.restart_reason = Some(state.config_manager.restart_settings());
+        response.status = "restart_required"
+        response.pending_restart = .Some(true)
+        response.restart_reason = .Some(state.config_manager.restart_settings())
         // Still healthy, just needs restart
-        StatusCode::OK
+        200
     } else {
         // healthy or degraded — still serving
-        StatusCode::OK
-    };
+        200
+    }
 
-    (status_code, Json(response)).into_response()
+    http.Response.json(status_code, response)
 }
 
 // build_health_response collects ALL dynamic data for /server/healthz
 // This is the COMPLETE global structure - extend with app-specific data
 // ALL fields MUST be public-safe (no secrets, no internal IPs, no paths)
 // Frontend displays everything returned here (see PART 13)
-async fn build_health_response(state: &AppState) -> HealthResponse {
+// now_timestamp, compiler_version and the RELEASE_* values (release metadata)
+// are the project's own
+fn build_health_response(state: AppState) -> HealthResponse {
     HealthResponse {
         // Project info (from branding config)
         project: ProjectInfo {
             name: state.config.branding.title.clone(),
             tagline: state.config.branding.tagline.clone(),
-            description: state.config.branding.description.clone()
+            description: state.config.branding.description.clone(),
         },
 
         // Basic status
-        status: get_overall_status().to_string(),
-        pending_restart: None,
-        restart_reason: None,
-        version: <project version from release metadata>.to_string(),
+        status: get_overall_status(),
+        pending_restart: .None,
+        restart_reason: .None,
+        version: RELEASE_VERSION,
         mode: state.config.server.mode.clone(),
         uptime: format_uptime(state.start_time),
-        timestamp: Blood timestamp type::now(),
-        blood_version: Blood compiler_version_runtime::version().to_string(),
+        timestamp: now_timestamp(),
+        blood_version: compiler_version(),
 
         // Build info
         build: BuildInfo {
-            commit: <commit id from release metadata>.to_string(),
-            // build_date() derives from BUILD_EPOCH (see "Embedded Build Info"), not env!()
-            date: build_date()
+            commit: RELEASE_COMMIT,
+            // build_date() derives from BUILD_EPOCH (see "Embedded Build Info")
+            date: build_date(),
         },
 
         // Features (PUBLIC only - do NOT include /server/metrics)
@@ -9818,8 +9755,8 @@ async fn build_health_response(state: &AppState) -> HealthResponse {
 
         // Component checks (core checks are ok/error; dataset checks may also be degraded, PART 13 - no details)
         checks: ChecksInfo {
-            database: check_database(state).await,
-            cache: check_cache(state).await,
+            database: check_database(state),
+            cache: check_cache(state),
             disk: check_disk(),
             scheduler: check_scheduler(state),
         },
@@ -9835,20 +9772,19 @@ async fn build_health_response(state: &AppState) -> HealthResponse {
     }
 }
 
-// ConfigManager helper methods
-impl ConfigManager {
-    pub fn pending_restart(&self) -> bool {
-        *self.pending_restart.read().expect("invariant: lock not poisoned")
-    }
+// ConfigManager helper methods; pending_restart is a std.sync.Mutex<bool> and
+// restart_settings a std.sync.Mutex<Vec<str>>
+pub fn ConfigManager.pending_restart(m: ConfigManager) -> bool {
+    m.pending_restart.with { v => v }
+}
 
-    pub fn restart_settings(&self) -> Vec<String> {
-        self.restart_settings.read().expect("invariant: lock not poisoned").clone()
-    }
+pub fn ConfigManager.restart_settings(m: ConfigManager) -> Vec<str> {
+    m.restart_settings.with { v => v.clone() }
+}
 
-    pub fn clear_pending_restart(&self) {
-        *self.pending_restart.write().expect("invariant: lock not poisoned") = false;
-        self.restart_settings.write().expect("invariant: lock not poisoned").clear();
-    }
+pub fn ConfigManager.clear_pending_restart(m: ConfigManager) {
+    m.pending_restart.with { mut v => v = false }
+    m.restart_settings.with { mut v => v.clear() }
 }
 ```
 
@@ -9920,18 +9856,18 @@ $ kill -TERM $(cat /var/run/myorg/myapp/myapp.pid)
 
 **Implementation:**
 
-```text
-use std::env;
-use std::path::PathBuf;
+```blood
+// target_os, home_dir, is_container, is_elevated, is_dir, remove_file and the
+// default_*_dir functions are the project's own
 
 // get_config_dir returns config directory from flag, env, or default
-fn get_config_dir(flag_value: &str) -> String {
+fn get_config_dir(flag_value: str) -> str needs { std.sys.Env } {
     if !flag_value.is_empty() {
-        return flag_value.to_string();
+        return flag_value.clone()
     }
-    if let Ok(env_value) = env::var("CONFIG_DIR") {
+    if std.sys.Env.var("CONFIG_DIR") is .Some(env_value) {
         if !env_value.is_empty() {
-            return env_value;
+            return env_value.clone()
         }
     }
     // OS-specific default
@@ -9940,42 +9876,38 @@ fn get_config_dir(flag_value: &str) -> String {
 
 // get_database_dir returns SQLite database directory
 // Default: {data_dir}/db/ everywhere; the container image sets DATABASE_DIR=/data/db/sqlite explicitly, so container detection is not part of the default
-fn get_database_dir(data_dir: &str) -> String {
-    if let Ok(env_value) = env::var("DATABASE_DIR") {
+fn get_database_dir(data_dir: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var("DATABASE_DIR") is .Some(env_value) {
         if !env_value.is_empty() {
-            return env_value;
+            return env_value.clone()
         }
     }
     // Docker uses separate /data/db/sqlite directory
     if is_container() {
-        return "/data/db/sqlite".to_string();
+        return "/data/db/sqlite"
     }
     // Native uses {data_dir}/db/
-    PathBuf::from(data_dir).join("db").to_string_lossy().into_owned()
+    std.path.join(data_dir, "db")
 }
 
 // get_cache_dir returns cache directory from env or default
-fn get_cache_dir(flag_value: &str) -> String {
+fn get_cache_dir(flag_value: str) -> str needs { std.sys.Env } {
     if !flag_value.is_empty() {
-        return flag_value.to_string();
+        return flag_value.clone()
     }
-    if let Ok(env_value) = env::var("CACHE_DIR") {
+    if std.sys.Env.var("CACHE_DIR") is .Some(env_value) {
         if !env_value.is_empty() {
-            return env_value;
+            return env_value.clone()
         }
     }
     default_cache_dir()
 }
 
-// STARTED_ELEVATED is captured ONCE at process start, BEFORE any privilege
-// drop, and never re-evaluated — call started_elevated() as the first
-// statement of main(). After startup step 8h drops privileges, geteuid()
-// changes but the directory mode (system vs user) must not.
-static STARTED_ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-fn started_elevated() -> bool {
-    *STARTED_ELEVATED.get_or_init(is_elevated)
-}
+// started_elevated is captured ONCE at process start, BEFORE any privilege
+// drop, and never re-evaluated: main() runs `let started_elevated =
+// is_elevated()` as its first statement and passes it on. After startup step 8h
+// drops privileges, the effective user changes but the directory mode (system
+// vs user) must not.
 
 // get_backup_dir returns backup directory from flag, env, or default
 // System mode (started_elevated): system backup dir if writable, else
@@ -9984,26 +9916,23 @@ fn started_elevated() -> bool {
 // inside /var/lib/{internal_org}/{internal_name}/.
 // User mode: system backup dir if writable, else user backup dir.
 // A default recorded by an earlier backup wins over the choice below (PART 20 "Backup Directory Fallback")
-fn get_backup_dir(flag_value: &str, data_dir: &str) -> String {
+fn get_backup_dir(flag_value: str, data_dir: str, started_elevated: bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !flag_value.is_empty() {
-        return flag_value.to_string();
+        return flag_value.clone()
     }
-    if let Ok(env_value) = env::var("BACKUP_DIR") {
+    if std.sys.Env.var("BACKUP_DIR") is .Some(env_value) {
         if !env_value.is_empty() {
-            return env_value;
+            return env_value.clone()
         }
     }
     // Prefer system backup dir if writable
-    let sys_backup = system_backup_dir();
-    if is_writable(&sys_backup) {
-        return sys_backup;
+    let sys_backup = system_backup_dir()
+    if is_writable(sys_backup) {
+        return sys_backup
     }
     // System mode: fall back inside the data dir, never $HOME
-    if started_elevated() {
-        return std::path::Path::new(data_dir)
-            .join("backup")
-            .to_string_lossy()
-            .into_owned();
+    if started_elevated {
+        return std.path.join(data_dir, "backup")
     }
     // User mode only: fall back to user backup dir
     user_backup_dir()
@@ -10012,39 +9941,31 @@ fn get_backup_dir(flag_value: &str, data_dir: &str) -> String {
 // is_writable reports whether the backup directory can be used or created. The backup root (two levels above it, for example /mnt/Backups)
 // must already exist, because a host without that mount keeps the {data_dir}/backup/ fallback. The missing {internal_org} and {internal_name}
 // levels are created by startup step 8b, so the write probe runs in the nearest existing ancestor
-fn is_writable(path: &str) -> bool {
-    let path = std::path::Path::new(path);
-    let root = match path.parent().and_then(|p| p.parent()) {
-        Some(r) => r,
-        None => return false
-    };
-    if !root.is_dir() {
-        return false;
+fn is_writable(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let above = try std.path.parent(path)
+    let .Ok(org_dir) = above else { return false }
+    let higher = try std.path.parent(org_dir)
+    let .Ok(root) = higher else { return false }
+    if !is_dir(root) {
+        return false
     }
-    let mut probe_dir = path;
-    while !probe_dir.is_dir() {
-        if probe_dir == root || probe_dir.exists() {
-            return false;
+    let probe_dir = path.clone()
+    while !is_dir(probe_dir) {
+        if probe_dir == root || (std.sys.Fs.exists(probe_dir) ?? false) {
+            return false
         }
-        probe_dir = match probe_dir.parent() {
-            Some(p) => p,
-            None => return false
-        };
+        let next = try std.path.parent(probe_dir)
+        let .Ok(parent) = next else { return false }
+        probe_dir = parent.clone()
     }
-    let test_file = probe_dir.join(format!(
-        ".write_test_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos()
-    ));
-    match std::fs::File::create(&test_file) {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&test_file);
-            true
-        }
-        Err(_) => false
+    let nanos = std.sys.Clock.wall().ns % 1_000_000_000
+    let test_file = std.path.join(probe_dir, ".write_test_${nanos}")
+    let written = try std.sys.write_text(test_file, "")
+    if written.is_err() {
+        return false
     }
+    let _ = try remove_file(test_file)
+    true
 }
 
 // system_backup_dir returns the system-level backup directory
@@ -10052,51 +9973,29 @@ fn is_writable(path: &str) -> bool {
 // macOS: /Library/Backups/{internal_org}/{internal_name}
 // BSD:   /var/backups/{internal_org}/{internal_name}
 // Windows: %ProgramData%\Backups\{internal_org}\{internal_name}
-fn system_backup_dir() -> String {
-    #[cfg(target_os = "macos")]
-    return format!("/Library/Backups/{}/{}", INTERNAL_ORG, INTERNAL_NAME);
-
-    #[cfg(windows)]
-    return format!(
-        "{}\\Backups\\{}\\{}",
-        env::var("ProgramData").unwrap_or_default(),
-        INTERNAL_ORG,
-        INTERNAL_NAME
-    );
-
-    #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
-    return format!("/var/backups/{}/{}", INTERNAL_ORG, INTERNAL_NAME);
-
-    #[cfg(target_os = "linux")]
-    format!("/mnt/Backups/{}/{}", INTERNAL_ORG, INTERNAL_NAME)
+fn system_backup_dir() -> str needs { std.sys.Env } {
+    match target_os() {
+        "macos" => "/Library/Backups/${INTERNAL_ORG}/${INTERNAL_NAME}",
+        "windows" => "${std.sys.Env.var("ProgramData") ?? ""}\\Backups\\${INTERNAL_ORG}\\${INTERNAL_NAME}",
+        "freebsd" | "openbsd" | "netbsd" => "/var/backups/${INTERNAL_ORG}/${INTERNAL_NAME}",
+        _ => "/mnt/Backups/${INTERNAL_ORG}/${INTERNAL_NAME}",
+    }
 }
 
 // user_backup_dir returns the user-level backup directory
-// USER MODE ONLY — never call when started_elevated() is true: $HOME belongs
+// USER MODE ONLY — never call when started_elevated is true: $HOME belongs
 // to the service account after a privilege drop and points at {data_dir}.
 // Linux/BSD: ~/.local/share/Backups/{internal_org}/{internal_name}
 // macOS: ~/Library/Backups/{internal_org}/{internal_name}
 // Windows: %LocalAppData%\Backups\{internal_org}\{internal_name}
-fn user_backup_dir() -> String {
-    let home = dirs::home_dir().unwrap_or_default();
+fn user_backup_dir() -> str needs { std.sys.Env } {
+    let home = home_dir()
 
-    #[cfg(target_os = "macos")]
-    return home
-        .join(format!("Library/Backups/{}/{}", INTERNAL_ORG, INTERNAL_NAME))
-        .to_string_lossy()
-        .into_owned();
-
-    #[cfg(windows)]
-    return format!(
-        "{}\\Backups\\{}\\{}",
-        env::var("LOCALAPPDATA").unwrap_or_default(),
-        INTERNAL_ORG,
-        INTERNAL_NAME
-    );
-
-    home.join(format!(".local/share/Backups/{}/{}", INTERNAL_ORG, INTERNAL_NAME))
-        .to_string_lossy()
-        .into_owned()
+    match target_os() {
+        "macos" => std.path.join(home, "Library/Backups/${INTERNAL_ORG}/${INTERNAL_NAME}"),
+        "windows" => "${std.sys.Env.var("LOCALAPPDATA") ?? ""}\\Backups\\${INTERNAL_ORG}\\${INTERNAL_NAME}",
+        _ => std.path.join(home, ".local/share/Backups/${INTERNAL_ORG}/${INTERNAL_NAME}"),
+    }
 }
 ```
 
@@ -10294,7 +10193,7 @@ Raw machine values belong to JSON/API responses, Prometheus metrics, and logs on
 
 | Rule | Detail |
 |------|--------|
-| **Shared helpers** | One implementation: `format::duration()` / `format::size()` / `format::count()` in the shared/common formatting module — never per-page ad-hoc formatting |
+| **Shared helpers** | One implementation: `format.duration()` / `format.size()` / `format.count()` in the shared/common formatting module — never per-page ad-hoc formatting |
 | **i18n** | Unit names go through translation keys (plural messages `plurals.duration.seconds`, `.minutes`, `.hours` and `.days`, each holding the language's own CLDR categories, PART 26 → "Plural Rules"; never flat `_one`/`_other` keys) — never hardcoded English unit strings |
 | **Raw value preserved** | HTML MAY carry the machine value in a `title=`/`data-` attribute for tooltips; the visible text is always the human form |
 | **Machine surfaces unchanged** | JSON API fields, Prometheus metrics, and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only. The one exception is the health `uptime`, which is the compact string `{d}d {h}h {m}m` on the machine surfaces, the JSON and the API text form, while the HTML health page shows it through `format.Duration()` (PART 12 → "`uptime` (JSON, API text)" and "`uptime` (frontend)"); a numeric uptime is a metric (`uptime_seconds`), never the health field |
@@ -10535,43 +10434,38 @@ Inference:
 A config-backed URL resolver is initialized from the effective URL settings before startup output and is atomically refreshed when those settings reload. `build_url(headers, path)` uses the resolver plus the validated request context. `build_startup_url(path)` uses the same configured resolver without a request, skips request-only headers and Host values, and returns `Some(url)` only when resolution succeeds; otherwise it returns `None`. The startup banner uses this helper and omits unresolved URLs.
 
 ```text
-use http::http::HeaderMap;
+URL helpers (project's own functions)
 
-/// Returns resolved URL variables from request headers.
-/// Checks reverse proxy headers first, triggers live reload on detection.
-/// Port is None for 80/443 (always stripped).
-pub fn get_url_vars(headers: &HeaderMap) -> (String, String, Option<u16>)
+get_url_vars(request headers) -> (proto, fqdn, optional port)
+- Returns resolved URL variables from request headers.
+- Checks reverse proxy headers first, triggers live reload on detection.
+- Port is absent for 80/443 (always stripped).
 
-/// Builds full URL with automatic port stripping.
-/// :80 and :443 are NEVER included in the returned string.
-/// When no host resolves (`fqdn` empty) it returns the bare path (a relative reference),
-/// never "proto://" followed by an empty host.
-pub fn build_url(headers: &HeaderMap, path: &str) -> String {
-    let (proto, fqdn, port) = get_url_vars(headers);
-    if fqdn.is_empty() {
-        return path.to_string();
-    }
-    match port {
-        None => format!("{}://{}{}", proto, fqdn, path),
-        Some(p) => format!("{}://{}:{}{}", proto, fqdn, p, path)
-    }
-}
+build_url(headers, path) -> text
+- Builds the full URL with automatic port stripping.
+- :80 and :443 are NEVER included in the returned string.
+1. (proto, fqdn, port) = get_url_vars(headers).
+2. If fqdn is empty (no host resolves), return the bare path (a relative
+   reference), never "proto://" followed by an empty host.
+3. Without a port return "{proto}://{fqdn}{path}", else
+   "{proto}://{fqdn}:{port}{path}".
 
-/// `build_url` for a consumer that needs an ABSOLUTE URL (an email link, an OAuth callback,
-/// `None` when no host resolved, and the consumer follows "When no origin resolves" below.
-pub fn build_absolute_url(headers: &HeaderMap, path: &str) -> Option<String>;
+build_absolute_url(headers, path) -> optional text
+- build_url for a consumer that needs an ABSOLUTE URL (an email link, an OAuth
+  callback). Absent when no host resolved, and the consumer follows "When no
+  origin resolves" below.
 
-/// Builds an absolute URL from configured settings only.
-/// Returns None when no safe origin can be resolved.
-pub fn build_startup_url(path: &str) -> Option<String>
+build_startup_url(path) -> optional text
+- Builds an absolute URL from configured settings only.
+- Absent when no safe origin can be resolved.
 
-/// Returns inferred base domain from learning.
-/// Returns "myapp.com" even if accessed via "www.myapp.com".
-pub fn get_base_domain() -> String
+get_base_domain() -> text
+- Returns the inferred base domain from learning.
+- Returns "myapp.com" even if accessed via "www.myapp.com".
 
-/// Returns inferred wildcard domain if detected.
-/// Returns Some("*.myapp.com") or None if no wildcard pattern.
-pub fn get_wildcard_domain() -> Option<String>
+get_wildcard_domain() -> optional text
+- Returns the inferred wildcard domain if detected: "*.myapp.com", or absent
+  if there is no wildcard pattern.
 ```
 
 **When no origin resolves** (`BuildAbsoluteURL`/`build_absolute_url` answers false): an email link is not built, the message is NOT sent and one WARN names the missing origin; an OAuth callback makes that provider's sign-in unavailable with an admin notice (the server still starts); a page link falls back to the bare path; a JSON field whose contract is an absolute URL (the MCP help `url` and `aliases`, every other "absolute URL" field; the one exception is the origin list `urls` of `/api/autodiscover`, which is then an empty array) carries the root-relative path instead (`/api/{api_version}/server/mcp`), so the fixed schema keeps every field and its string type and a client resolves it against the URL it used. Nothing ever emits an absolute URL with an empty host. Generated `security.txt` omits its instance-form `Contact` and optional `Policy` lines when no safe absolute origin resolves; independently configured absolute report contacts and `mailto:` contacts remain. If no `Contact` remains, `/.well-known/security.txt` answers `503` rather than emitting an invalid RFC 9116 file.
@@ -10635,89 +10529,84 @@ This properly handles complex suffixes like `.co.uk`, `.com.au`, `.org.uk`, etc.
 These are NOT set via `DOMAIN` env var. App handles registration and displays them in console.
 
 **Blood Implementation:**
-```text
-use Blood network-address type;
-use std::str::FromStr;
-use std::sync::OnceLock;
-use publicsuffix::{List, Psl, Type};
-
+```blood
 // The Mozilla Public Suffix List, committed next to this file (public_suffix_list.dat, refreshed from
 // https://publicsuffix.org/list/public_suffix_list.dat by the release script) and embedded at build time:
-// the package fetches nothing, so validation works offline and in the single executable.
-// PUBLIC_SUFFIX_DATA is the list's bytes from the generated asset module (see "Embedded Assets")
+// nothing is fetched, so validation works offline and in the single executable.
+// not supported yet (researched 2026-12): a public-suffix-list package; added as Blood supports it.
+// The project parses the embedded list once (an invalid list is an invariant violation) and provides:
+// public_suffix(host) -> Option<str>, is_icann_suffix(host) -> bool, and
+// has_registrable_domain(host) -> bool (at least eTLD+1).
+// to_lowercase and is_whitespace_char (both Unicode) are also the project's own
 
-fn public_suffix_list() -> &'static List {
-    static LIST: OnceLock<List> = OnceLock::new();
-    LIST.get_or_init(|| List::from_bytes(PUBLIC_SUFFIX_DATA).expect("the embedded public suffix list is valid"))
-}
-
-static DEV_ONLY_TLDS: &[&str] = &[
+const DEV_ONLY_TLDS: [str; 13] = [
     "localhost", "test", "example", "invalid",
     "local", "lan", "internal", "home",
     "localdomain", "home.arpa", "intranet",
     "corp", "private",
-];
+]
 
-fn is_valid_host(host: &str, dev_mode: bool, project_name: &str) -> bool {
+fn is_valid_host(host: str, dev_mode: bool, project_name: str) -> bool {
     // A bare host name only: whitespace, scheme, port, path, query and userinfo are rejected, never removed
-    if host.contains(|c: char| c.is_whitespace() || ":/\\?#@".contains(c)) {
-        return false;
+    for c in host.chars() {
+        if is_whitespace_char(c) {
+            return false
+        }
     }
-    let lower = host.to_lowercase();
+    if host.contains(":") || host.contains("/") || host.contains("\\") || host.contains("?") || host.contains("#") || host.contains("@") {
+        return false
+    }
+    let lower = to_lowercase(host)
 
     // Reject empty
     if lower.is_empty() {
-        return false;
+        return false
     }
 
     // Reject IP literals: input only, the public-IP fallback of {fqdn} never passes through here
-    if IpAddr::from_str(&lower).is_ok() {
-        return false;
+    if http.parse_ip(lower).is_some() {
+        return false
     }
 
     // Handle localhost
     if lower == "localhost" {
-        return dev_mode;
+        return dev_mode
     }
 
     // Allow only the exact project name as a single-label development host.
-    if dev_mode && !project_name.is_empty() && lower == project_name.to_lowercase() {
-        return true;
+    if dev_mode && !project_name.is_empty() && lower == to_lowercase(project_name) {
+        return true
     }
 
     // Must contain at least one dot
-    if !lower.contains('.') {
-        return false;
+    if !lower.contains(".") {
+        return false
     }
 
     // Check dynamic project-specific TLD (e.g., app.jokes, dev.quotes)
-    if !project_name.is_empty()
-        && lower.ends_with(&format!(".{}", project_name.to_lowercase()))
-    {
+    if !project_name.is_empty() && lower.ends_with(".${to_lowercase(project_name)}") {
         // Project TLDs only valid in dev mode
-        return dev_mode;
+        return dev_mode
     }
 
     // The embedded Mozilla list answers every question below; nothing is fetched at runtime
-    let list = public_suffix_list();
-    let bytes = lower.as_bytes();
+    let .Some(suffix) = public_suffix(lower) else {
+        return false
+    }
 
-    let Some(suffix) = list.suffix(bytes) else {
-        return false;
-    };
-    let suffix_text = std::str::from_utf8(suffix.as_bytes()).unwrap_or("");
-
-    if DEV_ONLY_TLDS.contains(&suffix_text) {
-        return dev_mode;
+    for tld in DEV_ONLY_TLDS {
+        if suffix == tld {
+            return dev_mode
+        }
     }
 
     // In production, require a suffix of the ICANN section of the list
-    if !dev_mode && suffix.typ() != Some(Type::Icann) {
-        return false;
+    if !dev_mode && !is_icann_suffix(lower) {
+        return false
     }
 
     // Must be at least eTLD+1 (e.g., "domain.co.uk" not just "co.uk")
-    list.domain(bytes).is_some()
+    has_registrable_domain(lower)
 }
 ```
 
@@ -10745,9 +10634,9 @@ fn is_valid_host(host: &str, dev_mode: bool, project_name: &str) -> bool {
 When requesting SSL certificates (Let's Encrypt), the FQDN must be **publicly resolvable**. This uses the same validation as production mode - no internal/dev-only TLDs allowed. An IP literal never qualifies (a `{fqdn}` that fell back to a public IP gets no certificate request), and "publicly resolvable" means a name with a public suffix whose live DNS lookup succeeds.
 
 **Blood Implementation for SSL validation:**
-```text
-fn is_valid_ssl_host(host: &str) -> bool {
-    let lower = host.to_lowercase();
+```blood
+fn is_valid_ssl_host(host: str) -> bool {
+    let _lower = to_lowercase(host)
 
     // SSL always requires production-valid host (dev_mode=false)
     is_valid_host(host, false, "")
@@ -10812,7 +10701,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 | 1a. Proxy header forms | Every header above can carry IPv4 or IPv6, with or without brackets, a port or an IPv6 zone. RFC 7239 `Forwarded` is parsed per element: `for=192.0.2.60`, `for="[2001:db8:cafe::17]:4711"` (quotes and brackets are required for IPv6). The obfuscated values `unknown` and `_hidden` are invalid values |
 | 1b. Trusted-proxy gate | The TCP peer and every chain hop are normalized (steps 2-4) BEFORE they are compared with `trusted_proxies`, so a `::ffff:127.0.0.1` peer matches `127.0.0.0/8` and a proxy's IPv6 address matches its configured `/128` or prefix |
 | 2. Strip transport syntax | Remove the port (`SocketAddr` or a manual split: `[2001:db8::1]:443` → `2001:db8::1`, `192.0.2.1:8080` → `192.0.2.1`), the brackets, and any IPv6 zone (`fe80::1%eth0` → `fe80::1`) |
-| 3. Parse once | `str::parse::<IpAddr>()` → `Blood network-address type` (strip any `%zone` suffix BEFORE parsing; the parser rejects it). The value is carried as that type and never compared as a string |
+| 3. Parse once | `http.parse_ip(s)` → `http.Ip` (strip any `%zone` suffix BEFORE parsing; the parser rejects it). The value is carried as that type and never compared as a string |
 | 4. Unmap | `addr.to_canonical()` (stable since Blood 1.75). An IPv4-mapped IPv6 address (`::ffff:192.0.2.1`, which a dual-stack `[::]` listener reports for IPv4 clients) becomes the plain IPv4 `192.0.2.1`, so one client is never split across two counters or able to dodge an IPv4 ban |
 | 5. Canonical string | `addr.to_string()` (the `Display` form, RFC 5952: lowercase, compressed, `2001:db8::1`). This is the ONLY string form used for map keys, log fields, audit entries, ban records and API output |
 | Invalid value | Treated as "header absent": fall through to the next source, finally the TCP peer address. Never panic, and never log or key on the raw header text |
@@ -10883,36 +10772,27 @@ A request whose TCP peer is NOT trusted MUST ignore every proxy header: the clie
 | **Logging** | Include `{request_id}` in all log entries for the request |
 
 **Blood Implementation:**
-```text
-use http::{
-    extract::Request,
-    http::HeaderValue,
-    middleware::Next,
-    response::Response
-};
-use uuid::Uuid;
-
-pub async fn request_id_middleware(mut req: Request, next: Next) -> Response {
+```blood
+// new_uuid_v4 and is_valid_uuid are the project's own helpers.
+// not supported yet (researched 2026-12): per-request extensions on http.Request; added as Blood supports it.
+// Until then the request ID is handed to the next step as an argument.
+pub fn request_id_middleware(req: http.Request, next: (http.Request, str) -> http.Response) -> http.Response {
     // Check for existing request ID from client or upstream proxy
-    let request_id = req
-        .headers()
-        .get("X-Request-ID")
-        .or_else(|| req.headers().get("X-Correlation-ID"))
-        .or_else(|| req.headers().get("X-Trace-ID"))
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| is_valid_uuid(s))
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let supplied: Option<str> = match req.header("X-Request-ID") {
+        .Some(v) => .Some(v),
+        .None => match req.header("X-Correlation-ID") {
+            .Some(v) => .Some(v),
+            .None => req.header("X-Trace-ID"),
+        },
+    }
+    let request_id = match supplied {
+        .Some(s) if is_valid_uuid(s) => s.clone(),
+        _ => new_uuid_v4(),
+    }
 
     // Add to response headers
-    req.extensions_mut().insert(RequestId(request_id.clone()));
-
-    let mut response = next.run(req).await;
-    response.headers_mut().insert(
-        "X-Request-ID",
-        HeaderValue::from_str(&request_id).expect("invariant: request_id is valid ASCII"),
-    );
-    response
+    let response = next(req, request_id.clone())
+    http.Response.with_header(move response, "X-Request-ID", request_id)
 }
 ```
 
@@ -11041,35 +10921,35 @@ display:
 {project_name} notes.txt
 ```
 
-```text
-fn detect_mode(args: &[String]) -> &'static str {
+```blood
+// args[0] is the program name
+fn detect_mode(args: [str]) -> str {
     // Exit-immediately flags - never TUI
-    for arg in args.iter().skip(1) {
-        match arg.as_str() {
+    for i in 1..args.len() {
+        match args[i] {
             "-h" | "--help" | "-v" | "--version" => return "cli",
             _ => {}
         }
     }
 
-    // Not a terminal = plain output
-    if !atty::is(atty::Stream::Stdout) {
-        return "plain";
+    // Not a terminal = plain output.
+    // stdout_is_tty() is the project's own helper
+    if !stdout_is_tty() {
+        return "plain"
     }
 
     // Config-only flags don't prevent TUI
-    let config_flags: std::collections::HashSet<&str> = [
-        "--config", "--server", "--token", "--debug",
-    ].iter().cloned().collect();
+    let config_flags: Vec<str> = ["--config", "--server", "--token", "--debug"]
 
-    for arg in args.iter().skip(1) {
-        if !arg.starts_with('-') {
+    for i in 1..args.len() {
+        if !args[i].starts_with("-") {
             // Command/arg provided
-            return "cli";
+            return "cli"
         }
-        let flag = arg.split('=').next().unwrap_or(arg);
-        if !config_flags.contains(flag) {
+        let parts = args[i].split("=")
+        if !config_flags.contains(parts[0]) {
             // Action flag
-            return "cli";
+            return "cli"
         }
     }
 
@@ -11080,7 +10960,7 @@ fn detect_mode(args: &[String]) -> &'static str {
 
 ### Display Module (`src/common/display`)
 
-**ALL binaries (server, CLI) MUST detect the display environment and adapt output accordingly.** Defined here in PART 8; referenced throughout this document. These symbols (`detect_display_env`, `DisplayEnv`, `DisplayMode`, `SizeMode`, `TerminalSize`, `get_terminal_size`) live in `src/common/display/` and `src/common/terminal/` and are shared across every binary and surface. `src/common/display/detect.blood` holds the core detection logic, with platform-specific `detect_platform_display()` implementations split across `#[cfg]`-gated files.
+**ALL binaries (server, CLI) MUST detect the display environment and adapt output accordingly.** Defined here in PART 8; referenced throughout this document. These symbols (`detect_display_env`, `DisplayEnv`, `DisplayMode`, `SizeMode`, `TerminalSize`, `get_terminal_size`) live in `src/common/display/` and `src/common/terminal/` and are shared across every binary and surface. `src/common/display/detect.blood` holds the core detection logic, with platform-specific `detect_platform_display()` implementations split across platform-specific files.
 
 #### Display Mode Hierarchy
 
@@ -11115,12 +10995,11 @@ src/
 │       └── size.blood                  # Terminal size and breakpoints (get_terminal_size)
 ```
 
-```text
+```blood
 // src/common/display/detect.blood
-use std::env;
 
 /// DisplayMode - UI display mode (NOT app mode)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+@derive(Copy, Eq, Ord, Show)
 pub enum DisplayMode {
     /// No display, no TTY
     Headless,
@@ -11129,17 +11008,17 @@ pub enum DisplayMode {
     /// Terminal UI (interactive terminal)
     Tui,
     /// Native graphical UI
-    Gui
+    Gui,
 }
 
 /// DisplayEnv - detected display environment
-#[derive(Debug, Clone)]
+@derive(Show)
 pub struct DisplayEnv {
     pub mode: DisplayMode,
     /// X11, Wayland, Windows, macOS display
     pub has_display: bool,
     /// "x11", "wayland", "windows", "macos", "none"
-    pub display_type: String,
+    pub display_type: str,
     /// stdout is a TTY
     pub is_terminal: bool,
     /// Running over SSH
@@ -11149,145 +11028,145 @@ pub struct DisplayEnv {
     /// Running in screen/tmux
     pub is_screen: bool,
     /// TERM value
-    pub terminal_type: String,
+    pub terminal_type: str,
     /// Terminal columns (0 if no terminal)
     pub cols: u16,
     /// Terminal rows (0 if no terminal)
-    pub rows: u16
+    pub rows: u16,
 }
 
-/// auto-detect display environment
-pub fn detect_display_env() -> DisplayEnv {
-    let is_terminal = atty::is(atty::Stream::Stdout);
-    let (cols, rows) = if is_terminal {
-        terminal_size::terminal_size()
-            .map(|(w, h)| (w.0, h.0))
-            .unwrap_or((0, 0))
+/// auto-detect display environment.
+/// stdout_is_tty, query_console_size and target_os are the project's own helpers
+pub fn detect_display_env() -> DisplayEnv needs { std.sys.Env } {
+    let is_terminal = stdout_is_tty()
+    let size: (u16, u16) = if is_terminal {
+        query_console_size() ?? (0, 0)
     } else {
         (0, 0)
-    };
-    let terminal_type = env::var("TERM").unwrap_or_default();
+    }
+    let terminal_type = std.sys.Env.var("TERM") ?? ""
 
     // Remote session detection
-    let is_ssh = env::var("SSH_CLIENT").is_ok() || env::var("SSH_TTY").is_ok() || env::var("SSH_CONNECTION").is_ok();
-    let is_mosh = env::var("MOSH").is_ok() || env::var("MOSH_IP").is_ok() || env::var("MOSH_KEY").is_ok() || terminal_type.contains("mosh");
-    let is_screen = env::var("STY").is_ok() || env::var("TMUX").is_ok();
+    let is_ssh = std.sys.Env.var("SSH_CLIENT").is_some() || std.sys.Env.var("SSH_TTY").is_some() || std.sys.Env.var("SSH_CONNECTION").is_some()
+    let is_mosh = std.sys.Env.var("MOSH").is_some() || std.sys.Env.var("MOSH_IP").is_some() || std.sys.Env.var("MOSH_KEY").is_some() || terminal_type.contains("mosh")
+    let is_screen = std.sys.Env.var("STY").is_some() || std.sys.Env.var("TMUX").is_some()
 
-    let (has_display, display_type) = detect_platform_display(is_ssh);
+    let detected = detect_platform_display(is_ssh)
 
-    let mut env = DisplayEnv {
-        mode: DisplayMode::Headless,
-        has_display,
-        display_type,
+    let env = DisplayEnv {
+        mode: .Headless,
+        has_display: detected.0,
+        display_type: detected.1.clone(),
         is_terminal,
         is_ssh,
         is_mosh,
         is_screen,
         terminal_type,
-        cols,
-        rows
-    };
-    env.mode = env.auto_detect_display_mode();
+        cols: size.0,
+        rows: size.1,
+    }
+    env.mode = env.auto_detect_display_mode()
     env
 }
 
-impl DisplayEnv {
-    /// determine display mode from environment
-    fn auto_detect_display_mode(&self) -> DisplayMode {
-        if !self.is_terminal && !self.has_display {
-            return DisplayMode::Headless;
-        }
-        // TERM=dumb: force CLI mode (no TUI, no ANSI escapes)
-        if self.terminal_type == "dumb" {
-            return DisplayMode::Cli;
-        }
-        // The environment allows a GUI: a client built without GUI support maps this result (PART 8 "Display Environment Detection (CLI-Specific)")
-        if self.has_display && !self.is_ssh && !self.is_mosh {
-            return DisplayMode::Gui;
-        }
-        if self.is_terminal {
-            return DisplayMode::Tui;
-        }
-        DisplayMode::Cli
+// Picks the platform implementation for the build target
+fn detect_platform_display(is_ssh: bool) -> (bool, str) needs { std.sys.Env } {
+    if target_os() == "windows" {
+        detect_platform_display_windows(is_ssh)
+    } else {
+        detect_platform_display_unix(is_ssh)
     }
-
-    /// check if running in dumb terminal (no ANSI support)
-    pub fn is_dumb_terminal(&self) -> bool {
-        self.terminal_type == "dumb"
-    }
-
-    pub fn is_gui(&self) -> bool      { self.mode == DisplayMode::Gui }
-    pub fn is_tui(&self) -> bool      { self.mode == DisplayMode::Tui }
-    pub fn is_cli(&self) -> bool      { self.mode == DisplayMode::Cli }
-    pub fn is_headless(&self) -> bool { self.mode == DisplayMode::Headless }
 }
+
+/// determine display mode from environment
+priv fn DisplayEnv.auto_detect_display_mode(d: DisplayEnv) -> DisplayMode {
+    if !d.is_terminal && !d.has_display {
+        return .Headless
+    }
+    // TERM=dumb: force CLI mode (no TUI, no ANSI escapes)
+    if d.terminal_type == "dumb" {
+        return .Cli
+    }
+    // The environment allows a GUI: a client built without GUI support maps this result (PART 8 "Display Environment Detection (CLI-Specific)")
+    if d.has_display && !d.is_ssh && !d.is_mosh {
+        return .Gui
+    }
+    if d.is_terminal {
+        return .Tui
+    }
+    .Cli
+}
+
+/// check if running in dumb terminal (no ANSI support)
+pub fn DisplayEnv.is_dumb_terminal(d: DisplayEnv) -> bool {
+    d.terminal_type == "dumb"
+}
+
+pub fn DisplayEnv.is_gui(d: DisplayEnv) -> bool { d.mode == DisplayMode.Gui }
+pub fn DisplayEnv.is_tui(d: DisplayEnv) -> bool { d.mode == DisplayMode.Tui }
+pub fn DisplayEnv.is_cli(d: DisplayEnv) -> bool { d.mode == DisplayMode.Cli }
+pub fn DisplayEnv.is_headless(d: DisplayEnv) -> bool { d.mode == DisplayMode.Headless }
 ```
 
-```text
-// src/common/display/detect_unix.blood
-#[cfg(not(target_os = "windows"))]
-pub fn detect_platform_display(is_ssh: bool) -> (bool, String) {
-    use std::env;
-    use std::process::Command;
-
+```blood
+// src/common/display/detect_unix.blood (every target except Windows)
+// target_os and command_stdout (runs a program with arguments and returns its
+// stdout, .None if it cannot be run) are the project's own helpers
+pub fn detect_platform_display_unix(is_ssh: bool) -> (bool, str) needs { std.sys.Env } {
     // Check for Wayland first (preferred on Linux)
-    if env::var("WAYLAND_DISPLAY").is_ok() {
-        return (true, "wayland".to_string());
+    if std.sys.Env.var("WAYLAND_DISPLAY").is_some() {
+        return (true, "wayland")
     }
 
     // Check for X11
-    if env::var("DISPLAY").is_ok() {
-        return (true, "x11".to_string());
+    if std.sys.Env.var("DISPLAY").is_some() {
+        return (true, "x11")
     }
 
     // macOS: check if we have access to WindowServer
-    #[cfg(target_os = "macos")]
-    {
+    if target_os() == "macos" {
         // On macOS, display is always available unless:
         // - Running over SSH
         // - Running as a LaunchDaemon (no GUI session)
-        if !is_ssh && env::var("__CFBundleIdentifier").is_ok() {
-            return (true, "macos".to_string());
+        if !is_ssh && std.sys.Env.var("__CFBundleIdentifier").is_some() {
+            return (true, "macos")
         }
         // Check if WindowServer is accessible
-        if let Ok(output) = Command::new("launchctl").arg("managername").output() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
+        if command_stdout("launchctl", ["managername"]) is .Some(stdout) {
             if stdout.contains("Aqua") {
-                return (true, "macos".to_string());
+                return (true, "macos")
             }
         }
     }
 
-    let _ = is_ssh;
-    (false, "none".to_string())
+    (false, "none")
 }
 ```
 
-```text
-// src/common/display/detect_windows.blood
-#[cfg(target_os = "windows")]
-pub fn detect_platform_display(_is_ssh: bool) -> (bool, String) {
-    use std::env;
-
+```blood
+// src/common/display/detect_windows.blood (Windows only)
+// get_current_session_id and console_window_exists are the project's own
+// Win32 bindings
+pub fn detect_platform_display_windows(_is_ssh: bool) -> (bool, str) needs { std.sys.Env } {
     // Windows always has a display unless running as a service.
-    // Check if we're in session 0 (service session) via windows-sys.
-    let session_id = get_current_session_id();
+    // Check if we're in session 0 (service session).
+    let session_id = get_current_session_id()
     if session_id == 0 {
         // Running as a service (session 0) - no interactive desktop
-        return (false, "none".to_string());
+        return (false, "none")
     }
 
     // Check for remote desktop session
-    let session_name = env::var("SESSIONNAME").unwrap_or_default();
+    let session_name = std.sys.Env.var("SESSIONNAME") ?? ""
     if session_name.starts_with("RDP-Tcp") {
-        return (true, "windows-rdp".to_string());
+        return (true, "windows-rdp")
     }
 
     // Normal Windows session with display
     if console_window_exists() {
-        (true, "windows".to_string())
+        (true, "windows")
     } else {
-        (false, "none".to_string())
+        (false, "none")
     }
 }
 ```
@@ -11296,11 +11175,11 @@ pub fn detect_platform_display(_is_ssh: bool) -> (bool, String) {
 
 **Defined here in PART 8; referenced throughout this document. `src/common/terminal/size.blood` provides `SizeMode`, `TerminalSize`, and `get_terminal_size()`.**
 
-```text
+```blood
 // src/common/terminal/size.blood
-use terminal_size::{terminal_size, Height, Width};
+namespace app.common.terminal
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+@derive(Copy, Eq, Ord, Show)
 pub enum SizeMode {
     /// <40 cols or <10 rows
     Micro,
@@ -11318,19 +11197,18 @@ pub enum SizeMode {
     Massive
 }
 
-#[derive(Debug, Clone)]
+@derive(Show)
 pub struct TerminalSize {
     pub cols: u16,
     pub rows: u16,
     pub mode: SizeMode
 }
 
+// terminal_dimensions (-> Option<(u16, u16)>) is the project's own helper
 pub fn get_terminal_size() -> TerminalSize {
-    let (cols, rows) = terminal_size()
-        .map(|(Width(w), Height(h))| (w, h))
-        .unwrap_or((80, 24));
-    let cols = if cols == 0 { 80 } else { cols };
-    let rows = if rows == 0 { 24 } else { rows };
+    let (cols, rows) = terminal_dimensions() ?? (80, 24)
+    let cols: u16 = if cols == 0 { 80 } else { cols }
+    let rows: u16 = if rows == 0 { 24 } else { rows }
 
     TerminalSize {
         cols,
@@ -11340,35 +11218,39 @@ pub fn get_terminal_size() -> TerminalSize {
 }
 
 fn calculate_mode(cols: u16, rows: u16) -> SizeMode {
-    match (cols, rows) {
-        (c, r) if c < 40 || r < 10 => SizeMode::Micro,
-        (c, r) if c < 60 || r < 16 => SizeMode::Minimal,
-        (c, r) if c < 80 || r < 24 => SizeMode::Compact,
-        (c, r) if c < 120 || r < 40 => SizeMode::Standard,
-        (c, r) if c < 200 || r < 60 => SizeMode::Wide,
-        (c, r) if c < 400 || r < 80 => SizeMode::Ultrawide,
-        _ => SizeMode::Massive
+    if cols < 40 || rows < 10 {
+        .Micro
+    } else if cols < 60 || rows < 16 {
+        .Minimal
+    } else if cols < 80 || rows < 24 {
+        .Compact
+    } else if cols < 120 || rows < 40 {
+        .Standard
+    } else if cols < 200 || rows < 60 {
+        .Wide
+    } else if cols < 400 || rows < 80 {
+        .Ultrawide
+    } else {
+        .Massive
     }
 }
 
-impl SizeMode {
-    pub fn show_borders(self) -> bool   { self >= SizeMode::Compact }
-    pub fn show_sidebar(self) -> bool   { self >= SizeMode::Wide }
-    pub fn show_icons(self) -> bool     { self >= SizeMode::Minimal }
-}
+pub fn SizeMode.show_borders(m: SizeMode) -> bool { m >= SizeMode.Compact }
+pub fn SizeMode.show_sidebar(m: SizeMode) -> bool { m >= SizeMode.Wide }
+pub fn SizeMode.show_icons(m: SizeMode) -> bool { m >= SizeMode.Minimal }
 ```
 
 **For `TERM=dumb` handling and disabling ANSI escapes, see PART 5 "NO_COLOR Support".**
 
 ### Display Environment Detection (CLI-Specific)
 
-**Uses `display::detect_display_env()` from PART 8 (`src/common/display/detect.blood`).**
+**Uses `display.detect_display_env()` from PART 8 (`src/common/display/detect.blood`).**
 
 **CLI binary uses the auto-detected display mode:**
 
 ```text
 // CLI uses display detection from common package
-let env = display::detect_display_env();
+let env = display.detect_display_env()
 
 // Check auto-detected mode with clear helper methods
 if env.is_auto_detect_display_mode_gui() {
@@ -11408,21 +11290,21 @@ if env.is_auto_detect_display_mode_gui() {
 
 **Remote sessions ALWAYS use TUI or CLI. Never attempt GUI over SSH/mosh.**
 
-```text
-fn is_remote_session() -> bool {
+```blood
+fn is_remote_session() -> bool needs { std.sys.Env } {
     // SSH detection
-    if std::env::var("SSH_CLIENT").is_ok() || std::env::var("SSH_TTY").is_ok() {
-        return true;
+    if std.sys.Env.var("SSH_CLIENT").is_some() || std.sys.Env.var("SSH_TTY").is_some() {
+        return true
     }
 
     // Mosh detection
-    if std::env::var("MOSH").is_ok() || std::env::var("MOSH_IP").is_ok() || std::env::var("MOSH_KEY").is_ok() {
-        return true;
+    if std.sys.Env.var("MOSH").is_some() || std.sys.Env.var("MOSH_IP").is_some() || std.sys.Env.var("MOSH_KEY").is_some() {
+        return true
     }
 
     // Check for SSH connection string
-    if std::env::var("SSH_CONNECTION").is_ok() {
-        return true;
+    if std.sys.Env.var("SSH_CONNECTION").is_some() {
+        return true
     }
 
     false
@@ -11446,77 +11328,68 @@ tui:
 
 #### TUI Styles from Palette
 
-```text
+```blood
 // src/ui/tui/styles.blood
-
-use tui::style::{Color, Modifier, Style};
-use package::common::theme::TerminalPalette;
 
 /// TUI styles derived from TerminalPalette (ANSI-safe — see "CLI/TUI Color
 /// Mapping"; never the literal hex ThemePalette).
 pub struct TuiStyles {
-    pub base: Style,
-    pub title: Style,
-    pub selected: Style,
-    pub error: Style,
-    pub success: Style,
-    pub warning: Style,
-    pub muted: Style,
-    pub border: Style
+    pub base: terminal.Style,
+    pub title: terminal.Style,
+    pub selected: terminal.Style,
+    pub error: terminal.Style,
+    pub success: terminal.Style,
+    pub warning: terminal.Style,
+    pub muted: terminal.Style,
+    pub border: terminal.Style,
 }
 
-impl TuiStyles {
-    pub fn from_palette(p: &TerminalPalette) -> Self {
-        Self {
-            base: Style::default().fg(ansi_color(&p.foreground)),
-            title: Style::default()
-                .fg(ansi_color(&p.primary))
-                .add_modifier(Modifier::BOLD),
-            selected: Style::default().add_modifier(Modifier::REVERSED),
-            error: Style::default().fg(ansi_color(&p.error)),
-            success: Style::default().fg(ansi_color(&p.success)),
-            warning: Style::default().fg(ansi_color(&p.warning)),
-            muted: Style::default().fg(ansi_color(&p.muted)),
-            border: Style::default().fg(ansi_color(&p.border))
-        }
+pub fn TuiStyles.from_palette(p: common.theme.TerminalPalette) -> TuiStyles {
+    TuiStyles {
+        base: terminal.style_fg(ansi_color(p.foreground)),
+        title: terminal.style_full(ansi_color(p.primary), terminal.Color.Default, terminal.ATTR_BOLD),
+        selected: terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_REVERSE),
+        error: terminal.style_fg(ansi_color(p.error)),
+        success: terminal.style_fg(ansi_color(p.success)),
+        warning: terminal.style_fg(ansi_color(p.warning)),
+        muted: terminal.style_fg(ansi_color(p.muted)),
+        border: terminal.style_fg(ansi_color(p.border)),
     }
 }
 
-fn ansi_color(index: &str) -> Color {
-    Color::Indexed(index.parse().unwrap_or(15))
+fn ansi_color(index: str) -> terminal.Color {
+    let parsed = std.num.parse_u64(index) ?? 15
+    let limited: u64 = if parsed > 255 { 15 } else { parsed }
+    terminal.palette(limited.to_u8())
 }
 ```
 
 #### CLI Colored Output
 
-```text
+```blood
 // src/ui/cli/output.blood
 
-use package::common::theme::TerminalPalette;
-
 pub struct Output {
-    colors: bool,
+    priv colors: bool,
     // ANSI-mapped, never the literal hex ThemePalette (see "CLI/TUI Color
     // Mapping")
-    palette: TerminalPalette
+    priv palette: common.theme.TerminalPalette,
 }
 
-impl Output {
-    pub fn print_success(&self, msg: &str) {
-        if self.colors {
-            println!("\x1b[38;5;{}m{msg}\x1b[0m", self.palette.success);
-        } else {
-            println!("{msg}");
-        }
+pub fn Output.print_success(o: Output, msg: str) needs { std.sys.Stdio } {
+    if o.colors {
+        std.sys.Stdio.write_out("\x1b[38;5;${o.palette.success}m${msg}\x1b[0m\n") ?? ()
+    } else {
+        std.sys.Stdio.write_out("${msg}\n") ?? ()
     }
+}
 
-    // Errors go to stderr, never stdout
-    pub fn print_error(&self, msg: &str) {
-        if self.colors {
-            eprintln!("\x1b[38;5;{}m{msg}\x1b[0m", self.palette.error);
-        } else {
-            eprintln!("{msg}");
-        }
+// Errors go to stderr, never stdout
+pub fn Output.print_error(o: Output, msg: str) needs { std.sys.Stdio } {
+    if o.colors {
+        std.sys.Stdio.eprintln("\x1b[38;5;${o.palette.error}m${msg}\x1b[0m")
+    } else {
+        std.sys.Stdio.eprintln(msg)
     }
 }
 ```
@@ -11539,20 +11412,20 @@ impl Output {
 
 #### GUI Responsive Layout
 
-```text
+```blood
 // GUI window scaling for high-DPI and large displays
 fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
     // Scale based on DPI
     // 96 DPI is baseline
-    let scale = dpi / 96.0;
+    let scale = dpi / 96.0
 
     // Base sizes (at 96 DPI)
-    let base_min_width: u32 = 800;
-    let base_min_height: u32 = 600;
+    let base_min_width: u32 = 800
+    let base_min_height: u32 = 600
 
     // Calculate scaled sizes
-    let _min_width = (base_min_width as f64 * scale) as u32;
-    let _min_height = (base_min_height as f64 * scale) as u32;
+    let _min_width = (base_min_width.to_f64() * scale).to_u32()
+    let _min_height = (base_min_height.to_f64() * scale).to_u32()
 
     // Determine layout mode
     // 4K+
@@ -11561,8 +11434,8 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
             mode: "dashboard",
             columns: 4,
             sidebar: true,
-            sidebar_w: (300.0 * scale) as u32,
-            font_scale: scale
+            sidebar_w: (300.0 * scale).to_u32(),
+            font_scale: scale,
         }
     // 1440p/QHD
     } else if width >= 2560 {
@@ -11570,8 +11443,8 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
             mode: "wide",
             columns: 3,
             sidebar: true,
-            sidebar_w: (280.0 * scale) as u32,
-            font_scale: scale
+            sidebar_w: (280.0 * scale).to_u32(),
+            font_scale: scale,
         }
     // 1080p
     } else if width >= 1920 {
@@ -11579,8 +11452,8 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
             mode: "standard",
             columns: 2,
             sidebar: true,
-            sidebar_w: (250.0 * scale) as u32,
-            font_scale: scale
+            sidebar_w: (250.0 * scale).to_u32(),
+            font_scale: scale,
         }
     // 720p
     } else if width >= 1280 {
@@ -11588,8 +11461,8 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
             mode: "compact",
             columns: 1,
             sidebar: true,
-            sidebar_w: (200.0 * scale) as u32,
-            font_scale: scale
+            sidebar_w: (200.0 * scale).to_u32(),
+            font_scale: scale,
         }
     } else {
         Layout {
@@ -11597,7 +11470,7 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
             columns: 1,
             sidebar: false,
             sidebar_w: 0,
-            font_scale: scale
+            font_scale: scale,
         }
     }
 }
@@ -11605,32 +11478,31 @@ fn calculate_gui_layout(width: u32, height: u32, dpi: f64) -> Layout {
 
 #### TUI Responsive Layout
 
-**TUI uses `terminal::SizeMode` from common/terminal (see PART 8) for size detection.**
+**TUI uses `terminal.SizeMode` from common/terminal (see PART 8) for size detection.**
 
-```text
+```blood
 // src/ui/tui/layout.blood
 
-use package::common::terminal;
-
 // LayoutConfig provides TUI-specific layout settings based on SizeMode
+@derive(Show)
 pub struct LayoutConfig {
     pub show_borders: bool,
     pub show_header: bool,
     pub show_footer: bool,
     pub show_sidebar: bool,
-    pub sidebar_width: u16,
+    pub sidebar_width: u16 = 0,
     pub max_columns: u8,
     pub truncate_at: u16,
     pub use_abbrev: bool,
     pub vertical_scroll: bool,
-    pub multi_pane: bool,
-    pub tile_layout: bool
+    pub multi_pane: bool = false,
+    pub tile_layout: bool = false,
 }
 
 // get_layout_config returns layout config for a SizeMode
-pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
+pub fn get_layout_config(mode: common.terminal.SizeMode) -> LayoutConfig {
     match mode {
-        terminal::SizeMode::Micro => LayoutConfig {
+        .Micro => LayoutConfig {
             show_borders: false,
             show_header: false,
             show_footer: false,
@@ -11639,9 +11511,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             truncate_at: 30,
             use_abbrev: true,
             vertical_scroll: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Minimal => LayoutConfig {
+        .Minimal => LayoutConfig {
             show_borders: false,
             show_header: true,
             show_footer: true,
@@ -11650,9 +11521,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             truncate_at: 40,
             use_abbrev: true,
             vertical_scroll: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Compact => LayoutConfig {
+        .Compact => LayoutConfig {
             show_borders: true,
             show_header: true,
             show_footer: true,
@@ -11661,9 +11531,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             truncate_at: 60,
             use_abbrev: false,
             vertical_scroll: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Standard => LayoutConfig {
+        .Standard => LayoutConfig {
             show_borders: true,
             show_header: true,
             show_footer: true,
@@ -11672,9 +11541,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             truncate_at: 80,
             use_abbrev: false,
             vertical_scroll: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Wide => LayoutConfig {
+        .Wide => LayoutConfig {
             show_borders: true,
             show_header: true,
             show_footer: true,
@@ -11684,9 +11552,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             truncate_at: 120,
             use_abbrev: false,
             vertical_scroll: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Ultrawide => LayoutConfig {
+        .Ultrawide => LayoutConfig {
             show_borders: true,
             show_header: true,
             show_footer: true,
@@ -11698,9 +11565,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             // Full content visible
             vertical_scroll: false,
             multi_pane: true,
-            ..Default::default()
         },
-        terminal::SizeMode::Massive => LayoutConfig {
+        .Massive => LayoutConfig {
             show_borders: true,
             show_header: true,
             show_footer: true,
@@ -11712,8 +11578,8 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
             use_abbrev: false,
             vertical_scroll: false,
             multi_pane: true,
-            tile_layout: true
-        }
+            tile_layout: true,
+        },
     }
 }
 ```
@@ -11722,87 +11588,53 @@ pub fn get_layout_config(mode: terminal::SizeMode) -> LayoutConfig {
 
 **ALL modes MUST handle window resize smoothly.**
 
-```text
-// TUI resize handling with tui/crossterm
-impl Model {
-    pub fn handle_event(&mut self, event: Event) -> Error::Result<Option<Action>> {
-        match event {
-            Event::Resize(width, height) => {
-                self.width = width;
-                self.height = height;
+```blood
+// TUI resize handling. Event and Action are the project's own input event and
+// action types
+pub fn Model.handle_event(mut m: Model, event: Event) -> Option<Action> {
+    match event {
+        .Resize(width, height) => {
+            m.width = width
+            m.height = height
 
-                // Use common/terminal for size mode detection
-                let size = terminal::get_terminal_size();
-                self.size_mode = size.mode;
-                self.layout = get_layout_config(size.mode);
+            // Use common/terminal for size mode detection
+            let size = common.terminal.get_terminal_size()
+            m.size_mode = size.mode
+            m.layout = get_layout_config(size.mode)
 
-                // Recalculate all component sizes
-                self.recalculate_viewport();
-                self.recalculate_tables();
-                self.recalculate_sidebar();
+            // Recalculate all component sizes
+            m.recalculate_viewport()
+            m.recalculate_tables()
+            m.recalculate_sidebar()
 
-                // Log resize in debug mode
-                if self.debug {
-                    log::debug!("Window resize: {}x{}, mode: {:?}", width, height, self.size_mode);
-                }
+            // Log resize in debug mode (log_debug is the project's own helper)
+            if m.debug {
+                log_debug("Window resize: ${width}x${height}, mode: ${m.size_mode}")
             }
-            _ => {}
         }
-        Ok(None)
+        _ => {}
     }
+    .None
 }
 
 // Server: Handle window resize for console output
-// Platform-specific implementations below
+// Platform-specific implementations below; each is a task that takes a
+// cancellation token and a callback(width: u16, height: u16)
 
-// --- watch_unix.blood ---
-// #[cfg(not(target_os = "windows"))]
+// --- watch_unix.blood (every target except Windows) ---
+// watch_window_size:
+//   not supported yet (researched 2026-12): subscribing to the window-change
+//   signal (SIGWINCH); added as Blood supports it.
+//   Registration must succeed at startup (failure is an invariant violation).
+//   Loop: return when cancelled; on each window-change signal read the
+//   console size and, if the read succeeds, call callback(w, h).
 
-pub async fn watch_window_size(
-    ctx: tasks::sync::CancellationToken,
-    callback: impl Fn(u16, u16) + Send + 'static,
-) {
-    use tasks::signal::unix::{signal, SignalKind};
-    let mut sig = signal(SignalKind::window_change()).expect("invariant: signal handler registration succeeds at startup");
-
-    loop {
-        tasks::select! {
-            _ = ctx.cancelled() => return,
-            _ = sig.recv() => {
-                if let Ok((w, h)) = crossterm::terminal::size() {
-                    callback(w, h);
-                }
-            }
-        }
-    }
-}
-
-// --- watch_windows.blood ---
-// #[cfg(target_os = "windows")]
-
-pub async fn watch_window_size(
-    ctx: tasks::sync::CancellationToken,
-    callback: impl Fn(u16, u16) + Send + 'static,
-) {
-    // Windows: Poll for size changes (no SIGWINCH)
-    let mut interval = tasks::time::interval(std::time::Duration::from_millis(500));
-    let (mut last_w, mut last_h) = (0u16, 0u16);
-
-    loop {
-        tasks::select! {
-            _ = ctx.cancelled() => return,
-            _ = interval.tick() => {
-                if let Ok((w, h)) = crossterm::terminal::size() {
-                    if w != last_w || h != last_h {
-                        last_w = w;
-                        last_h = h;
-                        callback(w, h);
-                    }
-                }
-            }
-        }
-    }
-}
+// --- watch_windows.blood (Windows only) ---
+// watch_window_size:
+//   Windows: Poll for size changes (no SIGWINCH).
+//   last_w = 0, last_h = 0. Every 500 ms: return when cancelled; read the
+//   console size; if it succeeds and w != last_w or h != last_h, store both
+//   and call callback(w, h).
 ```
 
 ### Professional UI/UX Standards
@@ -11822,78 +11654,82 @@ pub async fn watch_window_size(
 
 #### Spacing and Alignment
 
-```text
+```blood
 // Consistent spacing units (TUI)
 // Micro spacing
-pub const SPACE_XS: u16 = 1;
+pub const SPACE_XS: u16 = 1
 // Small spacing
-pub const SPACE_S: u16 = 2;
+pub const SPACE_S: u16 = 2
 // Medium spacing
-pub const SPACE_M: u16 = 4;
+pub const SPACE_M: u16 = 4
 // Large spacing
-pub const SPACE_L: u16 = 6;
+pub const SPACE_L: u16 = 6
 // Extra large spacing
-pub const SPACE_XL: u16 = 8;
+pub const SPACE_XL: u16 = 8
 
 // Apply spacing based on terminal size mode
-pub fn get_spacing_for_mode(m: terminal::SizeMode) -> u16 {
+pub fn get_spacing_for_mode(m: common.terminal.SizeMode) -> u16 {
     match m {
-        terminal::SizeMode::Micro | terminal::SizeMode::Minimal => SPACE_XS,
-        terminal::SizeMode::Compact => SPACE_S,
-        terminal::SizeMode::Standard => SPACE_M,
-        terminal::SizeMode::Wide => SPACE_L,
+        .Micro | .Minimal => SPACE_XS,
+        .Compact => SPACE_S,
+        .Standard => SPACE_M,
+        .Wide => SPACE_L,
         // Ultrawide, Massive
-        _ => SPACE_XL
+        _ => SPACE_XL,
     }
 }
 ```
 
 #### Consistent Icons and Symbols
 
-```text
+```blood
 // TUI_SYMBOLS - Unicode symbols that work across terminals
 pub struct TUISymbols {
-    pub success: &'static str,
-    pub error: &'static str,
-    pub warning: &'static str,
-    pub info: &'static str,
-    pub arrow: &'static str,
-    pub check: &'static str,
-    pub cross: &'static str,
-    pub bullet: &'static str,
-    pub spinner: &'static [&'static str]
+    pub success: str,
+    pub error: str,
+    pub warning: str,
+    pub info: str,
+    pub arrow: str,
+    pub check: str,
+    pub cross: str,
+    pub bullet: str,
+    pub spinner: Vec<str>,
 }
 
-pub const TUI_SYMBOLS: TUISymbols = TUISymbols {
-    success: "✓",
-    error: "✗",
-    warning: "⚠",
-    info: "ℹ",
-    arrow: "→",
-    check: "☑",
-    cross: "☒",
-    bullet: "•",
-    spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-};
+pub fn tui_symbols() -> TUISymbols {
+    TUISymbols {
+        success: "✓",
+        error: "✗",
+        warning: "⚠",
+        info: "ℹ",
+        arrow: "→",
+        check: "☑",
+        cross: "☒",
+        bullet: "•",
+        spinner: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
+    }
+}
 
 // TUI_SYMBOLS_ASCII - Fallback for non-Unicode terminals
-pub const TUI_SYMBOLS_ASCII: TUISymbols = TUISymbols {
-    success: "[OK]",
-    error: "[ERR]",
-    warning: "[WARN]",
-    info: "[INFO]",
-    arrow: "->",
-    check: "[x]",
-    cross: "[ ]",
-    bullet: "*",
-    spinner: &["|", "/", "-", "\\"]
-};
+pub fn tui_symbols_ascii() -> TUISymbols {
+    TUISymbols {
+        success: "[OK]",
+        error: "[ERR]",
+        warning: "[WARN]",
+        info: "[INFO]",
+        arrow: "->",
+        check: "[x]",
+        cross: "[ ]",
+        bullet: "*",
+        spinner: ["|", "/", "-", "\\"],
+    }
+}
 
-pub fn get_tui_symbols(env: &DisplayEnv) -> &'static TUISymbols {
+pub fn get_tui_symbols(env: DisplayEnv) -> TUISymbols {
     if env.supports_unicode() {
-        &TUI_SYMBOLS
+        tui_symbols()
     } else {
-        &TUI_SYMBOLS_ASCII
+        tui_symbols_ascii()
     }
 }
 ```
@@ -11927,7 +11763,7 @@ When launched with no arguments in an interactive terminal:
 # - Professional, polished interface
 ```
 
-**TUI Library:** Use `Blood TUI package` + `crossterm` for TUI implementation.
+**TUI Library:** Use the `tui` + `terminal` packages for TUI implementation.
 
 #### cli.yml Key Reference
 
@@ -12171,75 +12007,80 @@ eval "$({project_name} --shell init)"
 | **Self-contained** | No extra files to distribute/install |
 
 **Implementation:**
-```text
-fn handle_shell_command(args: &[String]) {
+```blood
+// Returns the exit status; main returns it unchanged.
+fn handle_shell_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if args.is_empty() {
-        eprintln!("Usage: --shell [completions|init] [SHELL]");
-        std::process::exit(2);
+        std.sys.Stdio.eprintln("Usage: --shell [completions|init] [SHELL]")
+        return 2
     }
 
-    let cmd = &args[0];
+    let cmd = args[0].clone()
     let shell = if args.len() > 1 {
         args[1].clone()
     } else {
         // auto-detect from $SHELL
         detect_shell()
-    };
+    }
 
-    let binary_name = std::env::args().next()
-        .and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default();
+    // invoked_program_path (the name the program was started as) and base_name are the project's own
+    let binary_name = base_name(invoked_program_path() ?? "") ?? ""
 
-    match cmd.as_str() {
-        "completions" => print_completions(&shell, &binary_name),
-        "init" => print_init(&shell, &binary_name),
-        _ => {}
+    if cmd == "completions" {
+        print_completions(shell, binary_name)
+    } else if cmd == "init" {
+        print_init(shell, binary_name)
+    } else {
+        0
     }
 }
 
-fn detect_shell() -> String {
-    let shell_path = std::env::var("SHELL").unwrap_or_default();
+fn detect_shell() -> str needs { std.sys.Env } {
+    let shell_path = std.sys.Env.var("SHELL") ?? ""
     if shell_path.is_empty() {
         // default fallback
-        return "bash".to_string();
+        return "bash"
     }
-    std::path::Path::new(&shell_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "bash".to_string())
+    base_name(shell_path) ?? "bash"
 }
 
-fn print_completions(shell: &str, binary_name: &str) {
-    match shell {
-        "bash" => print!("{}", generate_bash_completions(binary_name)),
-        "zsh" => print!("{}", generate_zsh_completions(binary_name)),
-        "fish" => print!("{}", generate_fish_completions(binary_name)),
+fn print_completions(shell: str, binary_name: str) -> u8 needs { std.sys.Stdio } {
+    if shell == "bash" {
+        std.sys.Stdio.write_out(generate_bash_completions(binary_name)) ?? ()
+    } else if shell == "zsh" {
+        std.sys.Stdio.write_out(generate_zsh_completions(binary_name)) ?? ()
+    } else if shell == "fish" {
+        std.sys.Stdio.write_out(generate_fish_completions(binary_name)) ?? ()
+    } else if shell == "sh" || shell == "dash" || shell == "ksh" {
         // no programmable completion in these shells: a usage error, exit 2
-        "sh" | "dash" | "ksh" => {
-            eprintln!("{}", i18n::tf(lang, "cli.error_no_completion_shell", &[shell]));
-            std::process::exit(2);
-        }
-        "powershell" | "pwsh" => print!("{}", generate_powershell_completions(binary_name)),
-        _ => {
-            eprintln!("{}", i18n::tf(lang, "cli.error_unsupported_shell", shell));
-            std::process::exit(1);
-        }
+        std.sys.Stdio.eprintln(i18n.tf(current_lang(), "cli.error_no_completion_shell", [shell.clone()]))
+        return 2
+    } else if shell == "powershell" || shell == "pwsh" {
+        std.sys.Stdio.write_out(generate_powershell_completions(binary_name)) ?? ()
+    } else {
+        std.sys.Stdio.eprintln(i18n.tf(current_lang(), "cli.error_unsupported_shell", [shell.clone()]))
+        return 1
     }
+    0
 }
 
-fn print_init(shell: &str, binary_name: &str) {
-    match shell {
-        "bash" => println!("source <({} --shell completions bash)", binary_name),
-        "zsh" => println!("source <({} --shell completions zsh)", binary_name),
-        "fish" => println!("{} --shell completions fish | source", binary_name),
+fn print_init(shell: str, binary_name: str) -> u8 needs { std.sys.Stdio } {
+    if shell == "bash" {
+        std.sys.Stdio.write_out("source <(${binary_name} --shell completions bash)\n") ?? ()
+    } else if shell == "zsh" {
+        std.sys.Stdio.write_out("source <(${binary_name} --shell completions zsh)\n") ?? ()
+    } else if shell == "fish" {
+        std.sys.Stdio.write_out("${binary_name} --shell completions fish | source\n") ?? ()
+    } else if shell == "sh" || shell == "dash" || shell == "ksh" {
         // nothing to load: one comment line keeps `eval "$(... --shell init)"` harmless
-        "sh" | "dash" | "ksh" => println!("# {}: {} has no programmable completion, nothing to load", binary_name, shell),
-        "powershell" | "pwsh" => println!("Invoke-Expression (& {} --shell completions powershell)", binary_name),
-        _ => {
-            eprintln!("{}", i18n::tf(lang, "cli.error_unsupported_shell", shell));
-            std::process::exit(1);
-        }
+        std.sys.Stdio.write_out("# ${binary_name}: ${shell} has no programmable completion, nothing to load\n") ?? ()
+    } else if shell == "powershell" || shell == "pwsh" {
+        std.sys.Stdio.write_out("Invoke-Expression (& ${binary_name} --shell completions powershell)\n") ?? ()
+    } else {
+        std.sys.Stdio.eprintln(i18n.tf(current_lang(), "cli.error_unsupported_shell", [shell.clone()]))
+        return 1
     }
+    0
 }
 ```
 
@@ -12353,32 +12194,36 @@ echo "hello" | {project_name}
 ```
 
 **Detection Logic:**
-```text
-fn detect_input(args: &[String]) -> (String, String) {
+```blood
+// stdin_is_tty and is_directory are the project's own helpers
+fn detect_input(args: Vec<str>) -> (str, str) needs { std.sys.Fs, std.sys.Stdio } {
     // 1. Check stdin (pipe or redirect)
-    if !atty::is(atty::Stream::Stdin) {
-        use std::io::Read;
-        let mut data = String::new();
-        std::io::stdin().read_to_string(&mut data).unwrap_or(0);
-        return (data, "stdin".to_string());
+    if !stdin_is_tty() {
+        let data = try {
+            std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        } catch {
+            _ => ""
+        }
+        return (data, "stdin")
     }
 
     // 2. If arg provided, check what it is
-    if let Some(arg) = args.first() {
+    if args.len() > 0 {
+        let arg = args[0].clone()
         // Is it a file?
-        if let Ok(info) = std::fs::metadata(arg) {
-            if info.is_dir() {
-                return (String::new(), "error:directory".to_string());
+        if std.sys.Fs.exists(arg) ?? false {
+            if is_directory(arg) {
+                return ("", "error:directory")
             }
-            let data = std::fs::read_to_string(arg).unwrap_or_default();
-            return (data, format!("file:{}", arg));
+            let data = std.sys.Fs.read_text(arg) ?? ""
+            return (data, "file:${arg}")
         }
 
         // Not a file = treat as text
-        return (args.join(" "), "text".to_string());
+        return (std.text.join(args, " "), "text")
     }
 
-    (String::new(), "error:no-input".to_string())
+    ("", "error:no-input")
 }
 ```
 
@@ -12405,20 +12250,19 @@ fn detect_input(args: &[String]) -> (String, String) {
 
 **CLI MUST be window-aware - detect and respond to terminal dimensions.**
 
-```text
-// Get terminal dimensions
+```blood
+// Get terminal dimensions.
+// query_console_size is the project's own helper (.None when unavailable)
 fn get_terminal_size() -> (u16, u16) {
-    crossterm::terminal::size().unwrap_or((80, 24))
+    query_console_size() ?? (80, 24)
 }
 
-// Handle window resize (tui/crossterm)
-impl Model {
-    pub fn handle_resize(&mut self, width: u16, height: u16) {
-        self.width = width;
-        self.height = height;
-        // Reflow content to fit new dimensions
-        self.recalculate_layout();
-    }
+// Handle window resize (TUI)
+pub fn Model.handle_resize(mut m: Model, width: u16, height: u16) {
+    m.width = width
+    m.height = height
+    // Reflow content to fit new dimensions
+    m.recalculate_layout()
 }
 ```
 
@@ -12446,21 +12290,17 @@ impl Model {
 | **Minimal** | 40-59 | 10-15 | `SizeMode::Minimal` | Single column, no borders, text only |
 | **Micro** | <40 | <10 | `SizeMode::Micro` | Critical info only, scrollable |
 
-client uses `common::terminal` from PART 8:
-```text
-// CLI uses common/terminal module (defined in PART 8)
-use package::common::terminal;
-
-impl SizeMode {
-    pub fn max_table_columns(&self) -> usize {
-        match self {
-            terminal::SizeMode::Micro => 2,
-            terminal::SizeMode::Minimal => 3,
-            terminal::SizeMode::Compact => 4,
-            terminal::SizeMode::Standard => 6,
-            // Wide, Ultrawide, Massive
-            _ => 10
-        }
+client uses `common.terminal` from PART 8:
+```blood
+// CLI uses common.terminal module (defined in PART 8)
+pub fn common.terminal.SizeMode.max_table_columns(m: common.terminal.SizeMode) -> u64 {
+    match m {
+        .Micro => 2,
+        .Minimal => 3,
+        .Compact => 4,
+        .Standard => 6,
+        // Wide, Ultrawide, Massive
+        _ => 10,
     }
 }
 ```
@@ -12468,46 +12308,42 @@ impl SizeMode {
 #### Responsive UI Patterns
 
 **Tables:**
-```text
+```blood
 // Truncate columns based on terminal width
-impl Model {
-    fn render_table(&self) -> String {
-        let cols = self.size_mode.max_table_columns();
+fn Model.render_table(m: Model) -> str {
+    let cols = m.size_mode.max_table_columns()
 
-        // Always show: ID, Name (or primary identifier)
-        // Conditionally show: other columns based on space
+    // Always show: ID, Name (or primary identifier)
+    // Conditionally show: other columns based on space
 
-        match self.size_mode {
-            terminal::SizeMode::Micro => {
-                // ID only, vertically scrollable
-                self.render_vertical_list()
-            }
-            terminal::SizeMode::Minimal => {
-                // ID + Name, no borders
-                self.render_simple_table(2)
-            }
-            terminal::SizeMode::Compact => {
-                // ID + Name + Status, light borders
-                self.render_compact_table(3)
-            }
-            _ => {
-                // Full table with all columns
-                self.render_full_table()
-            }
+    match m.size_mode {
+        .Micro => {
+            // ID only, vertically scrollable
+            m.render_vertical_list()
+        }
+        .Minimal => {
+            // ID + Name, no borders
+            m.render_simple_table(2)
+        }
+        .Compact => {
+            // ID + Name + Status, light borders
+            m.render_compact_table(3)
+        }
+        _ => {
+            // Full table with all columns
+            m.render_full_table()
         }
     }
 }
 ```
 
 **Help Text:**
-```text
-impl Model {
-    fn render_help(&self) -> &'static str {
-        match self.size_mode {
-            terminal::SizeMode::Micro | terminal::SizeMode::Minimal => "?:help q:quit",
-            terminal::SizeMode::Compact => "↑↓:nav │ enter:select │ ?:help │ q:quit",
-            _ => "↑/↓: Navigate │ Enter: Select │ /: Search │ ?: Help │ q: Quit"
-        }
+```blood
+fn Model.render_help(m: Model) -> str {
+    match m.size_mode {
+        .Micro | .Minimal => "?:help q:quit",
+        .Compact => "↑↓:nav │ enter:select │ ?:help │ q:quit",
+        _ => "↑/↓: Navigate │ Enter: Select │ /: Search │ ?: Help │ q: Quit",
     }
 }
 ```
@@ -12530,64 +12366,68 @@ impl Model {
 | Library | Purpose |
 |---------|---------|
 | `Blood TUI package` | TUI framework |
-| `crossterm` | Terminal backend |
+| `terminal` | Terminal backend |
 | `tui-input` | TUI input components |
-| `crossterm` | Terminal detection/dimensions |
+| `terminal` | Terminal detection/dimensions |
 
 #### Theme Support
 
 **TUI MUST support themes per PART 15 theme rules. Uses same colors as server frontend.**
 
-```text
+```blood
 // src/ui/tui/theme.blood
 
-use tui::style::Color;
-
 // TUITheme defines tui colors for TUI rendering
-// Colors should match ThemePalette from common/theme (see PART 15)
+// Colors should match ThemePalette from common.theme (see PART 15)
 pub struct TUITheme {
-    pub name: &'static str,
-    pub background: Color,
-    pub foreground: Color,
-    pub primary: Color,
-    pub secondary: Color,
-    pub accent: Color,
-    pub error: Color,
-    pub success: Color,
-    pub warning: Color,
-    pub muted: Color
+    pub name: str,
+    pub background: tui.Color,
+    pub foreground: tui.Color,
+    pub primary: tui.Color,
+    pub secondary: tui.Color,
+    pub accent: tui.Color,
+    pub error: tui.Color,
+    pub success: tui.Color,
+    pub warning: tui.Color,
+    pub muted: tui.Color,
 }
 
-// TUI_THEME_DARK - dark theme (default) - matches server frontend ThemePaletteDark
-pub const TUI_THEME_DARK: TUITheme = TUITheme {
-    name: "dark",
-    background: Color::Rgb(40, 42, 54),
-    foreground: Color::Rgb(248, 248, 242),
-    primary: Color::Rgb(189, 147, 249),
-    secondary: Color::Rgb(98, 114, 164),
-    accent: Color::Rgb(139, 233, 253),
-    error: Color::Rgb(255, 85, 85),
-    success: Color::Rgb(80, 250, 123),
-    warning: Color::Rgb(241, 250, 140),
-    muted: Color::Rgb(68, 71, 90)
-};
+// tui_theme_dark - dark theme (default) - matches server frontend ThemePaletteDark
+pub fn tui_theme_dark() -> TUITheme {
+    TUITheme {
+        name: "dark",
+        background: tui.Color.rgb(40, 42, 54),
+        foreground: tui.Color.rgb(248, 248, 242),
+        primary: tui.Color.rgb(189, 147, 249),
+        secondary: tui.Color.rgb(98, 114, 164),
+        accent: tui.Color.rgb(139, 233, 253),
+        error: tui.Color.rgb(255, 85, 85),
+        success: tui.Color.rgb(80, 250, 123),
+        warning: tui.Color.rgb(241, 250, 140),
+        muted: tui.Color.rgb(68, 71, 90),
+    }
+}
 
-// TUI_THEME_LIGHT - light theme (optional) - matches server frontend ThemePaletteLight
-pub const TUI_THEME_LIGHT: TUITheme = TUITheme {
-    name: "light",
-    background: Color::Rgb(255, 255, 255),
-    foreground: Color::Rgb(40, 42, 54),
-    primary: Color::Rgb(108, 92, 231),
-    secondary: Color::Rgb(99, 110, 114),
-    accent: Color::Rgb(9, 132, 227),
-    error: Color::Rgb(214, 48, 49),
-    success: Color::Rgb(0, 184, 148),
-    warning: Color::Rgb(253, 203, 110),
-    muted: Color::Rgb(223, 230, 233)
-};
+// tui_theme_light - light theme (optional) - matches server frontend ThemePaletteLight
+pub fn tui_theme_light() -> TUITheme {
+    TUITheme {
+        name: "light",
+        background: tui.Color.rgb(255, 255, 255),
+        foreground: tui.Color.rgb(40, 42, 54),
+        primary: tui.Color.rgb(108, 92, 231),
+        secondary: tui.Color.rgb(99, 110, 114),
+        accent: tui.Color.rgb(9, 132, 227),
+        error: tui.Color.rgb(214, 48, 49),
+        success: tui.Color.rgb(0, 184, 148),
+        warning: tui.Color.rgb(253, 203, 110),
+        muted: tui.Color.rgb(223, 230, 233),
+    }
+}
 
-// CURRENT_TUI_THEME - active theme (set from config)
-pub static CURRENT_TUI_THEME: &TUITheme = &TUI_THEME_DARK;
+// current_tui_theme - active theme (set from config)
+pub fn current_tui_theme() -> TUITheme {
+    tui_theme_dark()
+}
 ```
 
 **Theme is set in cli.yml (`tui.theme`; `system` is resolved to `dark` or `light` before the styles are chosen):**
@@ -12602,101 +12442,100 @@ tui:
 **Small terminal support is NOT optional. Phone SSH is a primary use case.**
 
 **Viewport Management:**
-```text
+```blood
 // Always calculate usable space
-impl Model {
-    fn calculate_layout(&mut self) {
-        // Reserve space for chrome
-        let header_height: u16 = 1;
-        let footer_height: u16 = 1;
-        let border_height: u16 = if self.size_mode >= terminal::SizeMode::Compact { 2 } else { 0 };
+fn Model.calculate_layout(mut m: Model) {
+    // Reserve space for chrome
+    let header_height: u16 = 1
+    let footer_height: u16 = 1
+    let border_height: u16 = if m.size_mode >= common.terminal.SizeMode.Compact { 2 } else { 0 }
 
-        self.viewport_height = self.height.saturating_sub(header_height + footer_height + border_height);
-        self.viewport_width = self.width;
+    // Saturating subtraction: never below 0
+    let chrome = header_height + footer_height + border_height
+    m.viewport_height = std.num.max(m.height, chrome) - chrome
+    m.viewport_width = m.width
 
-        if self.size_mode >= terminal::SizeMode::Wide && self.show_sidebar {
-            self.viewport_width = self.width.saturating_sub(self.sidebar_width);
-        }
+    if m.size_mode >= common.terminal.SizeMode.Wide && m.show_sidebar {
+        m.viewport_width = std.num.max(m.width, m.sidebar_width) - m.sidebar_width
+    }
 
-        // Ensure minimum usable space
-        if self.viewport_height < 3 {
-            self.viewport_height = 3;
-        }
-        if self.viewport_width < 20 {
-            self.viewport_width = 20;
-        }
+    // Ensure minimum usable space
+    if m.viewport_height < 3 {
+        m.viewport_height = 3
+    }
+    if m.viewport_width < 20 {
+        m.viewport_width = 20
     }
 }
 ```
 
 **Content Truncation:**
-```text
-// Truncate text to fit terminal width
-fn truncate(s: &str, max_width: usize) -> String {
+```blood
+// Truncate text to fit terminal width (widths are byte counts; a cut inside a
+// character traps)
+fn truncate(s: str, max_width: u64) -> str {
     if s.len() <= max_width {
-        return s.to_string();
+        return s.clone()
     }
     if max_width <= 3 {
-        return s[..max_width].to_string();
+        return s[0..max_width].to_owned()
     }
-    format!("{}...", &s[..max_width - 3])
+    "${s[0..max_width - 3]}..."
 }
 
 // Truncate with ellipsis in middle (for paths/URLs)
-fn truncate_middle(s: &str, max_width: usize) -> String {
+fn truncate_middle(s: str, max_width: u64) -> str {
     if s.len() <= max_width {
-        return s.to_string();
+        return s.clone()
     }
     if max_width <= 5 {
-        return s[..max_width].to_string();
+        return s[0..max_width].to_owned()
     }
-    let half = (max_width - 3) / 2;
-    format!("{}...{}", &s[..half], &s[s.len() - half..])
+    let half = (max_width - 3) / 2
+    "${s[0..half]}...${s[s.len() - half..s.len()]}"
 }
 ```
 
 **Scrolling for Small Screens:**
-```text
+```blood
 // Ensure scrolling works on tiny terminals
-impl Model {
-    fn ensure_visible(&mut self, index: usize) {
-        if index < self.scroll_offset {
-            self.scroll_offset = index;
-        }
-        if index >= self.scroll_offset + self.viewport_height as usize {
-            self.scroll_offset = index - self.viewport_height as usize + 1;
-        }
+fn Model.ensure_visible(mut m: Model, index: u64) {
+    if index < m.scroll_offset {
+        m.scroll_offset = index
     }
+    if index >= m.scroll_offset + m.viewport_height.to_u64() {
+        m.scroll_offset = index - m.viewport_height.to_u64() + 1
+    }
+}
 
-    // Page size based on viewport
-    fn page_size(&self) -> usize {
-        let ps = self.viewport_height.saturating_sub(2) as usize;
-        ps.max(1)
-    }
+// Page size based on viewport
+fn Model.page_size(m: Model) -> u64 {
+    let ps = (std.num.max(m.viewport_height, 2u16) - 2).to_u64()
+    std.num.max(ps, 1u64)
 }
 ```
 
 **Phone-Friendly Key Bindings:**
-```text
+```blood
 // Single-key bindings work better on mobile keyboards
-fn key_bindings() -> std::collections::HashMap<&'static str, &'static str> {
-    [
-        // vim-style, single key
-        ("up", "k"),
-        ("down", "j"),
-        ("left", "h"),
-        ("right", "l"),
-        ("select", "enter"),
-        // Also 'b' as alternative
-        ("back", "escape"),
-        ("quit", "q"),
-        ("help", "?"),
-        ("search", "/"),
-        // Go to top
-        ("top", "g"),
-        // Go to bottom
-        ("bottom", "G"),
-    ].iter().cloned().collect()
+fn key_bindings() -> Map<str, str> {
+    let keys = Map.new<str, str>()
+    // vim-style, single key
+    keys.insert("up", "k")
+    keys.insert("down", "j")
+    keys.insert("left", "h")
+    keys.insert("right", "l")
+    keys.insert("select", "enter")
+    // Also 'b' as alternative
+    keys.insert("back", "escape")
+    keys.insert("quit", "q")
+    keys.insert("help", "?")
+    keys.insert("search", "/")
+    // Go to top
+    keys.insert("top", "g")
+    // Go to bottom
+    keys.insert("bottom", "G")
+    keys
 }
 ```
 
@@ -12733,7 +12572,7 @@ stty rows 10 cols 40
 | Anything | `test -e` |
 | Nothing | `! -e` and `! -L`: a broken link fails `-e` but still occupies the name |
 
-In code: `std::fs::metadata` with `is_dir()`, `is_file()` or `file_type()`, which follow links; for "nothing", `std::fs::symlink_metadata` returning `NotFound`.
+In code: a metadata lookup that follows links, reporting directory, regular file or file type; for "nothing", a lookup that does not follow links and reports not-found.
 
 - **Missing:** a directory or file that may be created is created, with its parent directories; anything required that cannot be created is an error naming the path
 - **Wrong type:** an error that names the path, what was expected and what was found. It is never deleted, renamed or replaced to make it fit, with the one exception of "A file where a directory belongs"
@@ -12780,39 +12619,27 @@ In doubt, do not delete: report the wrong type. The reverse never applies: a dir
 **`enforce_private`:**
 
 ```text
-/// Makes a private directory (mode 0o700) or file (mode 0o600) private to the server.
-/// A chmod that fails with a permission error is tolerated ONLY when the path is already
-/// private (no group or other bits): that is a container volume owned by another uid and
-/// it must not stop the server. The path must then be usable by the server.
-#[cfg(unix)]
-pub fn enforce_private(path: &std::path::Path, mode: u32) -> Error::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::metadata(path)?;
-    let current = meta.permissions().mode() & 0o777;
-    if current != mode {
-        if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
-            if e.kind() != std::io::ErrorKind::PermissionDenied || current & 0o077 != 0 {
-                return Err(Error!("chmod {:?}: {}", path, e));
-            }
-        }
-    }
-    if meta.is_dir() {
-        let probe = path.join(format!(".probe-{}", std::process::id()));
-        std::fs::File::create(&probe)
-            .map_err(|e| Error!("{:?} is not writable by the server: {}", path, e))?;
-        let _ = std::fs::remove_file(&probe);
-    } else {
-        std::fs::OpenOptions::new().read(true).write(true).open(path)
-            .map_err(|e| Error!("{:?} is not usable by the server: {}", path, e))?;
-    }
-    Ok(())
-}
+enforce_private(path, mode)
+  Makes a private directory (mode 0o700) or file (mode 0o600) private to the
+  server. A chmod that fails with a permission error is tolerated ONLY when the
+  path is already private (no group or other bits): that is a container volume
+  owned by another uid and it must not stop the server. The path must then be
+  usable by the server.
+  Unix:
+    1. Read the metadata; current = mode & 0o777.
+    2. If current differs from mode, set mode. If that fails and either the
+       error is not "permission denied" or current & 0o077 is not 0:
+       fail "chmod {path}: {error}"
+    3. Directory: create a probe file {path}/.probe-{process id}; failure:
+       "{path} is not writable by the server: {error}". Then remove it (ignore
+       errors).
+       File: open it for reading and writing; failure:
+       "{path} is not usable by the server: {error}"
+  Other systems: Windows uses inherited ACLs from the user profile, so there is
+  nothing to enforce; succeed.
 
-// Windows uses inherited ACLs from the user profile; nothing to enforce.
-#[cfg(not(unix))]
-pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> Error::Result<()> {
-    Ok(())
-}
+not supported yet (researched 2026-12): reading and setting file permissions;
+added as Blood supports it.
 ```
 
 ### Symlinked App Paths
@@ -12830,37 +12657,41 @@ pub fn enforce_private(_path: &std::path::Path, _mode: u32) -> Error::Result<()>
 
 ### Implementation
 
-```text
-use std::fs;
-use std::path::Path;
+```blood
+@derive(Show)
+pub struct DirError {
+    pub message: str
+}
 
-// ensure_dir creates directory with proper permissions if it doesn't exist
-fn ensure_dir(path: &Path, is_root: bool) -> Error::Result<()> {
-    let perm = if is_root { 0o755 } else { 0o700 };
+// ensure_dir creates directory with proper permissions if it doesn't exist.
+// platform, set_mode and remove_file are the project's own helpers
+fn ensure_dir(path: str, is_root: bool) needs { std.sys.Fs } fails { DirError, std.sys.IoError } {
+    // octal 0755 for root, 0700 otherwise
+    let perm: u32 = if is_root { 493 } else { 448 }
 
-    fs::create_dir_all(path)
-        .map_err(|e| Error::Error!("failed to create directory {}: {}", path.display(), e))?;
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        e => fail DirError { message: "failed to create directory ${path}: $e" }
+    }
 
-    // Set permissions
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(perm))?;
+    // Set permissions (Unix only)
+    if !(platform() is .Windows) {
+        set_mode(path, perm)?
     }
 
     // Verify writable
-    let test_file = path.join(".write-test");
-    fs::write(&test_file, b"")
-        .map_err(|e| Error::Error!("directory {} is not writable: {}", path.display(), e))?;
-    let _ = fs::remove_file(&test_file);
-
-    Ok(())
+    let test_file = std.path.join(path, ".write-test")
+    try { std.sys.write_text(test_file, "")? } catch {
+        e => fail DirError { message: "directory ${path} is not writable: $e" }
+    }
+    remove_file(test_file) ?? ()
 }
 
 // ensure_pid_file creates PID file directory and validates path
-fn ensure_pid_file(path: &Path, is_root: bool) -> Error::Result<()> {
-    let dir = path.parent().ok_or_else(|| Error::Error!("invalid pid file path"))?;
-    ensure_dir(dir, is_root)
+fn ensure_pid_file(path: str, is_root: bool) needs { std.sys.Fs } fails { DirError, std.sys.IoError } {
+    let dir = try { std.path.parent(path)? } catch {
+        _ => fail DirError { message: "invalid pid file path" }
+    }
+    ensure_dir(dir, is_root)?
 }
 ```
 
@@ -12872,175 +12703,158 @@ fn ensure_pid_file(path: &Path, is_root: bool) -> Error::Result<()> {
 
 **Containers and Windows: no PID file.** On Windows the Service Control Manager tracks the process, so the PID file steps are skipped there too (`--status` on Windows asks the Service Control Manager for the service state and the health endpoint for health; when the SCM query itself fails (access denied, RPC error, service not installed) the report is still written, with the service state shown as `unknown` plus the failure class, and the exit code follows the health result alone). When `is_container()` is true, skip PID file creation and checking entirely (the `server.pid_file: true` config default is ignored, exactly as it is on Windows, where the setting has no effect). On Unix outside containers `server.pid_file: false` skips the PID file steps (11 and 12) entirely, so a second instance is then not detected by PID. The container runtime supervises the process, and PIDs are namespace-local - a PID file on a mounted volume read from the host or another container points at the wrong process or produces a false "already running".
 
-```text
-use std::fs;
-use std::path::Path;
+```blood
+@derive(Show)
+pub struct PidError {
+    pub message: str
+}
 
 // check_pid_file checks if PID file exists and if the process is still running
-// Returns: (is_running, pid, error)
-fn check_pid_file(pid_path: &Path) -> Error::Result<(bool, u32)> {
-    let data = match fs::read_to_string(pid_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // No PID file, not running
-            return Ok((false, 0));
-        }
-        Err(e) => return Err(Error::Error!("reading pid file: {}", e)),
-        Ok(d) => d
-    };
+// Returns: (is_running, pid), or fails with the error
+// remove_file is the project's own helper
+fn check_pid_file(pid_path: str) -> (bool, u32) needs { std.sys.Fs, std.sys.Env } fails { PidError } {
+    // No PID file, not running
+    if !std.sys.Fs.exists(pid_path) { return (false, 0) }
+    let bytes = try { std.sys.Fs.read(pid_path)? } catch {
+        e => fail PidError { message: "reading pid file: $e" }
+    }
+    let data = try { std.text.from_utf8(move bytes)? } catch {
+        e => fail PidError { message: "reading pid file: $e" }
+    }
 
-    let pid: u32 = match data.trim().parse() {
-        Err(_) => {
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(data.trim())?) } catch { _ => .None }
+    let pid: u32 = match parsed {
+        .Some(p) if p <= 4294967295 => p.to_u32(),
+        _ => {
             // Corrupt PID file - remove it
-            let _ = fs::remove_file(pid_path);
-            return Ok((false, 0));
+            remove_file(pid_path) ?? ()
+            return (false, 0)
         }
-        Ok(p) => p
-    };
+    }
 
     // Check if process is running
     if !is_process_running(pid) {
         // Stale PID file - remove it
-        let _ = fs::remove_file(pid_path);
-        return Ok((false, 0));
+        remove_file(pid_path) ?? ()
+        return (false, 0)
     }
 
     // Process exists - verify it's actually our process (not PID reuse)
     if !is_our_process(pid) {
         // PID was reused by another process - remove stale file
-        let _ = fs::remove_file(pid_path);
-        return Ok((false, 0));
+        remove_file(pid_path) ?? ()
+        return (false, 0)
     }
 
-    Ok((true, pid))
+    (true, pid)
 }
 
 // Process checking is platform-dependent
+// not supported yet (researched 2026-12): per-platform conditional compilation; added as Blood supports it.
+// Until then the shared names pick the platform function by platform() (the project's own helper).
 
-// isProcessRunning checks if a process with given PID exists (Unix)
-#[cfg(unix)]
 fn is_process_running(pid: u32) -> bool {
-    use nix::errno::Errno;
-    use nix::sys::signal::kill;
-    use nix::unistd::Pid;
+    if platform() is .Windows { is_process_running_windows(pid) } else { is_process_running_unix(pid) }
+}
+
+fn is_our_process(pid: u32) -> bool needs { std.sys.Env } {
+    if platform() is .Windows { is_our_process_windows(pid) } else { is_our_process_linux(pid) }
+}
+
+// is_process_running checks if a process with given PID exists (Unix)
+// signal_zero is the project's own FFI helper around kill(pid, 0)
+fn is_process_running_unix(pid: u32) -> bool {
     // EPERM means the process exists but belongs to another user - it IS running
-    matches!(kill(Pid::from_raw(pid as i32), None), Ok(()) | Err(Errno::EPERM))
+    match signal_zero(pid) {
+        .Ok => true,
+        .NotPermitted => true,
+        _ => false,
+    }
 }
 
 // own_exe_name is the file name of the running executable as installed. Users may rename any binary, so every identity check
 // compares against this value and never against the literal {project_name}; the -cli binary still differs because it is a
 // different file with its own name.
-pub fn own_exe_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "{project_name}".to_string())
+// current_exe_path and file_name are the project's own helpers
+pub fn own_exe_name() -> str needs { std.sys.Env } {
+    match current_exe_path() {
+        .Some(p) => file_name(p) ?? "{project_name}",
+        .None => "{project_name}",
+    }
 }
 
 // is_our_process verifies the process is actually our binary (Unix)
-#[cfg(target_os = "linux")]
-fn is_our_process(pid: u32) -> bool {
-    let exe_path = fs::read_link(format!("/proc/{}/exe", pid));
-    match exe_path {
-        Ok(path) => path
-            .file_name()
-            .and_then(|n| n.to_str())
-            // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
-            .map(|n| n == own_exe_name())
-            .unwrap_or(false),
-        Err(_) => is_our_process_darwin(pid)
+// read_link is the project's own helper, .None when the link cannot be read
+fn is_our_process_linux(pid: u32) -> bool needs { std.sys.Env } {
+    match read_link("/proc/${pid}/exe") {
+        // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
+        .Some(path) => match file_name(path) {
+            .Some(n) => n == own_exe_name(),
+            .None => false,
+        },
+        .None => is_our_process_darwin(pid),
     }
 }
 
 // is_our_process_darwin checks process on macOS/BSD
-fn is_our_process_darwin(pid: u32) -> bool {
-    let output = std::process::Command::new("ps")
-        .args(&["-p", &pid.to_string(), "-o", "comm="])
-        .output();
-    match output {
+// ps_comm is the project's own helper: the output of `ps -p {pid} -o comm=`, .None when ps cannot be run
+fn is_our_process_darwin(pid: u32) -> bool needs { std.sys.Env } {
+    match ps_comm(pid) {
         // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
-        Ok(out) => std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim())
-            .file_name()
-            .map(|n| n.to_string_lossy() == own_exe_name())
-            .unwrap_or(false),
-        Err(_) => false
+        .Some(out) => match file_name(out.trim()) {
+            .Some(n) => n == own_exe_name(),
+            .None => false,
+        },
+        .None => false,
     }
 }
 
 // is_process_running checks if a process with given PID exists (Windows)
-#[cfg(windows)]
-fn is_process_running(pid: u32) -> bool {
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::Foundation::CloseHandle;
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if let Ok(h) = handle {
-            CloseHandle(h);
-            true
-        } else {
-            false
-        }
-    }
+// can_open_process is the project's own FFI helper: OpenProcess with
+// PROCESS_QUERY_LIMITED_INFORMATION, closing the handle on success
+fn is_process_running_windows(pid: u32) -> bool {
+    can_open_process(pid)
 }
 
 // is_our_process verifies the process is actually our binary (Windows)
-#[cfg(windows)]
-fn is_our_process(pid: u32) -> bool {
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_NAME_WIN32
-    };
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::core::PWSTR;
-    unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
-        let mut buf = vec![0u16; 260];
-        let mut size = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut size,
-        )
-        .is_ok();
-        let _ = CloseHandle(handle);
-        if !ok {
-            return false;
-        }
-        let name = String::from_utf16_lossy(&buf[..size as usize]);
+// process_image_name is the project's own FFI helper: OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION,
+// QueryFullProcessImageNameW (PROCESS_NAME_WIN32, 260 UTF-16 units), CloseHandle; .None on any failure
+fn is_our_process_windows(pid: u32) -> bool needs { std.sys.Env } {
+    let .Some(name) = process_image_name(pid) else { return false }
+    match file_name(name) {
         // Exact match (case-insensitive) against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
-        std::path::Path::new(&name)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.to_lowercase() == own_exe_name().to_lowercase())
-            .unwrap_or(false)
+        .Some(n) => to_lowercase(n) == to_lowercase(own_exe_name()),
+        .None => false,
     }
 }
 
 // write_pid_file writes current process PID to file
-fn write_pid_file(pid_path: &Path) -> Error::Result<()> {
+// is_container and current_pid are the project's own helpers
+fn write_pid_file(pid_path: str) needs { std.sys.Fs, std.sys.Env } fails { PidError } {
     // Containers: skip entirely - the runtime supervises the process, and a
     // namespace-local pid in a PID file is wrong when read across namespaces
     if is_container() {
-        return Ok(());
+        return
     }
 
     // Check for existing running instance first
-    let (running, existing_pid) = check_pid_file(pid_path)?;
+    let (running, existing_pid) = check_pid_file(pid_path)?
     if running {
-        return Err(Error::Error!("already running (pid {})", existing_pid));
+        fail PidError { message: "already running (pid ${existing_pid})" }
     }
 
     // Write our PID
-    let pid = std::process::id();
-    fs::write(pid_path, pid.to_string())
-        .map_err(|e| Error::Error!("writing pid file: {}", e))
+    let pid = current_pid()
+    try { std.sys.write_text(pid_path, "${pid}")? } catch {
+        e => fail PidError { message: "writing pid file: $e" }
+    }
 }
 
 // remove_pid_file removes PID file on shutdown
-fn remove_pid_file(pid_path: &Path) -> Error::Result<()> {
-    fs::remove_file(pid_path).map_err(|e| Error::Error!("removing pid file: {}", e))
+fn remove_pid_file(pid_path: str) needs { std.sys.Fs } fails { PidError } {
+    try { remove_file(pid_path)? } catch {
+        e => fail PidError { message: "removing pid file: $e" }
+    }
 }
 ```
 
@@ -13160,45 +12974,42 @@ Error with structured context (validation, etc.):
 
 ### Error Implementation
 
-```text
+```blood
 // Unified API response structure
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct APIResponse {
     pub ok: bool,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub data: Option<serde_json::Value>,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>
+    @std.Json(omit_empty)
+    pub data: Option<std.json.Value>,
+    @std.Json(omit_empty)
+    pub error: Option<str>,
+    @std.Json(omit_empty)
+    pub message: Option<str>,
 }
 
 // send_api_response_ok sends success response
-pub fn send_api_response_ok(data: serde_json::Value) -> impl http::response::IntoResponse {
-    http::Json(APIResponse {
+pub fn send_api_response_ok(move data: std.json.Value) -> http.Response {
+    http.Response.json(200, APIResponse {
         ok: true,
-        data: Some(data),
-        error: None,
-        message: None
+        data: .Some(data),
+        error: .None,
+        message: .None,
     })
 }
 
 // send_api_response_error sends error response
-pub fn send_api_response_error(code: &str, message: &str) -> impl http::response::IntoResponse {
-    let status = map_api_error_code_to_http_status(code);
-    (
-        http::http::StatusCode::from_u16(status).unwrap_or(http::http::StatusCode::INTERNAL_SERVER_ERROR),
-        http::Json(APIResponse {
-            ok: false,
-            data: None,
-            error: Some(code.to_string()),
-            message: Some(message.to_string())
-        }),
-    )
+pub fn send_api_response_error(code: str, message: str) -> http.Response {
+    let status = map_api_error_code_to_http_status(code)
+    http.Response.json(status, APIResponse {
+        ok: false,
+        data: .None,
+        error: .Some(code.clone()),
+        message: .Some(message.clone()),
+    })
 }
 
 // map_api_error_code_to_http_status maps error code to HTTP status
-pub fn map_api_error_code_to_http_status(code: &str) -> u16 {
+pub fn map_api_error_code_to_http_status(code: str) -> u16 {
     match code {
         "BAD_REQUEST" => 400,
         "VALIDATION_FAILED" => 422,
@@ -13210,7 +13021,7 @@ pub fn map_api_error_code_to_http_status(code: &str) -> u16 {
         "CONFLICT" => 409,
         "RATE_LIMITED" => 429,
         "MAINTENANCE" => 503,
-        _ => 500
+        _ => 500,
     }
 }
 ```
@@ -13219,40 +13030,21 @@ pub fn map_api_error_code_to_http_status(code: &str) -> u16 {
 
 **All errors MUST be logged with context:**
 
-```text
-pub fn log_error(err: &AppError) {
-    let error_code = &err.code;
-    let request_id = &err.request_id;
-    let http_status = err.http_status;
+```blood
+// log_error_fields and log_warn_fields are the project's own helpers over std.Log;
+// each takes the message and the structured fields
+pub fn log_error(err: AppError) {
+    let http_status = err.http_status
 
     // Log level based on HTTP status
     if http_status >= 500 {
-        if let Some(internal) = &err.internal {
-            log::error!(
-                error_code = %error_code,
-                request_id = %request_id,
-                http_status = http_status,
-                internal = %internal,
-                "{}",
-                err.message
-            );
+        if err.internal is .Some(internal) {
+            log_error_fields(err.message, error_code: err.code, request_id: err.request_id, http_status: http_status, internal: internal)
         } else {
-            log::error!(
-                error_code = %error_code,
-                request_id = %request_id,
-                http_status = http_status,
-                "{}",
-                err.message
-            );
+            log_error_fields(err.message, error_code: err.code, request_id: err.request_id, http_status: http_status)
         }
     } else if http_status >= 400 {
-        log::warn!(
-            error_code = %error_code,
-            request_id = %request_id,
-            http_status = http_status,
-            "{}",
-            err.message
-        );
+        log_warn_fields(err.message, error_code: err.code, request_id: err.request_id, http_status: http_status)
     }
 }
 ```
@@ -13288,47 +13080,39 @@ pub fn log_error(err: &AppError) {
 
 **Retry scope.** Only idempotent operations are retried automatically (`GET`, `HEAD`, `PUT`, `DELETE`, and any call that carries an idempotency key the receiver honors, such as a webhook delivery id). A non-idempotent `POST` (an email send, a notification delivery without a delivery id) is retried only when the request provably never reached the peer (DNS failure, connection refused, TLS failure before the request is written); a timeout or reset after the request was sent is never retried blindly, because the effect may already have happened. **One retry set everywhere.** A failure is retried only when it is a network error (DNS failure, connection refused or reset before a response, TLS failure, timeout) or the HTTP status `408`, `429`, `502`, `503` or `504`; every other status is final (no other 4xx, no `500`, no `501`). This set governs the retries inside one call; a scheduled task that runs again after a failure is a new call under the task's own policy ("Retry Policy"). Client and server alike make 3 retries (at most 4 attempts) from a 1 second base; both are fixed values, not keys. The wait before retry n is the base times 2^(n-1), capped at 30 seconds, with jitter (a random wait between half and the full computed value). A `Retry-After` header (seconds or an HTTP date) replaces the computed wait; a wait that would pass the context deadline ends the call at once with the last error. The retry helper never parses error text: the caller returns an error type that carries the status and the parsed `Retry-After` (`HTTPStatusError{Status, RetryAfter}` found with `errors.As` in Go; the `is_retryable` and `retry_after` methods of the `IsRetryable` trait in Blood). The webhook failure rules below keep their own longer schedule over this set plus every `5xx`.
 
-```text
-use std::time::Duration;
-use tasks::time::{sleep, Instant};
+```blood
+// is_retryable: true for a network error or the statuses 408, 429, 502, 503, 504
+// retry_after_ms: the parsed Retry-After header of the failed response, when it had one
 
-pub trait IsRetryable {
-    // true for a network error or the statuses 408, 429, 502, 503, 504
-    fn is_retryable(&self) -> bool;
-    // the parsed Retry-After header of the failed response, when it had one
-    fn retry_after(&self) -> Option<Duration>;
-}
-
-// One attempt plus up to `retries` more (3); `delay` is the 1 second base
-pub async fn with_retry<F, Fut, T, E>(retries: u32, delay: Duration, deadline: Instant, mut f: F) -> Result<T, E>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<T, E>>,
-    E: IsRetryable,
-{
-    let max_backoff = Duration::from_secs(30);
-    let mut attempt: u32 = 0;
-    loop {
-        let err = match f().await {
-            Ok(val) => return Ok(val),
-            Err(e) => e,
-        };
-        if attempt >= retries || !err.is_retryable() {
-            return Err(err);
+// One attempt plus up to `retries` more (3); `delay_ms` is the 1 second base.
+// deadline_ns is compared with std.sys.Clock.now(); sleep_ms is the project's
+// own helper over std.tasks.sleep
+pub fn with_retry<T, E>(
+    retries: u32,
+    delay_ms: u64,
+    deadline_ns: u64,
+    is_retryable: E -> bool,
+    retry_after_ms: E -> Option<u64>,
+    f: () -> T fails E,
+) -> T needs { std.sys.Clock, std.tasks.Tasks } fails { E } {
+    let max_backoff_ms: u64 = 30_000
+    let attempt: u32 = 0
+    while true {
+        match try f() {
+            .Ok(val) => return val,
+            .Err(err) => {
+                if attempt >= retries || !is_retryable(err) { fail err }
+                let shift = std.num.min(attempt, 16u32)
+                let full = std.num.min(std.u64.saturating_mul(delay_ms, 1u64 << shift), max_backoff_ms)
+                // jitter from the clock's sub-second part; not security-sensitive
+                let nanos = std.sys.Clock.wall().ns % 1_000_000_000
+                let jittered = full / 2 + (full / 2) * nanos.to_u64() / 1_000_000_000
+                let wait = retry_after_ms(err) ?? jittered
+                if std.sys.Clock.now() + wait * 1_000_000 > deadline_ns { fail err }
+                sleep_ms(wait)
+                attempt = attempt + 1
+            }
         }
-        let full = delay.saturating_mul(1u32 << attempt.min(16)).min(max_backoff);
-        // jitter from the clock's sub-second part; not security-sensitive
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0);
-        let jittered = full / 2 + (full / 2).mul_f64(f64::from(nanos) / 1e9);
-        let wait = err.retry_after().unwrap_or(jittered);
-        if Instant::now() + wait > deadline {
-            return Err(err);
-        }
-        sleep(wait).await;
-        attempt += 1;
     }
 }
 ```
@@ -13396,43 +13180,27 @@ See **PART 12: SERVER CONFIGURATION** for full Valkey/Redis setup.
 | **Version-based** | Need immediate invalidation | Include version in key |
 | **Tag-based** | Related data needs invalidation | Tag keys, invalidate by tag |
 
-```text
+```blood
 // Event-based invalidation
-pub async fn update_user(cache: &redis::Client, db: &sql::SqlitePool, user: &User) -> Error::Result<()> {
-    sql::query("UPDATE users SET ... WHERE id = ?")
-        .bind(user.id)
-        .execute(db)
-        .await?;
+pub fn update_user(mut cache: redis.Client, user: User) needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { sql.Error, redis.Error } {
+    sql"UPDATE users SET ... WHERE id = ${user.id}".exec()?
 
     // Invalidate all related cache entries
-    let mut conn = cache.get_async_connection().await?;
-    redis::cmd("DEL")
-        .arg(format!("user:{}", user.id))
-        .arg(format!("user:{}:profile", user.id))
-        .arg(format!("user:{}:sessions", user.id))
-        .query_async(&mut conn)
-        .await?;
-
-    Ok(())
+    let _ = cache.del_many([
+        "user:${user.id}",
+        "user:${user.id}:profile",
+        "user:${user.id}:sessions",
+    ])?
 }
 
 // Version-based invalidation
-pub async fn get_user_with_version(
-    cache: &redis::Client,
-    db: &sql::SqlitePool,
-    user_id: i64,
-    version: i32,
-) -> Error::Result<User> {
-    let key = format!("v{}:user:{}", version, user_id);
-    // Old version keys naturally expire via TTL
-    get_or_set(cache, &key, std::time::Duration::from_secs(300), || async {
-        sql::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-            .bind(user_id)
-            .fetch_one(db)
-            .await
-            .map_err(Into::into)
-    })
-    .await
+// get_or_set is the project's own helper over the redis client: the cached value, or the result of the closure stored for the TTL
+pub fn get_user_with_version(mut cache: redis.Client, user_id: i64, version: i32) -> User
+needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Clock }
+fails { sql.Error, redis.Error, std.json.Bad } {
+    let key = "v${version}:user:${user_id}"
+    // Old version keys naturally expire via TTL (300 seconds)
+    get_or_set(mut cache, key, 300, { => sql"SELECT * FROM users WHERE id = ${user_id}".query_one<User>()? })?
 }
 ```
 
@@ -13467,45 +13235,48 @@ update. The fix is mandatory URL stamping:
 **Result:** deploying a new version changes every asset URL, so browsers fetch the
 new frontend on the first page load after an update — no manual cache clearing, ever.
 
-```text
+```blood
+// asset_stamp is the project's own build-info function
 pub fn set_cache_headers(
-    headers: &mut http::http::HeaderMap,
-    content_type: &str,
+    mut headers: http.HeaderBuf,
+    content_type: str,
     is_authenticated: bool,
     // The request's ?v= query value, if any
-    version_stamp: Option<&str>,
+    version_stamp: Option<str>,
 ) {
-    use http::http::header::{CACHE_CONTROL, ETAG};
-
     if is_authenticated {
-        headers.insert(CACHE_CONTROL, "private, no-store".parse().expect("invariant: valid cache-control header value"));
+        headers.set("Cache-Control", "private, no-store")
         if content_type == "html" {
-            headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
+            headers.set("ETag", "\"${asset_stamp()}\"")
         }
-        return;
+        return
     }
 
     match content_type {
         "static" => {
             // asset_stamp() = {project_version}-{short_commit}
-            if version_stamp == Some(build_info::asset_stamp()) {
-                headers.insert(CACHE_CONTROL, "public, max-age=31536000, immutable".parse().expect("invariant: valid cache-control header value"));
+            let current = match version_stamp {
+                .Some(v) => v == asset_stamp(),
+                .None => false,
+            }
+            if current {
+                headers.set("Cache-Control", "public, max-age=31536000, immutable")
             } else {
-                headers.insert(CACHE_CONTROL, "no-cache".parse().expect("invariant: valid cache-control header value"));
-                headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
+                headers.set("Cache-Control", "no-cache")
+                headers.set("ETag", "\"${asset_stamp()}\"")
             }
         }
         "api" => {
-            headers.insert(CACHE_CONTROL, "public, max-age=30".parse().expect("invariant: valid cache-control header value"));
+            headers.set("Cache-Control", "public, max-age=30")
         }
         "html" => {
-            headers.insert(CACHE_CONTROL, "no-store".parse().expect("invariant: valid cache-control header value"));
-            headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
+            headers.set("Cache-Control", "no-store")
+            headers.set("ETag", "\"${asset_stamp()}\"")
         }
         "sw" => {
             // /sw.js and /manifest.json - never long-cached, or updates stall
-            headers.insert(CACHE_CONTROL, "no-cache".parse().expect("invariant: valid cache-control header value"));
-            headers.insert(ETAG, format!("\"{}\"", build_info::asset_stamp()).parse().expect("invariant: valid etag header value"));
+            headers.set("Cache-Control", "no-cache")
+            headers.set("ETag", "\"${asset_stamp()}\"")
         }
         _ => {}
     }
@@ -13527,29 +13298,20 @@ the stale client and evicts its caches in one response.
 | **Naturally one-shot** | The same response re-sets the cookie to the new stamp, so the next request matches and no purge loop is possible. First-ever visit (no cookie) never purges. |
 | **Safe by design** | `"storage"` wipes localStorage/IndexedDB — safe because nothing stored there is load-bearing (PART 15): preferences live in cookies, sessions in HttpOnly cookies. |
 
-```text
-pub fn version_purge(request_headers: &http::http::HeaderMap, response_headers: &mut http::http::HeaderMap) {
-    use http::http::header::{COOKIE, SET_COOKIE};
-
-    let stamp = build_info::asset_stamp();
-    let cookie_name = "{project_name}_build";
-    let seen_stamp = request_headers
-        .get(COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|cookies| cookies.split(';').find_map(|kv| {
-            let (name, value) = kv.trim().split_once('=')?;
-            (name == cookie_name).then(|| value.to_string())
-        }));
-    if seen_stamp.is_some_and(|v| v != stamp) {
-        response_headers.insert(
-            http::http::HeaderName::from_static("clear-site-data"),
-            http::http::HeaderValue::from_static("\"cache\", \"storage\""),
-        );
+```blood
+pub fn version_purge(req: http.Request, move response: http.Response) -> http.Response {
+    let stamp = asset_stamp()
+    let cookie_name = "{project_name}_build"
+    let seen_stamp: Option<str> = match req.header("cookie") {
+        .Some(cookies) => http.Cookie.get(cookies, cookie_name),
+        .None => .None,
     }
-    let set_cookie = format!("{cookie_name}={stamp}; Path=/; Max-Age=31536000; Secure; SameSite=Lax");
-    if let Ok(value) = http::http::HeaderValue::from_str(&set_cookie) {
-        response_headers.append(SET_COOKIE, value);
+    let out = match seen_stamp {
+        .Some(v) if v != stamp => http.Response.with_header(move response, "clear-site-data", "\"cache\", \"storage\""),
+        _ => response,
     }
+    let set_cookie = "${cookie_name}=${stamp}; Path=/; Max-Age=31536000; Secure; SameSite=Lax"
+    http.Response.with_added_header(move out, "set-cookie", set_cookie)
 }
 ```
 
@@ -13570,34 +13332,22 @@ Called from the HTML middleware only, and only for a successful (2xx) top-level 
 
 **Cached shapes and cadence.** `security:blocklist` holds the blocklist summary `{"sources": [{"id", "rule_count", "updated_at"}], "total_rules"}` (never the rules themselves) and `geoip:info` holds the metadata `{"databases": [{"file", "database_type", "build_epoch", "size"}]}` (never the databases). Both are written at startup and again after every successful update of their dataset; the TTL is a ceiling for a missed refresh, not a schedule, and there is no other periodic warming.
 
-```text
-pub async fn warm_cache(cache: &redis::Client, db: &sql::SqlitePool) -> Error::Result<()> {
+```blood
+// get_blocklist and geoip_get_database_info are the project's own functions
+pub fn warm_cache(mut cache: redis.Client)
+needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Clock }
+fails { sql.Error, redis.Error, GeoIpError } {
     // Warm on startup and periodically
-    let mut conn = cache.get_async_connection().await?;
 
     // Operator-editable configuration is never read from the database (PART 5): the merged config files are the only source, so warm derived runtime data only
 
     // Blocklists
-    let blocklist = get_blocklist(db).await?;
-    let blocklist_json = serde_json::to_string(&blocklist)?;
-    redis::cmd("SETEX")
-        .arg("security:blocklist")
-        .arg(3600u64)
-        .arg(&blocklist_json)
-        .query_async(&mut conn)
-        .await?;
+    let blocklist = get_blocklist()?
+    cache.set_ex("security:blocklist", std.json.encode(blocklist), 3600)?
 
     // GeoIP databases (just metadata, not the actual DB)
-    let geo_info = geoip::get_database_info().await?;
-    let geo_json = serde_json::to_string(&geo_info)?;
-    redis::cmd("SETEX")
-        .arg("geoip:info")
-        .arg(7u64 * 24 * 3600)
-        .arg(&geo_json)
-        .query_async(&mut conn)
-        .await?;
-
-    Ok(())
+    let geo_info = geoip_get_database_info()?
+    cache.set_ex("geoip:info", std.json.encode(geo_info), 7 * 24 * 3600)?
 }
 ```
 
@@ -13634,62 +13384,71 @@ Core table names and stores are listed in **Full Database Schema Summary** (PART
 
 **The schema step needs no migration files and no schema version tracking: all schema changes are idempotent and run on every startup.**
 
-```text
+```blood
+@derive(Show)
+pub struct SchemaError {
+    pub message: str
+}
+
 // ensure_schema runs on startup: three phases, always in this order, each idempotent
-pub async fn ensure_schema(pool: &sql::SqlitePool) -> Error::Result<()> {
+pub fn ensure_schema() needs { sql.Db } fails { SchemaError } {
     // Phase 1: create the missing tables, a referenced table before the tables that reference it
-    for stmt in CREATE_TABLES {
-        sql::query(stmt).execute(pool).await
-            .map_err(|e| Error::Error!("create table: {}", e))?;
+    for stmt in create_tables() {
+        try { let _ = sql.exec(stmt, [])? } catch {
+            e => fail SchemaError { message: "create table: ${e}" }
+        }
     }
 
     // Phase 2: add the columns introduced after the reset cutoff
-    for stmt in ADD_COLUMNS {
-        match sql::query(stmt).execute(pool).await {
-            Ok(_) => {}
-            Err(e) => {
+    for stmt in add_columns() {
+        try { let _ = sql.exec(stmt, [])? } catch {
+            e => {
                 // Ignore "column already exists" errors
-                if !is_column_exists_error(&e) {
-                    return Err(Error::Error!("add column: {}", e));
+                if !is_column_exists_error("$e") {
+                    fail SchemaError { message: "add column: ${e}" }
                 }
             }
         }
     }
 
     // Phase 3: indexes, views and triggers (they name the columns of phase 2)
-    for stmt in CREATE_INDEXES {
-        sql::query(stmt).execute(pool).await
-            .map_err(|e| Error::Error!("create index: {}", e))?;
+    for stmt in create_indexes() {
+        try { let _ = sql.exec(stmt, [])? } catch {
+            e => fail SchemaError { message: "create index: ${e}" }
+        }
     }
-
-    Ok(())
 }
 
 // Phase 1 statements - v1.3.0 adds the table user_notes
-const CREATE_TABLES: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS user_notes (
+fn create_tables() -> Vec<str> {
+    [
+        r#"CREATE TABLE IF NOT EXISTS user_notes (
         id INTEGER PRIMARY KEY,
         user_id INTEGER NOT NULL,
         body TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )",
-];
+    )"#,
+    ]
+}
 
 // Phase 2 statements - a repeat is ignored by is_column_exists_error
-const ADD_COLUMNS: &[&str] = &[
-    // Example: a column introduced after the reset cutoff
-    "ALTER TABLE users ADD COLUMN org_visibility INTEGER NOT NULL DEFAULT 1",
-];
+fn add_columns() -> Vec<str> {
+    [
+        // Example: a column introduced after the reset cutoff
+        "ALTER TABLE users ADD COLUMN org_visibility INTEGER NOT NULL DEFAULT 1",
+    ]
+}
 
 // Phase 3 statements - each is idempotent through IF NOT EXISTS
-const CREATE_INDEXES: &[&str] = &[
-    // v1.2.0 - Add index for performance
-    "CREATE INDEX IF NOT EXISTS idx_users_visibility ON users(visibility)",
-];
+fn create_indexes() -> Vec<str> {
+    [
+        // v1.2.0 - Add index for performance
+        "CREATE INDEX IF NOT EXISTS idx_users_visibility ON users(visibility)",
+    ]
+}
 
 // is_column_exists_error checks if error is "column already exists"
-fn is_column_exists_error(err: &sql::Error) -> bool {
-    let msg = err.to_string();
+fn is_column_exists_error(msg: str) -> bool {
     // SQLite and libsql
     msg.contains("duplicate column")
 }
@@ -13718,14 +13477,15 @@ fn is_column_exists_error(err: &sql::Error) -> bool {
 libSQL is SQLite-compatible, and neither it nor SQLite has an `IF NOT EXISTS` form for a column, so the column-add procedure is the same on both: run the plain `ALTER TABLE ... ADD COLUMN`, treat the `duplicate column name` error as success, and, on any other error, log one error and continue in degraded maintenance mode; never exit solely because the schema step failed. Table and index statements use `IF NOT EXISTS` on both. On libsql the table and index names carry the `srv_` prefix ("Table names").
 
 **Cross-database compatible:**
-```text
+```blood
 // Try ALTER, ignore "already exists" errors
-match sql::query("ALTER TABLE pastes ADD COLUMN slug TEXT DEFAULT ''")
-    .execute(&pool).await
-{
-    Ok(_) => {}
-    Err(e) if is_column_exists_error(&e) => {}
-    Err(e) => return Err(e.into())
+// driver_message and is_column_exists_error are the project's own helpers
+try {
+    let _ = sql.exec("ALTER TABLE pastes ADD COLUMN slug TEXT DEFAULT ''", [])?
+} catch {
+    e => {
+        if !is_column_exists_error(driver_message(e)) { fail e }
+    }
 }
 ```
 
@@ -13790,26 +13550,21 @@ Local SQLite always uses the single-writer model regardless of deployment size �
 ### Implementation
 
 ```text
-pub async fn new_db(cfg: &config::Database) -> Error::Result<sql::SqlitePool> {
-    let pool = sql::sqlite::SqlitePoolOptions::new()
-        .max_connections(cfg.pool.max_open)
-        .min_connections(cfg.pool.max_idle)
-        .max_lifetime(cfg.pool.max_lifetime)
-        .idle_timeout(cfg.pool.max_idle_time)
-        .connect(&cfg.dsn())
-        .await?;
+new_db(database config) -> SQLite connection pool, or an error
 
-    // Verify connection
-    tasks::time::timeout(
-        std::time::Duration::from_secs(5),
-        sql::query("SELECT 1").execute(&pool),
-    )
-    .await
-    .map_err(|_| Error::Error!("database ping failed: timeout"))?
-    .map_err(|e| Error::Error!("database ping failed: {}", e))?;
+1. Open a SQLite pool on the configured DSN with:
+   - maximum connections = pool.max_open
+   - minimum connections = pool.max_idle
+   - maximum connection lifetime = pool.max_lifetime
+   - idle timeout = pool.max_idle_time
+   An open error is returned to the caller.
+2. Verify the connection: run "SELECT 1" with a 5 second timeout.
+   - Timeout: fail with "database ping failed: timeout".
+   - Query error: fail with "database ping failed: {error}".
+3. Return the pool.
 
-    Ok(pool)
-}
+not supported yet (researched 2026-12): pool size, lifetime and idle
+settings in sql.sqlite; added as Blood supports it.
 ```
 
 ---
@@ -13823,10 +13578,10 @@ SQLite allows ONE writer at a time. Without the rules below, concurrent requests
 | Rule | Detail |
 |------|--------|
 | Journal and sync | `journal_mode=WAL` and `synchronous=NORMAL`, set on open. The result of the `journal_mode` pragma is checked: anything other than `wal` (a network file system, a read-only volume) logs an ERROR naming the path and refuses to start |
-| Busy wait | `busy_timeout=10000` (10 s) on EVERY connection, set through `SqliteConnectOptions::busy_timeout`, so every pooled connection gets it |
+| Busy wait | `busy_timeout=10000` (10 s) on EVERY connection, set through `Database.set_busy_timeout`, so every pooled connection gets it |
 | Two handles | `write pool`: `max_connections(1)` and `min_connections(1)`, and every transaction starts with `BEGIN IMMEDIATE` (the write lock is taken up front and a busy wait is honored). `read pool`: `max_connections(pool.max_open)` with `query_only=1`. Only the store layer sees the handles; it exposes `write(f)` and `read(f)` where the read callback receives a typed `ReadQuerier` with query methods but no raw pool or connection, so consumers cannot pick the wrong handle |
 | Writes only through `write` | Every INSERT, UPDATE, DELETE, DDL and every transaction that may write goes through `write`. A read-then-write flow runs entirely inside ONE `write` transaction; it never reads on `read pool` and then writes |
-| Short transactions | A write transaction holds no network call, email send, file I/O, sleep or user callback. Target under 100 ms; `write` defaults to a 10 s deadline; only the startup schema step and the other explicitly documented 5-minute atomic operations call `write_with_timeout(Duration::from_secs(300), f)`, which uses the same writer and retry path. The two operations the specification requires to be ONE atomic transaction, owner privacy deletion and PGP key rotation re-encryption (PART 11), are explicit exceptions to this target and to the batch limit below: each runs as one transaction under a dedicated 5-minute deadline, bounded by the owner's own rows or the stored reports, and keeps its crash-recovery marker inside the same transaction |
+| Short transactions | A write transaction holds no network call, email send, file I/O, sleep or user callback. Target under 100 ms; `write` defaults to a 10 s deadline; only the startup schema step and the other explicitly documented 5-minute atomic operations call `write_with_timeout(300_000, f)`, which uses the same writer and retry path. The two operations the specification requires to be ONE atomic transaction, owner privacy deletion and PGP key rotation re-encryption (PART 11), are explicit exceptions to this target and to the batch limit below: each runs as one transaction under a dedicated 5-minute deadline, bounded by the owner's own rows or the stored reports, and keeps its crash-recovery marker inside the same transaction |
 | Rows are closed first | Rows from a query are fully read and closed before a write in the same flow: collect the ids, close, then write. A cursor held open across a write is a defect |
 | Batches | Cleanup, retention, audit purge and import work in batches of at most 500 rows per transaction, with a short yield between batches (the scheduler tasks of PART 19). `VACUUM` runs only from a maintenance task on the write handle, never inside a transaction and never during a request |
 | Hot counters | Rate-limit counters, request metrics, session `last_used` and other per-request bookkeeping are NOT written per request. They live in memory and one task flushes them every 30 s and on shutdown, in one transaction per database file (a single transaction cannot span `server.db` and `users.db`): a failed flush of one file leaves its counters in memory for the next flush and never blocks or rolls back the other. `last_used` (a token's `last_used_at`, and a session's where the template has sessions) is updated only when the stored value is older than 60 seconds and then reaches the database with the next flush, so a token or session is written at most once a minute |
@@ -13838,111 +13593,55 @@ SQLite allows ONE writer at a time. Without the rules below, concurrent requests
 | Observability | A write that waited more than 1 s logs WARN `db.busy` with `wait_ms` and the caller (never SQL parameters). The metrics `db_busy_total` and `db_write_wait_seconds` are exported (PART 19 → "Database Metrics") |
 | Test | A concurrency test runs 20 writer tasks and 20 reader tasks for 10 s against a temporary database and asserts zero `database is locked` errors; a failure test makes the callback fail, makes the commit fail and (Blood) drops the write future between BEGIN and COMMIT, and asserts each time that the next write succeeds (the write connection is never left inside a transaction); and a path test opens the database from a `file:///` URL and an absolute path and asserts both reach the same file |
 
-```text
-use futures::future::BoxFuture;
-use sql::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use std::time::Duration;
+```blood
+// One SQLite file: a single-connection write pool and a read pool.
+// The sql.sqlite.Open layer holds both: it serializes writers on the sole
+// writer, rolls back any transaction left uncommitted before the connection
+// is reused, and sets WAL, synchronous NORMAL and foreign keys.
 
-/// One SQLite file: a single-connection write pool and a read pool (sql).
-pub struct Store {
-    w: sql::SqlitePool,
-    r: sql::SqlitePool
-}
-
-/// `path` is the resolved absolute file path ("SQLite location"), never a URL; it is set as the file name,
-/// so no URL parsing can turn it into another file.
-pub async fn open_sqlite(path: &str, readers: u32) -> Error::Result<Store> {
-    let base = SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Normal)
-        .busy_timeout(Duration::from_secs(10))
-        .foreign_keys(true);
-
-    let w = SqlitePoolOptions::new()
-        .max_connections(1)
-        .min_connections(1)
-        // The ONE write connection never returns to the pool inside a transaction: a write future dropped
-        // between BEGIN and COMMIT (a cancelled request) would otherwise make every later BEGIN fail.
-        // ROLLBACK outside a transaction is a harmless error, ignored here.
-        .after_release(|conn, _meta| {
-            Box::pin(async move {
-                let _ = sql::query("ROLLBACK").execute(&mut *conn).await;
-                Ok(true)
-            })
-        })
-        .connect_with(base.clone())
-        .await?;
-    let r = SqlitePoolOptions::new()
-        .max_connections(readers)
-        .connect_with(base.pragma("query_only", "1"))
-        .await?;
-    Ok(Store { w, r })
-}
-
-impl Store {
-    /// Runs `f` in one `BEGIN IMMEDIATE` transaction and retries busy errors with backoff and jitter.
-    pub async fn write<T, F>(&self, f: F) -> Error::Result<T>
-    where
-        F: for<'c> Fn(&'c mut sql::SqliteConnection) -> BoxFuture<'c, Error::Result<T>>,
-    {
-        self.write_with_timeout(Duration::from_secs(10), f).await
+// `path` is the resolved absolute file path ("SQLite location"), never a URL; it is used as the file name,
+// so no URL parsing can turn it into another file.
+pub fn with_store<E>(path: str, readers: u64, body: () -> () fails E) needs { std.sys.Fs, std.sys.Clock } fails { E, sql.Error } {
+    provide { sql.sqlite.Open(path, readers: readers, busy_ms: 10_000) } {
+        body()?
     }
+}
 
-    pub async fn write_with_timeout<T, F>(&self, timeout: Duration, f: F) -> Error::Result<T>
-    where
-        F: for<'c> Fn(&'c mut sql::SqliteConnection) -> BoxFuture<'c, Error::Result<T>>,
-    {
-        let deadline = tasks::time::Instant::now() + timeout;
-        let mut last: Option<Error::Error> = None;
-        for attempt in 0..5u32 {
-            let mut conn = self.w.acquire().await?;
-            // BEGIN, the callback and COMMIT share one deadline; a busy BEGIN or COMMIT is retried like a busy callback
-            let attempt_result = tasks::time::timeout_at(deadline, async {
-                sql::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-                let v = f(&mut conn).await?;
-                sql::query("COMMIT").execute(&mut *conn).await?;
-                Error::Ok(v)
-            })
-            .await
-            .unwrap_or_else(|_| Err(Error::Error!("database write timed out")));
-            match attempt_result {
-                Ok(v) => return Ok(v),
-                Err(e) => {
-                    // Every failure after BEGIN (in the callback, at COMMIT, at the deadline) ends the transaction here
-                    let _ = sql::query("ROLLBACK").execute(&mut *conn).await;
-                    if !is_busy(&e) {
-                        return Err(e);
-                    }
-                    last = Some(e);
-                }
-            }
-            drop(conn);
-            let jitter = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| u64::from(d.subsec_nanos()) % 25)
-                .unwrap_or(0);
-            let wait = Duration::from_millis((25u64 << attempt) + jitter);
-            if tasks::time::Instant::now() + wait > deadline {
-                break;
-            }
-            tasks::time::sleep(wait).await;
+// Runs `f` in one `BEGIN IMMEDIATE` transaction and retries busy errors with backoff and jitter.
+pub fn write<T, E>(f: () -> T fails E) -> T needs { sql.Db, std.sys.Clock, std.tasks.Tasks } fails { E, sql.Error } {
+    write_with_timeout(10_000, f)?
+}
+
+pub fn write_with_timeout<T, E>(timeout_ms: u64, f: () -> T fails E) -> T
+needs { sql.Db, std.sys.Clock, std.tasks.Tasks }
+fails { E, sql.Error } {
+    let deadline = std.sys.Clock.now() + timeout_ms * 1_000_000
+    let last: Option<sql.Error> = .None
+    for attempt in 0..5u32 {
+        // BEGIN IMMEDIATE, the callback and COMMIT share one deadline; a busy BEGIN or COMMIT is retried like a busy callback.
+        // Every failure after BEGIN ends the transaction with a rollback.
+        // with_deadline is the project's own helper over std.tasks.with_timeout; past the deadline it fails
+        // sql.Error.Timeout ("database write timed out")
+        let attempt_result = try with_deadline(deadline) {
+            sql.tx_write(|mut tx: sql.Tx| -> T {
+                provide { sql.InTx(tx.id()) } { f()? }
+            })?
         }
-        Err(last.unwrap_or_else(|| Error::Error!("write retries exhausted")))
+        match attempt_result {
+            .Ok(v) => return v,
+            .Err(e) => {
+                // SQLITE_BUSY (5) and SQLITE_LOCKED (6), with their extended codes, arrive as sql.Error.Busy
+                if !(e is .Busy) { fail e }
+                last = .Some(e)
+            }
+        }
+        let jitter = (std.sys.Clock.wall().ns % 1_000_000_000).to_u64() % 25
+        let wait_ms = (25u64 << attempt) + jitter
+        if std.sys.Clock.now() + wait_ms * 1_000_000 > deadline { break }
+        sleep_ms(wait_ms)
     }
-}
-
-/// SQLITE_BUSY (5) and SQLITE_LOCKED (6), with their extended codes (the primary code is the low byte).
-/// Matched by code, not by message: SQLITE_LOCKED reads "database table is locked".
-fn is_busy(err: &Error::Error) -> bool {
-    match err.downcast_ref::<sql::Error>() {
-        Some(sql::Error::Database(db)) => db
-            .code()
-            .and_then(|c| c.parse::<i32>().ok())
-            .is_some_and(|c| matches!(c & 0xff, 5 | 6)),
-        _ => false
-    }
+    // "write retries exhausted" when no attempt recorded an error
+    fail last ?? sql.Error.Busy
 }
 ```
 
@@ -13964,60 +13663,61 @@ fn is_busy(err: &Error::Error) -> bool {
 
 ### Implementation
 
-```text
-// Always use tasks::time::timeout for query timeouts
-pub async fn get_user(pool: &sql::SqlitePool, id: i64) -> Error::Result<User> {
-    // Query timeout (wrap the query future)
-    let result = tasks::time::timeout(
-        std::time::Duration::from_secs(5),
-        sql::query_as::<_, User>("SELECT id, email, name FROM users WHERE id = $1")
-            .bind(id)
-            .fetch_one(pool),
-    )
-    .await;
+```blood
+@derive(Show)
+pub struct DbError {
+    pub message: str
+}
 
-    match result {
-        Err(_elapsed) => Err(Error::Error!("query timeout")),
-        Ok(Err(sql::Error::RowNotFound)) => Err(Error::Error!("NOT_FOUND: Resource not found")),
-        Ok(Err(e)) => Err(Error::Error!("SERVER_ERROR: Database error: {}", e)),
-        Ok(Ok(user)) => Ok(user)
+// Always use with_timeout for query timeouts
+// duration_ms and driver_message are the project's own helpers
+pub fn get_user(id: i64) -> User needs { sql.Db, std.tasks.Tasks } fails { DbError } {
+    // Query timeout (wrap the query)
+    try {
+        std.tasks.with_timeout(duration_ms(5000)) {
+            sql"SELECT id, email, name FROM users WHERE id = ${id}".query_one<User>()?
+        }
+    } catch {
+        std.tasks.Timeout { .. } => fail DbError { message: "query timeout" },
+        sql.Error.NotFound => fail DbError { message: "NOT_FOUND: Resource not found" },
+        e => fail DbError { message: "SERVER_ERROR: Database error: ${driver_message(e)}" },
     }
 }
 
 // For transactions
-pub async fn with_transaction<F, T>(pool: &sql::SqlitePool, f: F) -> Error::Result<T>
-where
-    F: for<'c> FnOnce(&'c mut sql::Transaction<'_, sql::Sqlite>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Error::Result<T>> + Send + 'c>>,
-{
+pub fn with_transaction<T, E>(f: (mut sql.Tx) -> T fails E) -> T
+needs { sql.Db, std.tasks.Tasks }
+fails { sql.Error, DbError, E } {
     // Transaction timeout
-    let result = tasks::time::timeout(std::time::Duration::from_secs(30), async {
-        let mut tx = pool.begin().await?;
-        match f(&mut tx).await {
-            Ok(val) => {
-                tx.commit().await?;
-                Ok(val)
-            }
-            Err(e) => {
-                let _ = tx.rollback().await;
-                Err(e)
-            }
+    try {
+        std.tasks.with_timeout(duration_ms(30000)) {
+            // commits when the block returns, rolls back when it fails
+            sql.tx(|mut tx: sql.Tx| -> T { f(mut tx)? })?
         }
-    })
-    .await;
-
-    result.map_err(|_| Error::Error!("transaction timeout"))?
+    } catch {
+        std.tasks.Timeout { .. } => fail DbError { message: "transaction timeout" },
+        _ => ?,
+    }
 }
 ```
 
 ### Handling Timeouts
 
-```text
-pub fn handle_query_error(err: sql::Error) -> Error::Error {
+```blood
+// driver_message is the project's own helper: the driver's message for a failure
+pub fn handle_query_error(err: sql.Error) -> DbError needs { sql.Db } {
     match err {
-        sql::Error::RowNotFound => Error::Error!("NOT_FOUND: Resource not found"),
-        sql::Error::PoolTimedOut => Error::Error!("TIMEOUT: Request timed out"),
-        e if e.to_string().contains("interrupted") => Error::Error!("CANCELED: Request was canceled"),
-        e => Error::Error!("SERVER_ERROR: Database error: {}", e)
+        .NotFound => DbError { message: "NOT_FOUND: Resource not found" },
+        // waiting for the database or a pooled connection ran out of time
+        .Timeout => DbError { message: "TIMEOUT: Request timed out" },
+        e => {
+            let text = driver_message(e)
+            if text.contains("interrupted") {
+                DbError { message: "CANCELED: Request was canceled" }
+            } else {
+                DbError { message: "SERVER_ERROR: Database error: ${text}" }
+            }
+        }
     }
 }
 ```
@@ -14028,101 +13728,88 @@ pub fn handle_query_error(err: sql::Error) -> Error::Error {
 
 ### Basic Transaction
 
-```text
-pub async fn transfer_funds(pool: &sql::SqlitePool, from: i64, to: i64, amount: f64) -> Error::Result<()> {
-    with_transaction(pool, |tx| Box::pin(async move {
+```blood
+pub fn transfer_funds(from: i64, to: i64, amount: f64) needs { sql.Db, std.tasks.Tasks } fails { sql.Error, DbError } {
+    let funded = with_transaction({ (mut tx: sql.Tx) -> bool =>
         // Debit source account
-        let result = sql::query(
-            "UPDATE accounts SET balance = balance - $1 WHERE id = $2 AND balance >= $1"
-        )
-        .bind(amount)
-        .bind(from)
-        .execute(&mut **tx)
-        .await?;
+        let rows = tx.exec(sql"UPDATE accounts SET balance = balance - ${amount} WHERE id = ${from} AND balance >= ${amount}")?
 
-        if result.rows_affected() == 0 {
-            return Err(Error::Error!("insufficient funds"));
+        // nothing was written when no row matched, so there is nothing to undo
+        if rows == 0 {
+            false
+        } else {
+            // Credit destination account
+            tx.exec(sql"UPDATE accounts SET balance = balance + ${amount} WHERE id = ${to}")?
+            true
         }
+    })?
 
-        // Credit destination account
-        sql::query("UPDATE accounts SET balance = balance + $1 WHERE id = $2")
-            .bind(amount)
-            .bind(to)
-            .execute(&mut **tx)
-            .await?;
-
-        Ok(())
-    })).await
+    if !funded { fail DbError { message: "insufficient funds" } }
 }
 ```
 
 ### Optimistic Locking
 
-```text
-#[derive(Debug, Clone, sql::FromRow)]
+```blood
+@derive(sql.Row)
 pub struct User {
     pub id: i64,
-    pub name: String,
+    pub name: str,
     // Optimistic lock version
-    pub version: i64
+    pub version: i64,
 }
 
-pub async fn update_user(pool: &sql::SqlitePool, user: &mut User) -> Error::Result<()> {
-    let result = sql::query(
-        "UPDATE users SET name = $1, version = version + 1 WHERE id = $2 AND version = $3"
-    )
-    .bind(&user.name)
-    .bind(user.id)
-    .bind(user.version)
-    .execute(pool)
-    .await?;
+@derive(Show)
+pub struct ConflictError {
+    pub message: str
+}
 
-    if result.rows_affected() == 0 {
-        return Err(Error::Error!("CONFLICT: Resource was modified by another request"));
+pub fn update_user(mut user: User) needs { sql.Db } fails { sql.Error, ConflictError } {
+    let rows = sql"UPDATE users SET name = ${user.name}, version = version + 1 WHERE id = ${user.id} AND version = ${user.version}".exec()?
+
+    if rows == 0 {
+        fail ConflictError { message: "CONFLICT: Resource was modified by another request" }
     }
 
-    user.version += 1;
-    Ok(())
+    user.version = user.version + 1
 }
 ```
 
 ### Serializable Isolation (When Needed)
 
-```text
-pub async fn reserve_ticket(pool: &sql::SqlitePool, event_id: i64, user_id: i64) -> Error::Result<()> {
-    let result = tasks::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut tx = pool.begin().await?;
+```blood
+@derive(Show)
+pub struct ReserveError {
+    pub message: str
+}
 
-        // Check availability
-        let available: i64 = sql::query_scalar("SELECT available FROM events WHERE id = $1")
-            .bind(event_id)
-            .fetch_one(&mut *tx)
-            .await?;
+// duration_ms is the project's own helper
+pub fn reserve_ticket(event_id: i64, user_id: i64) needs { sql.Db, std.tasks.Tasks } fails { sql.Error, ReserveError } {
+    let reserved = try {
+        std.tasks.with_timeout(duration_ms(10000)) {
+            sql.tx(|mut tx: sql.Tx| -> bool {
+                // Check availability
+                let available = tx.scalar<i64>(sql"SELECT available FROM events WHERE id = ${event_id}")?
 
-        if available <= 0 {
-            let _ = tx.rollback().await;
-            return Err(Error::Error!("CONFLICT: No tickets available"));
+                // nothing was written yet, so there is nothing to undo
+                if available <= 0 {
+                    false
+                } else {
+                    // Reserve
+                    tx.exec(sql"UPDATE events SET available = available - 1 WHERE id = ${event_id}")?
+
+                    // Create reservation
+                    tx.exec(sql"INSERT INTO reservations (event_id, user_id) VALUES (${event_id}, ${user_id})")?
+                    true
+                }
+            })?
         }
+    } catch {
+        std.tasks.Timeout { .. } => fail ReserveError { message: "reserve_ticket timeout" },
+        _ => ?,
+    }
 
-        // Reserve
-        sql::query("UPDATE events SET available = available - 1 WHERE id = $1")
-            .bind(event_id)
-            .execute(&mut *tx)
-            .await?;
-
-        // Create reservation
-        sql::query("INSERT INTO reservations (event_id, user_id) VALUES ($1, $2)")
-            .bind(event_id)
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
-
-        tx.commit().await?;
-        Ok(())
-    })
-    .await;
-
-    result.map_err(|_| Error::Error!("reserve_ticket timeout"))?
+    if !reserved { fail ReserveError { message: "CONFLICT: No tickets available" } }
 }
 ```
 
@@ -14131,42 +13818,25 @@ pub async fn reserve_ticket(pool: &sql::SqlitePool, event_id: i64, user_id: i64)
 `max_attempts` counts every attempt, the first one included.
 
 ```text
-pub async fn with_serializable_retry<F, T>(pool: &sql::SqlitePool, max_attempts: u32, f: F) -> Error::Result<T>
-where
-    F: Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Error::Result<T>> + Send>>,
-{
-    for attempt in 0..max_attempts {
-        let mut tx = pool.begin().await?;
+with_serializable_retry(pool, max_attempts, operation) -> value, or an error
 
-        match f().await {
-            Err(e) => {
-                let _ = tx.rollback().await;
-                // Check if serialization failure (retry)
-                if is_serialization_error(&e) && attempt < max_attempts - 1 {
-                    tasks::time::sleep(std::time::Duration::from_millis((attempt * 10) as u64)).await;
-                    continue;
-                }
-                return Err(e);
-            }
-            Ok(val) => {
-                if let Err(e) = tx.commit().await {
-                    if is_serialization_error(&Error::Error!("{}", e)) && attempt < max_attempts - 1 {
-                        continue;
-                    }
-                    return Err(e.into());
-                }
-                return Ok(val);
-            }
-        }
-    }
-    Err(Error::Error!("max retries exceeded"))
-}
+For attempt = 0, 1, ... max_attempts - 1:
+1. Begin a transaction. A begin error is returned at once.
+2. Run the operation.
+3. If the operation fails:
+   - roll back (ignore a rollback error);
+   - if it is a serialization failure and attempt < max_attempts - 1,
+     sleep attempt * 10 milliseconds and start the next attempt;
+   - otherwise return the operation's error.
+4. If the operation succeeds, commit:
+   - commit fails with a serialization failure and
+     attempt < max_attempts - 1: start the next attempt (no sleep);
+   - commit fails otherwise: return that error;
+   - commit succeeds: return the value.
+If the loop ends without a result: fail with "max retries exceeded".
 
-fn is_serialization_error(err: &Error::Error) -> bool {
-    // SQLite/libsql: SQLITE_BUSY or database is locked
-    let msg = err.to_string();
-    msg.contains("SQLITE_BUSY") || msg.contains("database is locked")
-}
+is_serialization_error(error): true when the error message contains any of
+- "SQLITE_BUSY" or "database is locked" (SQLite/libsql)
 ```
 
 For SQLite this retry lives in the `write` helper of "SQLite Concurrency Contract" (exponential backoff with jitter, not 10 ms times the attempt); the code above is the generic pattern for the other drivers.
@@ -14266,7 +13936,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 }
 ```
 
-**Production strips `_debug` everywhere — it is wrapped in a single middleware that drops the field by tag (`#[Blood data encoding APIs(skip_serializing_if = "Option::is_none")]` + `dev_only:"true"` per the Output Sanitization Pipeline above). Debug must NEVER be on in a public deployment, but the strip is the second layer.**
+**Production strips `_debug` everywhere — it is wrapped in a single middleware that drops the field by tag (`@std.Json(omit_empty)` + `dev_only:"true"` per the Output Sanitization Pipeline above). Debug must NEVER be on in a public deployment, but the strip is the second layer.**
 
 **Standing rule:** if a piece of information helps a researcher / monitor / debugger and doesn't belong in Tier 1, it goes in Tier 2 (always public) or Tier 3 (debug-only). When unsure between Tier 2 and Tier 3, default to Tier 3 — the operator can promote later. When unsure between Tier 1 and Tier 3, default to Tier 1 — debug mode is not a license to leak secrets.
 
@@ -14281,7 +13951,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | Enumeration (account existence, valid IDs, valid tokens) | Rate limit per IP + per identifier + global | Constant-time comparison for tokens / passwords | Identical response shape and timing for "not found" vs "no access" | n/a |
 | Timing oracles | n/a | `subtle::ConstantTimeEq` for all secret comparisons | Identical response time for success/fail: every covered response is padded to the 100 ms floor of "Response-time floor" | n/a |
 | Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | A token is never auto-revoked by failed attempts (anyone can submit a fabricated credential carrying another owner's prefix); failures only throttle, through the prefix and global budgets of `limit.auth_failures`, and an owner revokes a token deliberately |
-| Path traversal | Validate paths, reject `..` / null bytes | `Path::canonicalize()` + base-dir confinement | n/a | OS-level read perms restrict reachable files |
+| Path traversal | Validate paths, reject `..` / null bytes | Symlink resolution + `std.path.normalize()` + base-dir confinement | n/a | OS-level read perms restrict reachable files |
 | Token / credential leakage | n/a | Never `logging.info!("token={}", t)` — log token ID hash only | Sanitization layer strips known sensitive query params from URL fields in reports / logs / error contexts (see PART 11 → "Reporting API (Modern + Legacy)") | TLS in transit (PART 14) |
 | CSRF | Validate Origin + same-origin check | n/a | CSRF token on cookie-authenticated state-changing frontend requests only — never `/api/**` or compatibility layers (PART 15 → CSRF) | `SameSite=Strict` session cookies (browser-level enforcement) |
 
@@ -14291,7 +13961,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 
 | Rule | Requirement |
 |------|-------------|
-| **Constant-time comparison** | Use `subtle::ConstantTimeEq` for ALL token, password-hash, HMAC, signature, and credential comparisons. Never compare with `==`, `bytes::equal`, or case-insensitive string compare — they leak timing. Applies whether the inbound value is a token, an API key, a webhook signature, or a TOTP code. |
+| **Constant-time comparison** | Use `std.crypto.ct_eq` for ALL token, password-hash, HMAC, signature, and credential comparisons. Never compare with `==`, plain byte equality, or case-insensitive string compare — they leak timing. Applies whether the inbound value is a token, an API key, a webhook signature, or a TOTP code. |
 | **Identical auth error messages** | Every authentication failure MUST return the SAME message regardless of root cause. "Wrong password", "no such user", "account locked", "token expired", and "token revoked" all return the same generic message (e.g., `"Invalid credentials"`) and the same HTTP status. The underlying reason is logged server-side but NEVER surfaced to the client — surfacing it enables user enumeration. |
 | **Identical auth response timing** | Pad every covered response to the fixed 100 ms floor of "Response-time floor" so attackers cannot distinguish "user exists, wrong password" (slow bcrypt path) from "no such user" (fast early-return) by latency. |
 | **Opaque resource IDs** | Resource IDs exposed in URLs, JSON bodies, or logs MUST be opaque — UUID v4 (random) or UUID v7 (time-ordered for indexable workloads). NEVER expose sequential integer primary keys (`/users/1`, `/users/2`, ...) in any public-facing surface; they enable trivial enumeration and IDOR. Internal DB primary keys may remain `BIGSERIAL` for performance, but all external identifiers go through an opaque ID column, except in a table whose schema in this specification defines `id` itself as the UUID (`owners`, `api_tokens`): there `id` is the one public identifier and no integer key exists. |
@@ -14923,8 +14593,8 @@ The middleware substitutes `{request_nonce}` per response and adds the same nonc
 
 **Context Types:**
 
-```text
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+```blood
+@derive(Copy, Eq, Show)
 pub enum TargetType {
     // Unknown/invalid target
     Unknown,
@@ -14933,41 +14603,43 @@ pub enum TargetType {
     // Server pages - about, help, contact, privacy (/server/* HTML routes only)
     ServerPages,
     // Server API namespace; concrete route Auth metadata determines authorization (/api/{api_version}/server/*)
-    Server
+    Server,
 }
 ```
 
 **Context detection from URL:**
 
-```text
+```blood
 // extract_context_from_path determines context from URL path
-pub fn extract_context_from_path(path: &str) -> Result<Context, Error::Error> {
+// api_base_path and Context are the project's own
+pub fn extract_context_from_path(path: str) -> Context {
     // /api/{api_version} → Public (project root)
     // /api/{api_version}/server/* → Server info / operator-token-protected endpoints
     // /api/{api_version}/{resource}/* → Public routes (project-specific: jokes, weather, ip, etc.)
 
     // e.g., "/api/{api_version}/"
-    let api_base = format!("{}/", api_base_path());
-    let parts: Vec<&str> = path
-        .strip_prefix(&api_base)
-        .unwrap_or(path)
-        .split('/')
-        .collect();
+    let api_base = "${api_base_path()}/"
+    let rest = if path.starts_with(api_base) {
+        path[api_base.len()..path.len()].clone()
+    } else {
+        path.clone()
+    }
+    let parts = rest.split("/")
 
     if parts.is_empty() {
-        return Ok(Context { target_type: TargetType::Public });
+        return Context { target_type: .Public }
     }
 
     match parts[0] {
         // Root /api/{api_version}/
-        "" => Ok(Context { target_type: TargetType::Public }),
+        "" => Context { target_type: .Public },
         "server" => {
             // /api/{api_version}/server/* - server info and operator-token-protected endpoints
-            Ok(Context { target_type: TargetType::Server })
+            Context { target_type: .Server }
         }
         _ => {
             // Project-specific public routes (e.g., /api/{api_version}/jokes, /weather, /ip)
-            Ok(Context { target_type: TargetType::Public })
+            Context { target_type: .Public }
         }
     }
 }
@@ -16469,23 +16141,33 @@ Temporary blocks are automatically released when:
 
 **IP Block Data Model:**
 
-```text
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+```blood
+// serialized as the variant names "Temporary" and "Permanent"
+@derive(Copy, Eq, Show)
 pub enum BlockType {
     Temporary,
-    Permanent
+    Permanent,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sql::FromRow)]
+pub fn BlockType.as_str(t: BlockType) -> str {
+    match t {
+        .Temporary => "Temporary",
+        .Permanent => "Permanent",
+    }
+}
+
+@derive(std.Json, sql.Row)
 pub struct IpBlock {
-    pub ip: String,
-    pub cidr: Option<String>,
-    pub block_type: BlockType,
-    pub reason: String,
-    pub blocked_at: Blood timestamp type,
-    pub expires_at: Option<Blood timestamp type>,
+    pub ip: str,
+    pub cidr: Option<str>,
+    // the BlockType.as_str() text
+    pub block_type: str,
+    pub reason: str,
+    // timestamp text
+    pub blocked_at: str,
+    pub expires_at: Option<str>,
     pub offense_count: i32,
-    pub auto_blocked: bool
+    pub auto_blocked: bool,
 }
 ```
 
@@ -16557,16 +16239,17 @@ security:
 
 **Data Model:**
 
-```text
-#[derive(Debug, Clone, Serialize, Deserialize)]
+```blood
+@derive(std.Json)
 pub struct AllowlistEntry {
     /// IP or CIDR (e.g., "192.168.1.0/24", "2001:db8::1")
-    pub cidr: String,
+    pub cidr: str,
     /// Human-readable label (required for clarity)
-    pub description: String,
-    pub added_at: Blood timestamp type,
+    pub description: str,
+    /// timestamp text
+    pub added_at: str,
     /// "operator" or "config" if from YAML
-    pub added_by: String
+    pub added_by: str,
 }
 ```
 
@@ -16574,25 +16257,30 @@ pub struct AllowlistEntry {
 
 **Middleware:**
 
-```text
-// AllowlistMiddleware sets a context extension if client IP is allowlisted.
+```blood
+pub struct RequestMarks {
+    pub allowlisted: bool
+}
+
+// allowlist_middleware marks the request if the client IP is allowlisted.
 // Downstream middleware (blocklist, rate limit, geoip, auto-block) checks
-// this extension and skips enforcement. Auth middleware IGNORES this extension.
-pub async fn allowlist_middleware<B>(
-    State(allowlist): State<Arc<AllowlistLookup>>,
-    mut req: Request<B>,
-    next: Next<B>,
-) -> Response {
-    let ip = extract_client_ip(&req);
-    if allowlist.contains(&ip) {
-        req.extensions_mut().insert(AllowlistedMarker);
-    }
-    next.run(req).await
+// this mark and skips enforcement. Auth middleware IGNORES this mark.
+// AllowlistLookup and extract_client_ip are the project's own.
+// not supported yet (researched 2026-12): per-request extensions on http.Request; added as Blood supports it.
+// Until then the mark is handed to the next step as an argument.
+pub fn allowlist_middleware(
+    allowlist: AllowlistLookup,
+    req: http.Request,
+    next: (http.Request, RequestMarks) -> http.Response,
+) -> http.Response {
+    let ip = extract_client_ip(req)
+    let marks = RequestMarks { allowlisted: allowlist.contains(ip) }
+    next(req, marks)
 }
 
 // Used by downstream middleware:
-pub fn is_allowlisted<B>(req: &Request<B>) -> bool {
-    req.extensions().get::<AllowlistedMarker>().is_some()
+pub fn is_allowlisted(marks: RequestMarks) -> bool {
+    marks.allowlisted
 }
 ```
 
@@ -16623,20 +16311,22 @@ pub fn is_allowlisted<B>(req: &Request<B>) -> bool {
 
 ```text
 // validate_config is the last check of the MERGED values (after every layer has fallen through): a value still invalid, such as a port or a cross-field rule, takes its built-in default
-fn validate_config(cfg: &mut Config) {
+fn validate_config(mut cfg: Config) needs { std.sys.Random } {
     // server.port is a string holding one port ("8090") or two ("{http},{https}", "80,443"); a YAML integer is read as its
     // decimal string. Every number must be 1-65535 and there are at most two, except that the HTTP half may be a falsey word (`0`, `none`) for HTTPS only (PART 5 "Dual Port Support")
-    if parse_port_spec(&cfg.server.port).is_err() {
+    let spec = try parse_port_spec(cfg.server.port)
+    if spec.is_err() {
         // 64000-64999 range
-        let random_port = get_random_available_port();
-        log::warn!("invalid port {}, using random port {}", cfg.server.port, random_port);
-        cfg.server.port = random_port.to_string();
+        let random_port = get_random_available_port()
+        // log_warn is the project's own warn-level helper over std.Log
+        log_warn("invalid port ${cfg.server.port}, using random port ${random_port}")
+        cfg.server.port = "${random_port}"
     }
 
     // Example: timeout must be positive
     if cfg.server.timeout <= 0 {
-        log::warn!("invalid timeout {}, using default 30s", cfg.server.timeout);
-        cfg.server.timeout = 30;
+        log_warn("invalid timeout ${cfg.server.timeout}, using default 30s")
+        cfg.server.timeout = 30
     }
 }
 ```
@@ -17015,10 +16705,12 @@ The signature applies to **all** transports — even built-in adapters (Telegram
 **Receiver verification (recommended pattern, for `generic` webhooks):**
 
 ```text
-let got = headers.get("X-Webhook-Signature").and_then(|v| v.to_str().ok()).unwrap_or("");
-let want = format!("sha256={}", hex::encode(hmac_sha256(secret, &body_bytes)));
-if !constant_time_eq(got.as_bytes(), want.as_bytes()) {
-    return Err(AppError::Forbidden("bad signature".into()));
+let got = req.header("X-Webhook-Signature") ?? ""
+// hex_lower is the project's own helper
+let want = "sha256=${hex_lower(std.crypto.hmac_sha256(secret, req.body_bytes()))}"
+// constant-time comparison
+if !std.crypto.ct_eq(std.bytes.of_str(got), std.bytes.of_str(want)) {
+    fail AppError.Forbidden("bad signature")
 }
 ```
 
@@ -17224,123 +16916,133 @@ analytics:
 - The page includes only external tags: the provider's `<script async src="...">` line and `<script async src="/server/tracking.js"></script>`, and only when tracking is configured AND consent is given.
 - The CSP builder adds only the configured provider's host to `script-src` and `connect-src` (for example `https://www.googletagmanager.com`, `https://www.google-analytics.com`, or the Matomo, Piwik or OWA host). No `'unsafe-inline'`, nonce or hash is ever added for tracking.
 
-```text
-/// What one provider contributes: external tags for the page and an optional
-/// JavaScript body that is served from /server/tracking.js - a body is NEVER
-/// written inline into HTML (see "Tracking and CSP").
+```blood
+// What one provider contributes: external tags for the page and an optional
+// JavaScript body that is served from /server/tracking.js - a body is NEVER
+// written inline into HTML (see "Tracking and CSP").
 pub struct Tracker {
-    pub tags: String,
-    pub body: String
+    pub tags: str
+    pub body: str
 }
 
-/// Quotes a config value as a JavaScript string literal; config text is never
-/// concatenated raw into JavaScript.
-fn js_string(v: &str) -> String {
-    serde_json::to_string(v).unwrap_or_else(|_| "\"\"".to_string())
+// Quotes a config value as a JavaScript string literal; config text is never
+// concatenated raw into JavaScript.
+fn js_string(v: str) -> str {
+    std.json.encode(v)
 }
 
-/// Escapes a config value for use inside an HTML attribute.
-fn html_attr(v: &str) -> String {
-    v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+// Escapes a config value for use inside an HTML attribute.
+fn html_attr(v: str) -> str {
+    v.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 }
 
-/// Maps the root `tracking` section (`analytics.provider`, `analytics.id`, `analytics.url`) to its tags and script body.
-pub fn tracker_for(cfg: &TrackingConfig) -> Option<Tracker> {
-    let id = html_attr(&cfg.id);
-    let base = cfg.url.trim_end_matches('/').to_string();
-    let tags_only = |tags: String| Some(Tracker { tags, body: String::new() });
-    match cfg.tracking_type.as_str() {
-        "" | "none" => None,
-        "google" if cfg.id.starts_with("G-") => Some(Tracker {
+fn trim_trailing_slashes(v: str) -> str {
+    let out = v.clone()
+    while out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+fn tags_only(move tags: str) -> Option<Tracker> {
+    .Some(Tracker { tags, body: "" })
+}
+
+// Maps the root `tracking` section (`analytics.provider`, `analytics.id`, `analytics.url`) to its tags and script body.
+// url_encode and log_warn are the project's own helpers
+pub fn tracker_for(cfg: TrackingConfig) -> Option<Tracker> {
+    let id = html_attr(cfg.id)
+    let base = trim_trailing_slashes(cfg.url)
+    match cfg.tracking_type {
+        "" | "none" => .None,
+        "google" if cfg.id.starts_with("G-") => .Some(Tracker {
             // GA4
-            tags: format!(r#"<script async src="https://www.googletagmanager.com/gtag/js?id={}"></script>"#, urlencoding::encode(&cfg.id)),
-            body: "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',".to_string()
-                + &js_string(&cfg.id) + ");"
+            tags: "<script async src=\"https://www.googletagmanager.com/gtag/js?id=${url_encode(cfg.id)}\"></script>",
+            body: "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',${js_string(cfg.id)});",
         }),
-        "google" => Some(Tracker {
+        "google" => .Some(Tracker {
             // Universal Analytics (legacy)
-            tags: r#"<script async src="https://www.google-analytics.com/analytics.js"></script>"#.to_string(),
-            body: "window.ga=window.ga||function(){(ga.q=ga.q||[]).push(arguments)};ga.l=+new Date;ga('create',".to_string()
-                + &js_string(&cfg.id) + ",'auto');ga('send','pageview');"
+            tags: r#"<script async src="https://www.google-analytics.com/analytics.js"></script>"#,
+            body: "window.ga=window.ga||function(){(ga.q=ga.q||[]).push(arguments)};ga.l=+new Date;ga('create',${js_string(cfg.id)},'auto');ga('send','pageview');",
         }),
-        "matomo" | "piwik" => Some(Tracker {
-            tags: String::new(),
-            body: "var _paq=window._paq=window._paq||[];_paq.push(['trackPageView']);_paq.push(['enableLinkTracking']);_paq.push(['setTrackerUrl',".to_string()
-                + &js_string(&format!("{base}/matomo.php")) + "]);_paq.push(['setSiteId'," + &js_string(&cfg.id)
-                + "]);var g=document.createElement('script');g.async=true;g.src=" + &js_string(&format!("{base}/matomo.js"))
-                + ";document.head.appendChild(g);"
+        "matomo" | "piwik" => .Some(Tracker {
+            tags: "",
+            body: "var _paq=window._paq=window._paq||[];_paq.push(['trackPageView']);_paq.push(['enableLinkTracking']);_paq.push(['setTrackerUrl',${js_string("${base}/matomo.php")}]);_paq.push(['setSiteId',${js_string(cfg.id)}]);var g=document.createElement('script');g.async=true;g.src=${js_string("${base}/matomo.js")};document.head.appendChild(g);",
         }),
-        "owa" => Some(Tracker {
-            tags: String::new(),
-            body: "var owa_baseUrl=".to_string() + &js_string(&format!("{base}/"))
-                + ";var owa_cmds=window.owa_cmds=window.owa_cmds||[];owa_cmds.push(['setSiteId'," + &js_string(&cfg.id)
-                + "]);owa_cmds.push(['trackPageView']);owa_cmds.push(['trackClicks']);var o=document.createElement('script');o.async=true;"
-                + "o.src=owa_baseUrl+'modules/base/js/owa.tracker-combined-min.js';document.head.appendChild(o);"
+        "owa" => .Some(Tracker {
+            tags: "",
+            body: "var owa_baseUrl=${js_string("${base}/")};var owa_cmds=window.owa_cmds=window.owa_cmds||[];owa_cmds.push(['setSiteId',${js_string(cfg.id)}]);owa_cmds.push(['trackPageView']);owa_cmds.push(['trackClicks']);var o=document.createElement('script');o.async=true;o.src=owa_baseUrl+'modules/base/js/owa.tracker-combined-min.js';document.head.appendChild(o);",
         }),
         "fathom" => {
             // Self-hosted Fathom Lite when a URL is set
-            let src = if cfg.url.is_empty() { "https://cdn.usefathom.com/script.js".to_string() } else { format!("{base}/tracker.js") };
-            tags_only(format!(r#"<script src="{}" data-site="{id}" defer></script>"#, html_attr(&src)))
+            let src = if cfg.url.is_empty() { "https://cdn.usefathom.com/script.js" } else { "${base}/tracker.js" }
+            tags_only("<script src=\"${html_attr(src)}\" data-site=\"${id}\" defer></script>")
         }
         "plausible" => {
-            let src = if cfg.url.is_empty() { "https://plausible.io/js/script.js".to_string() } else { format!("{base}/js/script.js") };
-            tags_only(format!(r#"<script defer data-domain="{id}" src="{}"></script>"#, html_attr(&src)))
+            let src = if cfg.url.is_empty() { "https://plausible.io/js/script.js" } else { "${base}/js/script.js" }
+            tags_only("<script defer data-domain=\"${id}\" src=\"${html_attr(src)}\"></script>")
         }
-        "umami" => tags_only(format!(r#"<script defer src="{}/script.js" data-website-id="{id}"></script>"#, html_attr(&base))),
+        "umami" => tags_only("<script defer src=\"${html_attr(base)}/script.js\" data-website-id=\"${id}\"></script>"),
         // Needs scripts.simpleanalyticscdn.com in script-src and queue.simpleanalyticscdn.com in img-src
         // (the <noscript> pixel is tracking_noscript(), rendered in <body>)
-        "simple" => tags_only(
-            r#"<script async defer src="https://scripts.simpleanalyticscdn.com/latest.js"></script>"#.to_string(),
-        ),
-        "cloudflare" => tags_only(format!(
-            r#"<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{{"token": "{id}"}}'></script>"#
-        )),
-        other => {
-            log::warn!("unknown tracking type: {}", other);
-            None
+        "simple" => tags_only(r#"<script async defer src="https://scripts.simpleanalyticscdn.com/latest.js"></script>"#),
+        "cloudflare" => tags_only("<script defer src=\"https://static.cloudflareinsights.com/beacon.min.js\" data-cf-beacon='{\"token\": \"${id}\"}'></script>"),
+        _ => {
+            log_warn("unknown tracking type: ${cfg.tracking_type}")
+            .None
         }
     }
 }
 
-/// Returns the page markup: external tags only, plus the same-origin
-/// /server/tracking.js tag when the provider has a script body. The caller
-/// renders it only when tracking is configured AND consent is given.
-pub fn tracking_script(cfg: &TrackingConfig) -> String {
+// Returns the page markup: external tags only, plus the same-origin
+// /server/tracking.js tag when the provider has a script body. The caller
+// renders it only when tracking is configured AND consent is given.
+pub fn tracking_script(cfg: TrackingConfig) -> str {
     match tracker_for(cfg) {
-        None => String::new(),
-        Some(t) if t.body.is_empty() => t.tags,
-        Some(t) => t.tags + r#"<script async src="/server/tracking.js"></script>"#
+        .None => "",
+        .Some(t) if t.body.is_empty() => t.tags.clone(),
+        .Some(t) => "${t.tags}<script async src=\"/server/tracking.js\"></script>",
     }
 }
 
-/// What GET /server/tracking.js serves (Content-Type application/javascript,
-/// Cache-Control: no-cache). The handler answers 404 when this is empty,
-/// tracking is disabled, consent is missing, or the request came through the
-pub fn tracking_script_body(cfg: &TrackingConfig) -> String {
-    tracker_for(cfg).map(|t| t.body).unwrap_or_default()
+// What GET /server/tracking.js serves (Content-Type application/javascript,
+// Cache-Control: no-cache). The handler answers 404 when this is empty,
+// tracking is disabled, consent is missing, or the request came through the
+pub fn tracking_script_body(cfg: TrackingConfig) -> str {
+    match tracker_for(cfg) {
+        .Some(t) => t.body.clone(),
+        .None => "",
+    }
 }
 
-/// Returns the <noscript> pixel for providers that have one (only "simple"). It is
-/// NOT valid <head> content: render it in <body> at the position of "Body and Page-Chrome
-/// Conformance" rule 1 (after the toast region and the dialogs, before the one closing
-/// <script>), under the same consent / non-overlay conditions as tracking_script().
-pub fn tracking_noscript(cfg: &TrackingConfig) -> String {
+// Returns the <noscript> pixel for providers that have one (only "simple"). It is
+// NOT valid <head> content: render it in <body> at the position of "Body and Page-Chrome
+// Conformance" rule 1 (after the toast region and the dialogs, before the one closing
+// <script>), under the same consent / non-overlay conditions as tracking_script().
+pub fn tracking_noscript(cfg: TrackingConfig) -> str {
     if cfg.tracking_type == "simple" {
-        r#"<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade" /></noscript>"#.to_string()
+        r#"<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade" /></noscript>"#
     } else {
-        String::new()
+        ""
     }
 }
 ```
 
 ### Template Usage
 
-```html
-<!-- In base template <head> section -->
-{{ trackingScript }}
+```blood
+// page.tracking_script and page.tracking_noscript are html.Html values the handler
+// builds with html.Html.raw_trusted from the project's own tracking functions
 
-<!-- In <body>, after the toast region and the dialogs and before the closing scripts (the simple provider's <noscript> pixel is invalid in <head>; it is not focusable, so the two skip links stay first; "Body and Page-Chrome Conformance" rule 1) -->
-{{ tracking_noscript|safe }}
+// In base template <head> section
+let head_tracking = html"""
+    ${page.tracking_script}
+    """
+
+// In <body>, after the toast region and the dialogs and before the closing scripts (the simple provider's <noscript> pixel is invalid in <head>; it is not focusable, so the two skip links stay first; "Body and Page-Chrome Conformance" rule 1)
+let body_tracking = html"""
+    ${page.tracking_noscript}
+    """
 ```
 
 ### Analytics Tracking Configuration (config file)
@@ -17373,78 +17075,98 @@ Type selected: matomo, piwik, owa, umami
 | `simple` | N/A (auto-detected) | N/A |
 | `cloudflare` | Non-empty string | N/A |
 
-```text
+```blood
+@derive(Show)
+pub enum TrackingValidationError {
+    InvalidGoogleId,
+    MatomoIdNotInteger,
+    MatomoMissingUrl,
+    OwaMissingSiteId,
+    OwaMissingUrl,
+    FathomMissingSiteId,
+    FathomInvalidUrl(str),
+    PlausibleMissingDomain,
+    PlausibleInvalidUrl(str),
+    UmamiInvalidUuid,
+    UmamiMissingUrl,
+    CloudflareMissingToken,
+    UnknownType(str),
+    InvalidUrl(str),
+}
+
+pub fn TrackingValidationError.message(e: TrackingValidationError) -> str {
+    match e {
+        .InvalidGoogleId => "invalid Google Analytics ID format",
+        .MatomoIdNotInteger => "matomo/piwik ID must be an integer",
+        .MatomoMissingUrl => "matomo/piwik requires URL",
+        .OwaMissingSiteId => "OWA requires site ID",
+        .OwaMissingUrl => "OWA requires URL",
+        .FathomMissingSiteId => "fathom requires site ID",
+        .FathomInvalidUrl(why) => "invalid fathom URL: ${why}",
+        .PlausibleMissingDomain => "plausible requires domain",
+        .PlausibleInvalidUrl(why) => "invalid plausible URL: ${why}",
+        .UmamiInvalidUuid => "umami ID must be a valid UUID",
+        .UmamiMissingUrl => "umami requires URL",
+        .CloudflareMissingToken => "cloudflare requires beacon token",
+        .UnknownType(name) => "unknown tracking type: ${name}",
+        .InvalidUrl(why) => "invalid tracking URL: ${why}",
+    }
+}
+
 // validate_tracking validates tracking configuration
-pub fn validate_tracking(cfg: &TrackingConfig) -> Error::Result<()> {
+// url_parse_error (why a string is not an absolute URL, .None when it is one)
+// and is_valid_uuid are the project's own helpers.
+// regex.Refused cannot happen for this constant pattern.
+pub fn validate_tracking(cfg: TrackingConfig) fails { TrackingValidationError, regex.Refused } {
     if cfg.tracking_type.is_empty() || cfg.tracking_type == "none" {
         // Disabled is valid
-        return Ok(());
+        return
     }
 
-    match cfg.tracking_type.as_str() {
+    match cfg.tracking_type {
         "google" => {
-            let re = regex::Regex::new(r"^(UA-\d+-\d+|G-[A-Z0-9]+)$").expect("invariant: valid regex pattern");
-            if !re.is_match(&cfg.id) {
-                return Err(Error::Error!("invalid Google Analytics ID format"));
-            }
+            let re = regex.Matcher.compile(r#"^(UA-\d+-\d+|G-[A-Z0-9]+)$"#, regex.CompileOptions {})?
+            if !re.matches(cfg.id) { fail .InvalidGoogleId }
         }
         "matomo" | "piwik" => {
-            cfg.id.parse::<i64>().map_err(|_| Error::Error!("matomo/piwik ID must be an integer"))?;
-            if cfg.url.is_empty() {
-                return Err(Error::Error!("matomo/piwik requires URL"));
-            }
+            try { let _ = std.num.parse_i64(cfg.id)? } catch { _ => fail .MatomoIdNotInteger }
+            if cfg.url.is_empty() { fail .MatomoMissingUrl }
         }
         "owa" => {
-            if cfg.id.is_empty() {
-                return Err(Error::Error!("OWA requires site ID"));
-            }
-            if cfg.url.is_empty() {
-                return Err(Error::Error!("OWA requires URL"));
-            }
+            if cfg.id.is_empty() { fail .OwaMissingSiteId }
+            if cfg.url.is_empty() { fail .OwaMissingUrl }
         }
         "fathom" => {
-            if cfg.id.is_empty() {
-                return Err(Error::Error!("fathom requires site ID"));
-            }
+            if cfg.id.is_empty() { fail .FathomMissingSiteId }
             // URL is optional (for self-hosted Fathom Lite)
             if !cfg.url.is_empty() {
-                cfg.url.parse::<url::Url>().map_err(|e| Error::Error!("invalid fathom URL: {}", e))?;
+                if url_parse_error(cfg.url) is .Some(why) { fail .FathomInvalidUrl(why.clone()) }
             }
         }
         "plausible" => {
-            if cfg.id.is_empty() {
-                return Err(Error::Error!("plausible requires domain"));
-            }
+            if cfg.id.is_empty() { fail .PlausibleMissingDomain }
             // URL is optional (for self-hosted Plausible)
             if !cfg.url.is_empty() {
-                cfg.url.parse::<url::Url>().map_err(|e| Error::Error!("invalid plausible URL: {}", e))?;
+                if url_parse_error(cfg.url) is .Some(why) { fail .PlausibleInvalidUrl(why.clone()) }
             }
         }
         "umami" => {
-            uuid::Uuid::parse_str(&cfg.id).map_err(|_| Error::Error!("umami ID must be a valid UUID"))?;
-            if cfg.url.is_empty() {
-                return Err(Error::Error!("umami requires URL"));
-            }
+            if !is_valid_uuid(cfg.id) { fail .UmamiInvalidUuid }
+            if cfg.url.is_empty() { fail .UmamiMissingUrl }
         }
         "simple" => {
             // No validation needed
         }
         "cloudflare" => {
-            if cfg.id.is_empty() {
-                return Err(Error::Error!("cloudflare requires beacon token"));
-            }
+            if cfg.id.is_empty() { fail .CloudflareMissingToken }
         }
-        _ => {
-            return Err(Error::Error!("unknown tracking type: {}", cfg.tracking_type));
-        }
+        _ => fail .UnknownType(cfg.tracking_type.clone()),
     }
 
     // Validate URL if provided
     if !cfg.url.is_empty() {
-        cfg.url.parse::<url::Url>().map_err(|e| Error::Error!("invalid tracking URL: {}", e))?;
+        if url_parse_error(cfg.url) is .Some(why) { fail .InvalidUrl(why.clone()) }
     }
-
-    Ok(())
 }
 ```
 
@@ -17626,150 +17348,148 @@ privacy:
 
 ### Implementation
 
-```text
+```blood
 // PrivacyConfig with dynamic content selection
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct PrivacyConfig {
     pub data: DataPolicy,
     pub retention: RetentionPolicy,
     pub consent: ConsentConfig,
     pub cookies: CookieCategories,
-    pub third_party: ThirdPartyConfig
+    pub third_party: ThirdPartyConfig,
 }
 
 // DataPolicy controls data handling and CCPA compliance
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct DataPolicy {
     // Default: false (MIT users can enable)
     pub sold: bool,
     // Always true
     pub stored_on_server: bool,
-    pub sharing: Vec<SharingCondition>
+    pub sharing: Vec<SharingCondition>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct SharingCondition {
     // analytics, email, user_initiated
-    pub condition: String,
+    pub condition: str,
     // Description of when sharing occurs
-    pub when: String,
+    pub when: str,
     // What data is shared
-    pub data: String
+    pub data: str,
 }
 
 // ConsentConfig is the privacy.consent tree of the configuration file (flat keys, as in the schema)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct ConsentConfig {
     pub show_until_acknowledged: bool,
     // Used when data.sold = false
-    pub message: String,
+    pub message: str,
     // Used when data.sold = true
-    pub message_sold: String,
-    pub policy_text: String,
-    pub policy_url: String,
+    pub message_sold: str,
+    pub policy_text: str,
+    pub policy_url: str,
     // Recorded in every compliance.consent_updated event; default "1"
-    pub policy_version: String,
-    pub buttons_decline: String,
-    pub buttons_accept: String,
+    pub policy_version: str,
+    pub buttons_decline: str,
+    pub buttons_accept: str,
     pub show_preferences: bool,
-    pub preferences_text: String
+    pub preferences_text: str,
 }
 
 // ConsentBannerConfig is what the banner template renders
-#[derive(Debug, Clone)]
 pub struct ConsentBannerConfig {
-    pub message: String,
-    pub policy_text: String,
-    pub policy_url: String,
-    pub decline_text: String,
-    pub accept_text: String,
+    pub message: str,
+    pub policy_text: str,
+    pub policy_url: str,
+    pub decline_text: str,
+    pub accept_text: str,
     pub show_preferences: bool,
-    pub preferences_text: String
+    pub preferences_text: str,
 }
 
 // CookieCategories says which optional categories are offered. The category descriptions are translated
 // strings of the locale catalog (privacy.cookies.*), never configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct CookieCategories {
     pub preferences_enabled: bool,
-    pub analytics_enabled: bool
+    pub analytics_enabled: bool,
 }
 
 // PrivacyContent is the built-in privacy text with sold/not-sold variants.
 // It is project data ("Built-in privacy text"), never read from server.yml.
 pub struct PrivacyContent {
-    pub data_collection: &'static str,
+    pub data_collection: str,
     // Used when data.sold = false
-    pub data_usage: &'static str,
+    pub data_usage: str,
     // Used when data.sold = true
-    pub data_usage_if_sold: &'static str,
-    pub data_security: &'static str
+    pub data_usage_if_sold: str,
+    pub data_security: str,
 }
 
-// BUILTIN_PRIVACY holds the four texts of "Built-in privacy text"
-pub static BUILTIN_PRIVACY: PrivacyContent = PrivacyContent {
-    data_collection: TEXT_DATA_COLLECTION,
-    data_usage: TEXT_DATA_USAGE,
-    data_usage_if_sold: TEXT_DATA_USAGE_IF_SOLD,
-    data_security: TEXT_DATA_SECURITY
-};
-
-impl PrivacyConfig {
-    // get_consent_message returns appropriate message based on sold setting
-    pub fn get_consent_message(&self) -> &str {
-        if self.data.sold {
-            &self.consent.message_sold
-        } else {
-            &self.consent.message
-        }
+// builtin_privacy holds the four texts of "Built-in privacy text"
+pub fn builtin_privacy() -> PrivacyContent {
+    PrivacyContent {
+        data_collection: TEXT_DATA_COLLECTION,
+        data_usage: TEXT_DATA_USAGE,
+        data_usage_if_sold: TEXT_DATA_USAGE_IF_SOLD,
+        data_security: TEXT_DATA_SECURITY,
     }
+}
 
-    // get_analytics_description returns the translated analytics description with the sold or not-sold suffix
-    pub fn get_analytics_description(&self, lang: &str) -> String {
-        let suffix = if self.data.sold {
-            "privacy.cookies.analytics_suffix_sold"
-        } else {
-            "privacy.cookies.analytics_suffix_not_sold"
-        };
-        format!("{} {}", i18n::t(lang, "privacy.cookies.analytics"), i18n::t(lang, suffix))
-    }
+// get_consent_message returns appropriate message based on sold setting
+pub fn PrivacyConfig.get_consent_message(c: PrivacyConfig) -> str {
+    if c.data.sold { c.consent.message_sold.clone() } else { c.consent.message.clone() }
+}
 
-    // get_data_usage_content returns appropriate content
-    pub fn get_data_usage_content(&self) -> &str {
-        if self.data.sold {
-            BUILTIN_PRIVACY.data_usage_if_sold
-        } else {
-            BUILTIN_PRIVACY.data_usage
-        }
+// get_analytics_description returns the translated analytics description with the sold or not-sold suffix
+// i18n_t is the project's own translation helper
+pub fn PrivacyConfig.get_analytics_description(c: PrivacyConfig, lang: str) -> str {
+    let suffix = if c.data.sold {
+        "privacy.cookies.analytics_suffix_sold"
+    } else {
+        "privacy.cookies.analytics_suffix_not_sold"
     }
+    "${i18n_t(lang, "privacy.cookies.analytics")} ${i18n_t(lang, suffix)}"
+}
 
-    // is_ccpa_applicable returns true if CCPA "Do Not Sell" is required
-    pub fn is_ccpa_applicable(&self) -> bool {
-        self.data.sold
-    }
+// get_data_usage_content returns appropriate content
+pub fn PrivacyConfig.get_data_usage_content(c: PrivacyConfig) -> str {
+    let content = builtin_privacy()
+    if c.data.sold { content.data_usage_if_sold.clone() } else { content.data_usage.clone() }
+}
+
+// is_ccpa_applicable returns true if CCPA "Do Not Sell" is required
+pub fn PrivacyConfig.is_ccpa_applicable(c: PrivacyConfig) -> bool {
+    c.data.sold
 }
 
 // Template function for privacy page
-pub fn privacy_data(cookies: &CookieJar, cfg: &AppConfig, lang: &str) -> PrivacyTemplateData {
-    let privacy = &cfg.server.privacy;
-    let tracking = &cfg.tracking;
+// is_truthy and operator_html are the project's own helpers
+pub fn privacy_data(req: http.Request, cfg: AppConfig, lang: str) -> PrivacyTemplateData {
+    let privacy = cfg.server.privacy.clone()
+    let tracking = cfg.tracking.clone()
 
     // Check CCPA opt-out cookie
-    let ccpa_opted_out = cookies.get("ccpa_opt_out")
-        .map(|c| config::is_truthy(c.value()))
-        .unwrap_or(false);
+    let ccpa_opted_out = match req.header("cookie") {
+        .Some(cookies) => match http.Cookie.get(cookies, "ccpa_opt_out") {
+            .Some(value) => is_truthy(value),
+            .None => false,
+        },
+        .None => false,
+    }
 
     PrivacyTemplateData {
         // Full config for template access (.privacy.*)
-        privacy: privacy.clone(),
+        privacy,
         // For analytics type name
-        tracking: tracking.clone(),
+        tracking,
         // From cookie check
         ccpa_opted_out,
         // Built-in text (content.*), never from server.yml
-        content: &BUILTIN_PRIVACY,
+        content: builtin_privacy(),
         // Sanitized branding.content.privacy for this language, or ""
-        extension: operator_html(lang, "privacy")
+        extension: operator_html(lang, "privacy"),
     }
 }
 
@@ -17783,9 +17503,9 @@ pub struct PrivacyTemplateData {
     // From ccpa_opt_out cookie
     pub ccpa_opted_out: bool,
     // Built-in privacy text: content.data_collection, content.data_security
-    pub content: &'static PrivacyContent,
+    pub content: PrivacyContent,
     // Sanitized operator extension (branding.content.privacy), "" when there is none
-    pub extension: String
+    pub extension: str,
 }
 ```
 
@@ -17809,9 +17529,9 @@ pub struct PrivacyTemplateData {
 
 ### Consent Storage
 
-```text
+```blood
 // ConsentState stores user's cookie preferences
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct ConsentState {
     // Always true
     pub essential: bool,
@@ -17820,10 +17540,10 @@ pub struct ConsentState {
     // User choice
     pub analytics: bool,
     // When consent given
-    pub timestamp: i64
+    pub timestamp: i64,
 }
 
-// Stored in the `cookie_consent` cookie as percent-encoded compact JSON (urlencoding::encode / decode; JS encodeURIComponent / decodeURIComponent).
+// Stored in the `cookie_consent` cookie as percent-encoded compact JSON (percent encode / decode; JS encodeURIComponent / decodeURIComponent).
 // A value that does not decode or parse is treated as no valid consent cookie. The banner is shown only when show_until_acknowledged is true; categories remain off. Decoded value:
 // cookie_consent = {"essential":true,"preferences":true,"analytics":false,"timestamp":1704067200}
 ```
@@ -17857,10 +17577,10 @@ Privacy consent, data retention, and third-party service settings are configured
 
 ### Implementation
 
-```text
+```blood
 // get_consent_config returns privacy consent configuration
-pub fn get_consent_config(cfg: &AppConfig) -> ConsentBannerConfig {
-    let consent = &cfg.server.privacy.consent;
+pub fn get_consent_config(cfg: AppConfig) -> ConsentBannerConfig {
+    let consent = cfg.server.privacy.consent.clone()
     ConsentBannerConfig {
         message: consent.message.clone(),
         policy_text: consent.policy_text.clone(),
@@ -17868,50 +17588,52 @@ pub fn get_consent_config(cfg: &AppConfig) -> ConsentBannerConfig {
         decline_text: consent.buttons_decline.clone(),
         accept_text: consent.buttons_accept.clone(),
         show_preferences: consent.show_preferences,
-        preferences_text: consent.preferences_text.clone()
+        preferences_text: consent.preferences_text.clone(),
     }
 }
 
 // Template function for consent banner
-pub fn consent_banner(cfg: &AppConfig) -> String {
-    let consent_cfg = get_consent_config(cfg);
+// render_consent_banner is the project's own template function
+pub fn consent_banner(cfg: AppConfig) -> str {
+    let consent_cfg = get_consent_config(cfg)
     // Render banner HTML with config values
     // Values are HTML-escaped automatically by template engine
-    render_consent_banner(&consent_cfg)
+    render_consent_banner(consent_cfg)
 }
 ```
 
 ### Consent Check Middleware
 
-```text
+```blood
 // consent_middleware checks cookie consent before setting non-essential cookies
-pub async fn consent_middleware(
-    cookies: CookieJar,
-    mut req: Request,
-    next: Next,
-) -> Response {
+// get_consent_from_cookies is the project's own function over the Cookie header.
+// not supported yet (researched 2026-12): per-request extensions on http.Request; added as Blood supports it.
+// Until then the consent is handed to the next step as an argument.
+pub fn consent_middleware(
+    req: http.Request,
+    next: (http.Request, ConsentState) -> http.Response,
+) -> http.Response {
     // Essential cookies always allowed
     // Check consent for preferences/analytics cookies
-    let consent = get_consent_from_cookies(&cookies);
+    let consent = get_consent_from_cookies(req.header("cookie"))
 
-    req.extensions_mut().insert(consent);
-    next.run(req).await
+    next(req, consent)
 }
 
 // can_set_preference_cookie checks if preference cookies are allowed
-pub fn can_set_preference_cookie(req: &Request) -> bool {
-    req.extensions()
-        .get::<ConsentState>()
-        .map(|c| c.preferences)
-        .unwrap_or(false)
+pub fn can_set_preference_cookie(consent: Option<ConsentState>) -> bool {
+    match consent {
+        .Some(c) => c.preferences,
+        .None => false,
+    }
 }
 
 // can_load_analytics checks if analytics should be loaded
-pub fn can_load_analytics(req: &Request, cfg: &AppConfig) -> bool {
-    req.extensions()
-        .get::<ConsentState>()
-        .map(|c| c.analytics && !cfg.tracking.tracking_type.is_empty())
-        .unwrap_or(false)
+pub fn can_load_analytics(consent: Option<ConsentState>, cfg: AppConfig) -> bool {
+    match consent {
+        .Some(c) => c.analytics && !cfg.tracking.tracking_type.is_empty(),
+        .None => false,
+    }
 }
 ```
 
@@ -18071,44 +17793,44 @@ All settings above are configured via config file:
 
 **Based on specification PARTS: branding (PART 15), modes (PART 4), database (PART 10), features (PARTS 18, 26), scheduler (PART 17).**
 
-```text
+```blood
 // HealthResponse - canonical field order for /server/healthz
-// All fields required unless marked (skip_serializing_if)
+// All fields required unless marked with @std.Json(omit_empty)
 // See individual PARTS for field sources
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct HealthResponse {
     // 1. Project identification (PART 15: branding config)
     pub project: ProjectInfo,
 
     // 2. Overall status
     // "healthy", "degraded", "unhealthy", "restart_required", "maintenance", "shutting_down"
-    pub status: String,
-    #[data(skip_serializing_if = "Option::is_none")]
+    pub status: str,
+    @std.Json(omit_empty)
     // true if restart needed
     pub pending_restart: Option<bool>,
-    #[data(skip_serializing_if = "Option::is_none")]
+    @std.Json(omit_empty)
     // settings that changed
-    pub restart_reason: Option<Vec<String>>,
+    pub restart_reason: Option<Vec<str>>,
     /// Why status is "degraded" when no component check explains it: server_token_invalid, secrets_unreadable
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub degraded_reasons: Option<Vec<String>>,
-    #[data(skip_serializing_if = "Option::is_none")]
+    @std.Json(omit_empty)
+    pub degraded_reasons: Option<Vec<str>>,
+    @std.Json(omit_empty)
     pub maintenance: Option<MaintenanceInfo>,
 
     // 3. Version & build info (PART 7: binary requirements)
     // SemVer "1.0.0"
-    pub version: String,
+    pub version: str,
     // Blood compiler version from the current build/runtime
-    pub blood_version: String,
+    pub blood_version: str,
     pub build: BuildInfo,
 
     // 4. Runtime info (PART 4: application modes)
     // human readable "2d 5h 30m"
-    pub uptime: String,
+    pub uptime: str,
     // "production", "development", or "debug"
-    pub mode: String,
-    // current UTC time
-    pub timestamp: Blood timestamp type,
+    pub mode: str,
+    // current UTC time (timestamp text)
+    pub timestamp: str,
 
     // 5. Features - PUBLIC only (PARTS 18, 26)
     pub features: FeaturesInfo,
@@ -18124,55 +17846,53 @@ pub struct HealthResponse {
 }
 
 // ProjectInfo - from branding config (PART 15)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct ProjectInfo {
     // branding.title
-    pub name: String,
+    pub name: str,
     // branding.tagline (short slogan)
-    pub tagline: String,
+    pub tagline: str,
     // branding.description (longer)
-    pub description: String
+    pub description: str,
 }
 
 // BuildInfo - from build-time variables (PART 7)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct BuildInfo {
     // git short hash (7 chars)
-    pub commit: String,
+    pub commit: str,
     // ISO 8601 build timestamp
-    pub date: String
+    pub date: str,
 }
 
 // MaintenanceInfo - present in the health response only while status is "maintenance"
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct MaintenanceInfo {
-    pub reason: String,
-    pub message: String,
+    pub reason: str,
+    pub message: str,
     // RFC 3339, UTC
-    pub since: String,
-    pub self_healing: SelfHealingInfo
+    pub since: str,
+    pub self_healing: SelfHealingInfo,
 }
 
 // SelfHealingInfo - the automatic recovery attempts (PART 5)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct SelfHealingInfo {
     pub enabled: bool,
     pub exhausted: bool,
     pub attempts: u32,
     // always present; null before the first attempt (last_attempt) and once the attempts are exhausted (next_attempt)
-    pub last_attempt: Option<String>,
-    pub next_attempt: Option<String>
+    pub last_attempt: Option<str>,
+    pub next_attempt: Option<str>,
 }
 
 // FeaturesInfo - PUBLIC features only (no /server/metrics - PART 19 is internal)
 // Only shows NON-NEGOTIABLE features.
 // For project-specific optional features, add fields here when implemented.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct FeaturesInfo {
-
-
     // PART 18: Always the literal "active"; availability is reported by checks.
-    pub geoip: &'static str,
+    pub geoip: str,
 
     /// PART 15: rate-limit counter backend
     pub cache: CacheInfo,
@@ -18182,32 +17902,30 @@ pub struct FeaturesInfo {
 
 /// CacheInfo - from the cache layer (PART 15). `fallback` is true while the external cache is unreachable and the in-process counters serve
 /// (see "Counter backend unavailable"); it is false otherwise, including when `db.cache.type` is `memory` or `none`
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct CacheInfo {
-    pub fallback: bool
+    pub fallback: bool,
 }
 
 // ChecksInfo - component health (ok/degraded/error - no details)
 // Dataset/dependency checks (GeoIP, blocklists, data files) are registered dynamically
 // and emitted as sibling keys after the core checks - see "Dataset & Dependency Checks"
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct ChecksInfo {
     // PART 10: "ok" or "error"
-    pub database: String,
+    pub database: str,
     // PART 10: "ok" or "error"
-    pub cache: String,
+    pub cache: str,
     // Disk space check
-    pub disk: String,
+    pub disk: str,
     // PART 17: "ok" or "error"
-    pub scheduler: String,
-    #[data(skip_serializing_if = "Option::is_none")]
-    #[data(skip_serializing_if = "Option::is_none")]
+    pub scheduler: str,
     // APP-SPECIFIC: Add your checks here
-    // Example: pub storage: Option<String>
+    // Example: pub storage: Option<str>
 }
 
 // StatsInfo - public-safe aggregate statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct StatsInfo {
     // Total HTTP requests (lifetime)
     pub requests_total: i64,
@@ -18230,10 +17948,10 @@ pub struct StatsInfo {
 | `status` | `get_overall_status()` | - |
 | `pending_restart` | `config_manager.pending_restart()` | - |
 | `restart_reason` | `config_manager.restart_settings()` | - |
-| `version` | `version::VERSION` (build var) | 7 |
+| `version` | `version.VERSION` (build var) | 7 |
 | `blood_version` | `Blood compiler version` | 7 |
-| `build.commit` | `version::COMMIT` (build var) | 7 |
-| `build.date` | `version::DATE` (build var) | 7 |
+| `build.commit` | `version.COMMIT` (build var) | 7 |
+| `build.date` | `version.DATE` (build var) | 7 |
 | `uptime` | `format_uptime(start_time)` | - |
 | `mode` | `cfg.server.mode` | 4 |
 | `timestamp` | `Blood timestamp type::now()` | - |
@@ -18269,7 +17987,7 @@ pub struct StatsInfo {
 
 | Rule | Detail |
 |------|--------|
-| **Registry, not hand-coding** | Each data set registers itself once at load time: `health::register(key, critical, check_fn)`. `buildHealthResponse()` iterates the registry — adding a data set MUST NOT require editing the health handler |
+| **Registry, not hand-coding** | Each data set registers itself once at load time: `health.register(key, critical, check_fn)`. `buildHealthResponse()` iterates the registry — adding a data set MUST NOT require editing the health handler |
 | **Values** | `ok` = loaded, parsed, non-empty, and within its maximum age · `degraded` = loaded but stale (update failing, past its max age) or running on the last known good copy · `error` = missing, empty, or unparseable with no usable copy (the one exception: GeoIP and the other enrichment datasets whose features fail open, such as blocklists and `security.blocklists.sources`, report `degraded` with no usable copy, because they never make the service unhealthy) |
 | **Disabled features** | Optional disabled features are omitted from `checks`; GeoIP is always active and its dataset checks are registered even when data is missing (reported `degraded`) |
 | **Aggregation** | `error` on `database` or `disk` → `unhealthy`. `error` on `cache` from an unavailable optional external backend → `degraded` while `features.cache.fallback` is true and local rate-limit counters serve; cache failure alone never makes the service `unhealthy`. A dataset check at `degraded` → `degraded`, whether or not it is `critical`. A dataset check at `error` → `degraded`, unless it was registered `critical` (the app cannot do its core job without it; downloaded datasets such as GeoIP, blocklists and CVE data and third-party upstreams such as search engines are never critical, "Startup Never Fails"), which makes the service `unhealthy` |
@@ -18314,10 +18032,10 @@ pub struct StatsInfo {
 | Project description | `<p>` | No | `<p>A brief description</p>` |
 | Status | `.status-banner` | No | `<div class="status-banner status-ok">✅ Healthy</div>` |
 | Version | `<code>` | No | `<code>1.0.0</code>` |
-| Blood version | `<code>` | No | `<code>{{ blood_version }}</code>` |
+| Blood version | `<code>` | No | `<code>${blood_version}</code>` |
 | Build commit | `<code>` | Optional | `<code>abc1234</code>` |
 | Build date | `<time>` | No | `<time datetime="2024-01-10">January 10, 2024</time>` |
-| Uptime | plain text | No | `2 days 5 hours` (via `format::duration()`) |
+| Uptime | plain text | No | `2 days 5 hours` (via `format.duration()`) |
 | Mode | `.badge` | No | `<span class="badge badge-production">Production</span>` (class is badge-{mode}: badge-production / badge-development / badge-debug) |
 | Timestamp | `<time>` | No | `<time datetime="...">January 15, 2024 at 10:30:00 UTC</time>` |
 | Feature enabled (one per line) | `.feature-enabled` | No | `<li class="feature-enabled">🌍 GeoIP (always active)</li>` |
@@ -18331,7 +18049,7 @@ pub struct StatsInfo {
 | Rule | Detail |
 |------|--------|
 | **Applies to** | `/server/healthz` and `/healthz` in HTML AND text (curl). The API routes (`/api/**`) and JSON keep machine values |
-| **Uptime** | `format::duration()` → `3 days 10 hours` (never `3d 10h 37m`) |
+| **Uptime** | `format.duration()` → `3 days 10 hours` (never `3d 10h 37m`) |
 | **Timestamps** | In the HTML page, `timestamp` and `build.date` use the one user-facing timestamp contract ("Footer timestamp format"): `%B %d, %Y at %H:%M:%S %Z` is its `en` rendering (`November 10, 2026 at 22:24:04 UTC`), the layout is the locale's `format.datetime` and the zone is the one resolved per request (the server timezone: this template has no user timezone, so not always UTC); the page keeps the ISO value in `<time datetime="...">`. The JSON payload keeps RFC 3339 |
 | **Build commit** | the short hash is shown as-is (it is an identifier, not a value to format) |
 | **Counts** | thousands separators (`22,087`) |
@@ -18377,109 +18095,113 @@ pub struct StatsInfo {
 
 **HTML Structure:**
 
-```html
-<!DOCTYPE html>
-<html lang="{{ lang }}" dir="{{ dir }}" class="theme-dark">
-<head>
-  <title>{project_name} - Health Status</title>
-  <!-- Standard meta, CSS, theme support -->
-</head>
-<body>
-  <!-- Standard skip links, banner dock and site header -->
-  <main id="main-content" class="site-main">
-  <div class="container">
-    <!-- 1. Project Info -->
-    <header class="page-header">
-      <h1 class="page-title">📦 {project.name}</h1>
-      <p class="page-lead">{project.tagline}</p>
-      <p>{project.description}</p>
-    </header>
+```blood
+fn health_page(page: PageContext, blood_version: str) -> html.Html {
+    html"""
+        <!DOCTYPE html>
+        <html lang="${page.lang}" dir="${page.dir}" class="theme-dark">
+        <head>
+          <title>{project_name} - Health Status</title>
+          <!-- Standard meta, CSS, theme support -->
+        </head>
+        <body>
+          <!-- Standard skip links, banner dock and site header -->
+          <main id="main-content" class="site-main">
+          <div class="container">
+            <!-- 1. Project Info -->
+            <header class="page-header">
+              <h1 class="page-title">📦 {project.name}</h1>
+              <p class="page-lead">{project.tagline}</p>
+              <p>{project.description}</p>
+            </header>
 
-    <!-- Status Banner -->
-    <div class="status-banner status-ok">
-      <span class="status-icon">✅</span>
-      <span class="status-text">All Systems Operational</span>
-    </div>
-    <!-- Banner class/icon/text by status — see table below -->
+            <!-- Status Banner -->
+            <div class="status-banner status-ok">
+              <span class="status-icon">✅</span>
+              <span class="status-text">All Systems Operational</span>
+            </div>
+            <!-- Banner class/icon/text by status — see table below -->
 
-    <!-- Version & Build Info -->
-    <section class="section-card">
-      <h2>ℹ️ Version</h2>
-      <dl class="info-list">
-        <dt>🏷️ Version</dt>
-        <dd><code>1.0.0</code></dd>
+            <!-- Version & Build Info -->
+            <section class="section-card">
+              <h2>ℹ️ Version</h2>
+              <dl class="info-list">
+                <dt>🏷️ Version</dt>
+                <dd><code>1.0.0</code></dd>
 
-        <dt>🦀 Blood Version</dt>
-        <dd><code>{{ blood_version }}</code></dd>
+                <dt>🦀 Blood Version</dt>
+                <dd><code>${blood_version}</code></dd>
 
-        <dt>🔨 Build</dt>
-        <dd><code>abc1234</code> (2024-01-10)</dd>
+                <dt>🔨 Build</dt>
+                <dd><code>abc1234</code> (2024-01-10)</dd>
 
-        <dt>⏱️ Uptime</dt>
-        <dd>2 days 5 hours</dd>
+                <dt>⏱️ Uptime</dt>
+                <dd>2 days 5 hours</dd>
 
-        <dt>🚀 Mode</dt>
-        <dd><span class="badge badge-production">Production</span></dd>
-      </dl>
-    </section>
+                <dt>🚀 Mode</dt>
+                <dd><span class="badge badge-production">Production</span></dd>
+              </dl>
+            </section>
 
-    <!-- 5. Features (NON-NEGOTIABLE only, show actual status) -->
-    <section class="section-card">
-      <h2>🎛️ Features</h2>
-      <!-- Only NON-NEGOTIABLE features. Show actual enabled/disabled status. -->
-      <ul class="feature-list">
-        <li class="feature-enabled">🌍 GeoIP (always active)</li>
-        <!-- PROJECT-SPECIFIC: Add project-specific feature flags here if applicable -->
-      </ul>
-    </section>
+            <!-- 5. Features (NON-NEGOTIABLE only, show actual status) -->
+            <section class="section-card">
+              <h2>🎛️ Features</h2>
+              <!-- Only NON-NEGOTIABLE features. Show actual enabled/disabled status. -->
+              <ul class="feature-list">
+                <li class="feature-enabled">🌍 GeoIP (always active)</li>
+                <!-- PROJECT-SPECIFIC: Add project-specific feature flags here if applicable -->
+              </ul>
+            </section>
 
-    <!-- Component Checks -->
-    <section class="section-card">
-      <h2>🔧 Component Status</h2>
-      <div class="table-wrapper">
-        <table class="data-table">
-          <thead><tr><th>Component</th><th>Status</th></tr></thead>
-          <tbody>
-            <tr><td>🗄️ Database</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <tr><td>💾 Cache</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <tr><td>💿 Disk</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <tr><td>⏰ Scheduler</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <!-- Dataset & dependency rows (see "Dataset & Dependency Checks"): one row per registered check, grouped after the core rows -->
-            <tr><td>🌍 GeoIP country</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <tr><td>🛡️ Blocklist: ads</td><td><span class="status status-ok">✅ OK</span></td></tr>
-            <tr><td>📄 Data: countries</td><td><span class="status status-warning">⚠️ Degraded</span></td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+            <!-- Component Checks -->
+            <section class="section-card">
+              <h2>🔧 Component Status</h2>
+              <div class="table-wrapper">
+                <table class="data-table">
+                  <thead><tr><th>Component</th><th>Status</th></tr></thead>
+                  <tbody>
+                    <tr><td>🗄️ Database</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <tr><td>💾 Cache</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <tr><td>💿 Disk</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <tr><td>⏰ Scheduler</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <!-- Dataset & dependency rows (see "Dataset & Dependency Checks"): one row per registered check, grouped after the core rows -->
+                    <tr><td>🌍 GeoIP country</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <tr><td>🛡️ Blocklist: ads</td><td><span class="status status-ok">✅ OK</span></td></tr>
+                    <tr><td>📄 Data: countries</td><td><span class="status status-warning">⚠️ Degraded</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-    <!-- Statistics (Public-safe aggregate stats) -->
-    <section class="section-card">
-      <h2>📈 Server Statistics</h2>
-      <!-- NOTE: Public-safe aggregate stats only.
-           /server/metrics endpoint (PART 19) is internal/authenticated, not shown here. -->
-      <dl class="info-list stats-grid">
-        <dt>📥 Total Requests</dt>
-        <dd>1,234,567</dd>
+            <!-- Statistics (Public-safe aggregate stats) -->
+            <section class="section-card">
+              <h2>📈 Server Statistics</h2>
+              <!-- NOTE: Public-safe aggregate stats only.
+                   /server/metrics endpoint (PART 19) is internal/authenticated, not shown here. -->
+              <dl class="info-list stats-grid">
+                <dt>📥 Total Requests</dt>
+                <dd>1,234,567</dd>
 
-        <dt>📅 Requests (24 hours)</dt>
-        <dd>45,678</dd>
+                <dt>📅 Requests (24 hours)</dt>
+                <dd>45,678</dd>
 
-        <dt>🔌 Active Connections</dt>
-        <dd>42</dd>
-      </dl>
-    </section>
+                <dt>🔌 Active Connections</dt>
+                <dd>42</dd>
+              </dl>
+            </section>
 
-    <!-- Last Updated -->
-    <div class="text-muted">
-      <p>Last checked: <time datetime="2024-01-15T10:30:00Z">January 15, 2024 at 10:30:00 UTC</time></p>
-      <p class="auto-refresh">Auto-refreshing in <span id="countdown">30</span>s</p>
-    </div>
-  </div>
-  </main>
-  <!-- Standard site footer -->
-</body>
-</html>
+            <!-- Last Updated -->
+            <div class="text-muted">
+              <p>Last checked: <time datetime="2024-01-15T10:30:00Z">January 15, 2024 at 10:30:00 UTC</time></p>
+              <p class="auto-refresh">Auto-refreshing in <span id="countdown">30</span>s</p>
+            </div>
+          </div>
+          </main>
+          <!-- Standard site footer -->
+        </body>
+        </html>
+        """
+}
 ```
 
 **Status banner by `status` value:**
@@ -18657,7 +18379,7 @@ Statistics
 |------|--------|
 | **One feature per line** | `{Label}: {status}` plus ` - {hostname}` when the feature has an address. Never one line per sub-field (`enabled`/`running`/`status`/`hostname` are NOT separate lines) |
 | **Status words** | `healthy`, `starting`, `disabled`, `error: {short message}` (from `features.*.status`,); a boolean feature shows `enabled` / `disabled` |
-| **Durations** | `format::duration()` — `2 days 5 hours`, never `2d 5h 30m` or raw seconds |
+| **Durations** | `format.duration()` — `2 days 5 hours`, never `2d 5h 30m` or raw seconds |
 | **Timestamps** | The same user-facing timestamp contract as the HTML page ("Footer timestamp format": `%B %d, %Y at %H:%M:%S %Z` is the `en` rendering, locale `format.datetime`, request-resolved zone) — never ISO 8601 and never the `Z`-suffixed machine form in the text output |
 | **Counts** | thousands separators (`1,234,567`) |
 | **Labels** | translated (i18n keys), aligned in columns |
@@ -19186,13 +18908,13 @@ GET /api/{api_version}/items?status=active            ✓ Filtering
 | **Success shape** | `{ "ok": true, "data": { ... } }` — `ok` is the discriminator; `data` carries the payload (object or array); list responses add a sibling `pagination` object (see "Standard Response Formats"). Exception: health endpoints return the bare health object (see PART 12). |
 | **Error shape** | `{ "ok": false, "error": "CODE", "message": "..." }` with optional `details` only when structured context exists; omit it when unnecessary — see PART 13 |
 
-```text
+```blood
 // ALL JSON responses MUST be indented and end with newline
 // Use 2-space indent
-let data = serde_json::to_string_pretty(&response)?;
+let data = std.json.format_pretty(std.json.encode(response))?
 // Set Content-Type header
 // Single trailing newline
-let body = format!("{}\n", data);
+let body = "${data}\n"
 ```
 
 **Output:**
@@ -19215,7 +18937,7 @@ let body = format!("{}\n", data);
 // ALL text responses MUST end with single newline
 // Set Content-Type: text/plain; charset=utf-8
 // Single trailing newline included in format string
-let body = format!("{}\n", text);
+let body = "${text}\n"
 ```
 
 **Output:**
@@ -19233,7 +18955,7 @@ This is the response text.
 **Output:**
 ```html
 <!DOCTYPE html>
-<html lang="{{ lang }}" dir="{{ dir }}">
+<html lang="{lang}" dir="{dir}">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -19267,26 +18989,24 @@ ssl:
 ⏎
 ```
 
-**The generated `server.yml` follows this rule too:** the writer emits 2-space indentation (the `serde_yaml` default; never a custom emitter that changes it) and ends the file with a single newline. A generated file indented any other way is a defect, and a test generates `server.yml` and asserts that every nesting level is indented by exactly 2 spaces.
+**The generated `server.yml` follows this rule too:** the writer emits 2-space indentation (through the `yaml` package emitter; never a custom emitter that changes it) and ends the file with a single newline. A generated file indented any other way is a defect, and a test generates `server.yml` and asserts that every nesting level is indented by exactly 2 spaces.
 
 ### Blood Code Formatting
 
-```text
+```blood
 // Use 4-space indentation (blood lint standard)
-pub async fn handler(
-    State(state): State<AppState>,
-    req: Request,
-) -> Result<impl IntoResponse, AppError> {
+// validate and AppError are the project's own
+pub fn handler(state: AppState, req: http.Request) -> http.Response fails { AppError } {
     // 4-space indent
-    if let Err(e) = validate(&req) {
+    try { validate(req)? } catch {
         // 4-space indent
-        return Err(AppError::bad_request("errors.bad_request"));
+        _ => fail AppError.bad_request("errors.bad_request")
     }
 
     // Response
-    Ok("OK\n")
+    http.Response.text(200, "OK\n")
 }
-⏎
+// ⏎
 ```
 
 ### CSS Formatting
@@ -19407,54 +19127,56 @@ tail -c 2 file.txt | od -An -tx1
 | `/api/**` | Raw data (plain text) | `Why do programmers prefer dark mode?` |
 | `/**` (frontend) | Beautiful formatted (HTML2TextConverter) | Full page with headers, navigation, formatting |
 
-```text
+```blood
 // accepts_explicit reports whether the Accept header names exactly this media type with a quality greater than 0.
 // The header is split on commas, the type of each range is compared exactly and case-insensitively ("application/jsonp"
 // and "application/json-seq" never match "application/json"), `q=0` (or an unparsable q) means "not acceptable" and
 // never matches, and other parameters (charset, profile) are ignored. The wildcards `*/*` and `text/*` are never an
 // explicit choice.
-fn accepts_explicit(accept: &str, media: &str) -> bool {
-    accept.split(',').any(|part| {
-        let mut pieces = part.split(';');
-        if !pieces.next().unwrap_or("").trim().eq_ignore_ascii_case(media) {
-            return false;
+// ascii_lower is the project's own ASCII lowercasing helper
+fn accepts_explicit(accept: str, media: str) -> bool {
+    let wanted = ascii_lower(media)
+    for part in accept.split(",") {
+        let pieces = part.split(";")
+        if ascii_lower(pieces[0].trim()) != wanted { continue }
+        let acceptable = true
+        for i in 1..pieces.len() {
+            let pair = pieces[i].split("=")
+            if pair.len() < 2 { continue }
+            if ascii_lower(pair[0].trim()) != "q" { continue }
+            // everything after the first "=" is the value, so a second "=" makes it unparsable
+            let q = if pair.len() == 2 { std.num.parse_f64(pair[1].trim()) ?? 0.0 } else { 0.0 }
+            if !(q > 0.0) { acceptable = false }
         }
-        pieces.all(|p| match p.split_once('=') {
-            Some((k, v)) if k.trim().eq_ignore_ascii_case("q") => {
-                v.trim().parse::<f32>().map(|q| q > 0.0).unwrap_or(false)
-            }
-            _ => true
-        })
-    })
+        if acceptable { return true }
+    }
+    false
 }
 
 // get_api_response_format determines format for /api/** routes
 // Returns raw data as plain text - no HTML conversion needed
-fn get_api_response_format(req: &Request) -> &'static str {
+fn get_api_response_format(req: http.Request) -> str {
     // 1. Check .txt extension
-    if req.uri().path().ends_with(".txt") {
-        return "text";
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path.ends_with(".txt") {
+        return "text"
     }
 
     // 2. Explicit JSON request beats non-interactive client detection
-    let accept = req
-        .headers()
-        .get("Accept")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    let accept = req.header("accept") ?? ""
     if accepts_explicit(accept, "application/json") {
-        return "json";
+        return "json"
     }
 
     // 3. Explicit plain-text request
     if accepts_explicit(accept, "text/plain") {
-        return "text";
+        return "text"
     }
 
     // 4. HTTP tools AND text browsers get plain text on /api/**: a text browser has no JavaScript and cannot
     // render JSON usefully (on FRONTEND routes it still gets the no-JS HTML)
     if is_non_interactive_client(req) || is_text_browser(req) {
-        return "text";
+        return "text"
     }
 
     // 5. Default to JSON
@@ -19545,9 +19267,9 @@ fn get_api_response_format(req: &Request) -> &'static str {
 
 ### Content Negotiation Implementation
 
-```text
-fn detect_response_format(req: &Request) -> &'static str {
-    let path = req.uri().path();
+```blood
+fn detect_response_format(req: http.Request) -> str {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
 
     // API routes follow the API priority order (see get_api_response_format above)
     if path.starts_with("/api/") {
@@ -19555,29 +19277,25 @@ fn detect_response_format(req: &Request) -> &'static str {
             "text/plain"
         } else {
             "application/json"
-        };
+        }
     }
 
-    let accept = req
-        .headers()
-        .get("Accept")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    let accept = req.header("accept") ?? ""
 
     // Frontend routes: explicit Accept header wins (application/json, then text/html, then text/plain)
     if accepts_explicit(accept, "application/json") {
-        return "application/json";
+        return "application/json"
     }
     if accepts_explicit(accept, "text/html") {
-        return "text/html";
+        return "text/html"
     }
     if accepts_explicit(accept, "text/plain") {
-        return "text/plain";
+        return "text/plain"
     }
 
     // User-Agent smart detection: HTTP tools (curl, wget) get formatted text
     if is_non_interactive_client(req) {
-        return "text/plain";
+        return "text/plain"
     }
 
     // Browsers and everything else default to HTML
@@ -19648,18 +19366,15 @@ When an HTTP tool (curl, wget, httpie) is detected, the server MUST:
 
 **Client Type Detection (User-Agent):**
 
-```text
+```blood
 // src/handlers/detect.blood
 
 // is_text_browser detects text-mode browsers (lynx, w3m, links, etc.)
 // Text browsers are INTERACTIVE but do NOT support JavaScript
 // They receive no-JS HTML alternative (server-rendered, standard form POST)
-fn is_text_browser(req: &Request) -> bool {
-    let ua = req.headers()
-        .get("User-Agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
+// to_lowercase is the project's own lowercasing helper
+fn is_text_browser(req: http.Request) -> bool {
+    let ua = to_lowercase(req.header("user-agent") ?? "")
 
     // Text browsers - INTERACTIVE, NO JavaScript support
     // Format: "browser/" or "browser " (links uses space)
@@ -19680,19 +19395,18 @@ fn is_text_browser(req: &Request) -> bool {
         "carbonyl/",
         // NetSurf - lightweight browser (limited JS)
         "netsurf",
-    ];
-    text_browsers.iter().any(|b| ua.contains(b))
+    ]
+    for b in text_browsers {
+        if ua.contains(b) { return true }
+    }
+    false
 }
 
 // is_http_tool detects HTTP tools (curl, wget, httpie, etc.)
 // HTTP tools are NON-INTERACTIVE - they just dump output
 // Detection is a denylist: any User-Agent not matched here is treated as a browser (HTML on frontend routes, JSON on /api/**)
-fn is_http_tool(req: &Request) -> bool {
-    let ua = req.headers()
-        .get("User-Agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
+fn is_http_tool(req: http.Request) -> bool {
+    let ua = to_lowercase(req.header("user-agent") ?? "")
 
     let http_tools = [
         // Command-line tools
@@ -19707,14 +19421,14 @@ fn is_http_tool(req: &Request) -> bool {
         "okhttp/", "apache-httpclient/", "java/", "guzzlehttp/", "libwww-perl/", "lwp-trivial/", "faraday", "dart/", "windowspowershell/",
         // API clients and load tools
         "postmanruntime/", "insomnia/", "bruno-runtime/", "k6/",
-    ];
-    if http_tools.iter().any(|t| ua.contains(t)) {
-        return true;
+    ]
+    for t in http_tools {
+        if ua.contains(t) { return true }
     }
 
     // An empty User-Agent follows the browser HTML default.
     if ua.is_empty() {
-        return false;
+        return false
     }
 
     false
@@ -19724,15 +19438,15 @@ fn is_http_tool(req: &Request) -> bool {
 // ONLY HTTP tools are non-interactive
 // Text browsers are INTERACTIVE on frontend routes (handle their own rendering);
 // on /api/** a text browser is sent plain text (see get_api_response_format)
-fn is_non_interactive_client(req: &Request) -> bool {
+fn is_non_interactive_client(req: http.Request) -> bool {
     // Text browsers are INTERACTIVE - receive no-JS HTML, render it themselves
     if is_text_browser(req) {
-        return false;
+        return false
     }
 
     // HTTP tools are NON-INTERACTIVE - need pre-formatted text
     if is_http_tool(req) {
-        return true;
+        return true
     }
 
     false
@@ -19756,87 +19470,89 @@ fn is_non_interactive_client(req: &Request) -> bool {
 
 **HTML2TextConverter Function :**
 
-```text
+```blood
 // src/handlers/html2text.blood
+
+// HtmlDoc, HtmlNode, parse_html, get_text_content, get_attr, center_text, word_wrap,
+// convert_list, convert_table, to_uppercase and repeat are the project's own.
+// not supported yet (researched 2026-12): parsing HTML into a node tree; added as Blood supports it
 
 // html2text_converter converts rendered HTML to beautiful terminal text
 // This is a custom Blood function - NOT a library wrapper
-pub fn html2text_converter(html: &str, width: usize) -> String {
+pub fn html2text_converter(html: str, width: u64) -> str {
     // Parse HTML into node tree
-    let doc = scraper::Html::parse_document(html);
+    let doc = parse_html(html)
 
-    let mut buf = String::new();
-    convert_node(&mut buf, &doc, width, 0);
+    let buf = ""
+    convert_node(mut buf, doc, width, 0)
     buf
 }
 
-// convert_node recursively converts HTML nodes to formatted text
-fn convert_node(buf: &mut String, doc: &scraper::Html, width: usize, indent: usize) {
-    for node in doc.tree.nodes() {
-        match node.value() {
-            scraper::node::Node::Element(el) => {
-                match el.name() {
+// convert_node converts every HTML node, in tree order, to formatted text
+fn convert_node(mut buf: str, doc: HtmlDoc, width: u64, indent: u64) {
+    for node in doc.nodes() {
+        match node {
+            .Element { name, .. } => {
+                match name {
                     "h1" => {
-                        let text = get_text_content(node);
-                        let line = "═".repeat(width);
-                        buf.push_str(&format!("{}\n", line));
-                        buf.push_str(&format!("{}\n", center_text(&text.to_uppercase(), width)));
-                        buf.push_str(&format!("{}\n\n", line));
+                        let text = get_text_content(node)
+                        let line = repeat("═", width)
+                        buf.push("${line}\n")
+                        buf.push("${center_text(to_uppercase(text), width)}\n")
+                        buf.push("${line}\n\n")
                     }
                     "h2" => {
-                        let text = get_text_content(node);
-                        buf.push_str(&format!("─── {} ───\n\n", text));
+                        buf.push("─── ${get_text_content(node)} ───\n\n")
                     }
                     "h3" => {
-                        let text = get_text_content(node);
-                        buf.push_str(&format!("► {}\n\n", text));
+                        buf.push("► ${get_text_content(node)}\n\n")
                     }
                     "p" => {
-                        let text = get_text_content(node);
-                        buf.push_str(&format!("{}\n\n", word_wrap(&text, width - indent)));
+                        let text = get_text_content(node)
+                        buf.push("${word_wrap(text, width - indent)}\n\n")
                     }
-                    "ul" => convert_list(buf, node, width, indent, false),
-                    "ol" => convert_list(buf, node, width, indent, true),
+                    "ul" => convert_list(mut buf, node, width, indent, false),
+                    "ol" => convert_list(mut buf, node, width, indent, true),
                     "a" => {
-                        let text = get_text_content(node);
-                        let href = get_attr(el, "href").unwrap_or_default();
-                        buf.push_str(&format!("{} [{}]", text, href));
+                        let text = get_text_content(node)
+                        let href = get_attr(node, "href") ?? ""
+                        buf.push("${text} [${href}]")
                     }
                     "strong" | "b" => {
-                        buf.push_str(&format!("*{}*", get_text_content(node)));
+                        buf.push("*${get_text_content(node)}*")
                     }
                     "em" | "i" => {
-                        buf.push_str(&format!("_{}_", get_text_content(node)));
+                        buf.push("_${get_text_content(node)}_")
                     }
                     "code" => {
-                        buf.push_str(&format!("`{}`", get_text_content(node)));
+                        buf.push("`${get_text_content(node)}`")
                     }
                     "pre" => {
-                        let text = get_text_content(node);
+                        let text = get_text_content(node)
                         for line in text.lines() {
-                            buf.push_str(&format!("    {}\n", line));
+                            buf.push("    ${line}\n")
                         }
-                        buf.push('\n');
+                        buf.push("\n")
                     }
-                    "table" => convert_table(buf, node, width),
+                    "table" => convert_table(mut buf, node, width),
                     "hr" => {
-                        buf.push_str(&format!("{}\n\n", "─".repeat(width)));
+                        buf.push("${repeat("─", width)}\n\n")
                     }
                     "blockquote" => {
-                        let text = get_text_content(node);
+                        let text = get_text_content(node)
                         for line in text.lines() {
-                            buf.push_str(&format!("│ {}\n", line));
+                            buf.push("│ ${line}\n")
                         }
-                        buf.push('\n');
+                        buf.push("\n")
                     }
-                    "br" => buf.push('\n'),
+                    "br" => buf.push("\n"),
                     _ => {}
                 }
             }
-            scraper::node::Node::Text(t) => {
-                let text = t.text.trim();
+            .Text(t) => {
+                let text = t.trim()
                 if !text.is_empty() {
-                    buf.push_str(text);
+                    buf.push(text)
                 }
             }
             _ => {}
@@ -19894,61 +19610,48 @@ ID: joke_123
 
 **Request Handler Integration:**
 
-```text
-pub async fn handle_frontend_request(
-    State(state): State<AppState>,
-    req: Request,
-) -> impl IntoResponse {
-    let data = get_data(&req).await;
+```blood
+// get_data, render_html, render_html_response and html2text_converter are the project's own functions
+pub fn handle_frontend_request(state: AppState, req: http.Request) -> http.Response {
+    let data = get_data(req)
 
     // 1. Format: explicit Accept preference first, then client class (see detect_client_type above)
-    match detect_client_type(&req) {
+    match detect_client_type(req) {
         // Accept: application/json, or our own client - INTERACTIVE, renders its own TUI/GUI
         "json" => {
-            return (
-                [(http::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
-                serde_json::to_string(&data).unwrap_or_default(),
-            )
-                .into_response();
+            return http.Response.text(200, std.json.encode(data))
+                .with_content_type("application/json; charset=utf-8")
         }
         // Accept: text/plain, or an HTTP tool (curl, wget) - NON-INTERACTIVE, receives pre-formatted text
         "text" => {
-            let html = render_html(&data);
-            let text = html2text_converter(&html, 80);
-            return (
-                [(http::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                text,
-            )
-                .into_response();
+            let html = render_html(data)
+            let text = html2text_converter(html, 80)
+            return http.Response.text(200, text)
+                .with_content_type("text/plain; charset=utf-8")
         }
         _ => {}
     }
 
     // 2. HTML variant: text browsers (lynx, w3m, links) send Accept: text/html but cannot run JavaScript,
     //    so the User-Agent selects the no-JS variant even when Accept explicitly asks for HTML
-    if is_text_browser(&req) {
-        return (
-            [(http::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            render_no_js_html(&data),
-        )
-            .into_response();
+    if is_text_browser(req) {
+        return http.Response.text(200, render_no_js_html(data))
+            .with_content_type("text/html; charset=utf-8")
     }
 
     // 3. Regular browsers (Chrome, Firefox) - full HTML with JavaScript
-    (
-        [(http::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        render_html_response(&data),
-    )
-        .into_response()
+    http.Response.text(200, render_html_response(data))
+        .with_content_type("text/html; charset=utf-8")
 }
 
 // render_no_js_html renders HTML that works without JavaScript
 // Used for text browsers (lynx, w3m, links, elinks)
-fn render_no_js_html(data: &impl data::Serialize) -> String {
+fn render_no_js_html(data: PageData) -> str {
     // Use server-side templates, not client-side rendering
     // Forms use standard POST, not AJAX/fetch
     // All navigation via <a href>, not JS click handlers
     // No React/Vue/etc - pure server-rendered HTML
+    // render_template is the project's own template function
     render_template("templates/nojs/base.html", data)
 }
 ```
@@ -20575,33 +20278,32 @@ DOMAIN=google.co.uk,www.google.co.uk
 ```
 
 **Blood Implementation:**
-```text
+```blood
 // get_host_from_request - use this for request-time host resolution (preferred)
-use Blood socket-address type;
+// Project's own helpers used below: is_trusted_peer, allowed_request_host, is_valid_host,
+// to_lowercase (lowercasing) and ascii_lower (ASCII-only lowercasing).
 
 pub fn get_host_from_request(
-    headers: &HeaderMap,
-    original_peer: SocketAddr,
-    project_name: &str,
+    req: http.Request,
+    original_peer: str,
+    project_name: str,
     dev_mode: bool,
-) -> String {
+) -> str needs { std.sys.Env } {
     // 1. Honor forwarding headers only when the original TCP peer is trusted.
     if is_trusted_peer(original_peer) {
-        for header in &["x-forwarded-host", "x-real-host", "x-original-host"] {
-            if let Some(host) = headers.get(*header).and_then(|v| v.to_str().ok()) {
+        for header_name in ["x-forwarded-host", "x-real-host", "x-original-host"] {
+            if req.header(header_name) is .Some(host) {
                 // Strip port if present (we handle port separately)
-                if let Some(h) = host.split(':').next() {
-                    return h.to_string();
-                }
-                return host.to_string();
+                let parts = host.split(":")
+                return parts[0].clone()
             }
         }
     }
 
     // 2. The request Host header, when it is a valid host name and an own host
     // (PART 8 "Resolution Order": the request Host header rule)
-    if let Some(host) = allowed_request_host(headers) {
-        return host;
+    if allowed_request_host(req) is .Some(host) {
+        return host.clone()
     }
 
     // 3. Fall back to static resolution
@@ -20611,131 +20313,122 @@ pub fn get_host_from_request(
 /// normalize_domain_entry turns what an operator typed into a bare host name: it drops a leading
 /// http:// or https://, any path, query or fragment, a port and a trailing dot, and lowercases.
 /// It returns None for an entry no host can be made from (another scheme, userinfo).
-pub fn normalize_domain_entry(entry: &str) -> Option<String> {
-    let mut e = entry.trim();
-    if let Some((scheme, rest)) = e.split_once("://") {
-        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-            return None;
+pub fn normalize_domain_entry(entry: str) -> Option<str> {
+    let e = entry.trim()
+    let sep = e.find("://") ?? e.len()
+    if sep < e.len() {
+        let scheme = ascii_lower(e[0..sep].clone())
+        if scheme != "http" && scheme != "https" {
+            return .None
         }
-        e = rest;
+        e = e[sep + 3..e.len()].clone()
     }
-    if let Some(i) = e.find(['/', '?', '#']) {
-        e = &e[..i];
+    let cut = e.len()
+    for mark in ["/", "?", "#"] {
+        let at = e.find(mark) ?? e.len()
+        if at < cut { cut = at }
     }
-    if e.contains('@') {
-        return None;
+    e = e[0..cut].clone()
+    if e.contains("@") {
+        return .None
     }
     // a port is not part of a host name; an IPv6 literal is rejected later as an IP
-    let host = match e.rsplit_once(':') {
-        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) => h,
-        _ => e
-    };
-    Some(host.trim_end_matches('.').to_lowercase())
+    let parts = e.split(":")
+    let host = e.clone()
+    // exactly one colon, followed only by ASCII digits
+    if parts.len() == 2 && all_ascii_digits(parts[1]) {
+        host = parts[0].clone()
+    }
+    while host.ends_with(".") {
+        host = host[0..host.len() - 1].clone()
+    }
+    .Some(to_lowercase(host))
+}
+
+// all_ascii_digits is true when every character is 0-9 (also for an empty string)
+fn all_ascii_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
 }
 
 // get_fqdn - use this when no request context available (startup, background tasks)
 // Returns first domain from DOMAIN env var (comma-separated list supported)
 // dev_mode is `is_app_mode_dev()` (development AND debug mode): it only relaxes host validation
-pub fn get_fqdn(project_name: &str, dev_mode: bool) -> String {
+pub fn get_fqdn(project_name: str, dev_mode: bool) -> str needs { std.sys.Env } {
     // 1. DOMAIN env var (explicit user override, comma-separated)
-    if let Ok(domain) = std::env::var("DOMAIN") {
-        for candidate in domain.split(',').filter_map(normalize_domain_entry) {
-            let lower = candidate.to_lowercase();
+    if std.sys.Env.var("DOMAIN") is .Some(domain) {
+        for entry in domain.split(",") {
+            let .Some(candidate) = normalize_domain_entry(entry) else { continue }
+            let lower = to_lowercase(candidate)
             if lower == "localhost" {
-                continue; // Never a value of {fqdn}; the next entry or source supplies it.
+                // Never a value of {fqdn}; the next entry or source supplies it.
+                continue
             }
-            if is_valid_host(&candidate, dev_mode, project_name) {
-                return candidate;
+            if is_valid_host(candidate, dev_mode, project_name) {
+                return candidate
             }
         }
         // The environment loader logs one warning for invalid DOMAIN entries.
     }
 
     // 2. hostname - cross-platform (Linux, macOS, Windows, BSD)
-    if let Ok(hostname) = hostname::get() {
-        if let Some(h) = hostname.to_str() {
-            if !h.is_empty() && !is_loopback(h) {
-                return h.to_string();
-            }
+    // system_hostname() -> Option<str> is the project's own function.
+    // not supported yet (researched 2026-12): reading the system host name; added as Blood supports it
+    if system_hostname() is .Some(h) {
+        if !h.is_empty() && !is_loopback(h) {
+            return h.clone()
         }
     }
 
     // 3. $HOSTNAME env var (skip loopback)
-    if let Ok(hostname) = std::env::var("HOSTNAME") {
-        if !hostname.is_empty() && !is_loopback(&hostname) {
-            return hostname;
+    if std.sys.Env.var("HOSTNAME") is .Some(hostname) {
+        if !hostname.is_empty() && !is_loopback(hostname) {
+            return hostname.clone()
         }
     }
 
     // 4. Global IPv6 (preferred for modern networks)
-    if let Some(ipv6) = get_global_ipv6() {
-        return ipv6;
+    if get_global_ipv6() is .Some(ipv6) {
+        return ipv6.clone()
     }
 
     // 5. Global IPv4
-    if let Some(ipv4) = get_global_ipv4() {
-        return ipv4;
+    if get_global_ipv4() is .Some(ipv4) {
+        return ipv4.clone()
     }
 
     // Unresolved: the FQDN stays empty, startup logs ONE warning and no URL is built from a guess; "localhost" is never returned
-    String::new()
+    ""
 }
 
-pub fn is_loopback(host: &str) -> bool {
-    let lower = host.to_lowercase();
-    if lower == "localhost" {
-        return true;
+pub fn is_loopback(host: str) -> bool {
+    if to_lowercase(host) == "localhost" {
+        return true
     }
-    if let Ok(ip) = host.parse::<Blood network-address type>() {
-        return ip.is_loopback();
-    }
-    false
+    // is_loopback_ip is the project's own check: true only for a parsed loopback IP address
+    is_loopback_ip(host)
 }
 
-// get_global_ipv6 returns first public IPv6 address
-// Excludes: loopback (::1), link-local (fe80::/10), unique local (fc00::/7)
-pub fn get_global_ipv6() -> Option<String> {
-    use Blood network-address type;
-    for iface in pnet::datalink::interfaces() {
-        for ip in iface.ips {
-            if let IpAddr::V6(v6) = ip.ip() {
-                // Must be IPv6, globally routable, and not private
-                // is_unicast_link_local/is_unique_local are stable since Blood 1.84
-                if !v6.is_loopback()
-                    && !v6.is_unspecified()
-                    && !v6.is_unicast_link_local()
-                    && !v6.is_unique_local()
-                {
-                    return Some(v6.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-// get_global_ipv4 returns first public IPv4 address
-// Excludes: loopback (127.0.0.0/8), private (10/8, 172.16/12, 192.168/16), link-local (169.254/16)
-pub fn get_global_ipv4() -> Option<String> {
-    use Blood network-address type;
-    for iface in pnet::datalink::interfaces() {
-        for ip in iface.ips {
-            if let IpAddr::V4(v4) = ip.ip() {
-                // Must be IPv4, globally routable, and not private
-                if !v4.is_loopback() && !v4.is_private() && !v4.is_link_local() && !v4.is_unspecified() {
-                    return Some(v4.to_string());
-                }
-            }
-        }
-    }
-    None
-}
+// get_global_ipv6() -> Option<str> and get_global_ipv4() -> Option<str> are the project's own functions.
+// not supported yet (researched 2026-12): listing network interfaces and their addresses; added as Blood supports it
+//
+// get_global_ipv6 returns first public IPv6 address, walking every interface and every address in order.
+// Must be IPv6, globally routable, and not private.
+// Excludes: loopback (::1), unspecified (::), link-local (fe80::/10), unique local (fc00::/7)
+//
+// get_global_ipv4 returns first public IPv4 address, walking the interfaces the same way.
+// Must be IPv4, globally routable, and not private.
+// Excludes: loopback (127.0.0.0/8), private (10/8, 172.16/12, 192.168/16), link-local (169.254/16), unspecified
 
 // is_public_ip checks if an IP is publicly routable (not private, loopback, or link-local)
-pub fn is_public_ip(ip: Blood network-address type) -> bool {
+// NetIp (an enum of .V4 and .V6 addresses) and its predicates are the project's own
+pub fn is_public_ip(ip: NetIp) -> bool {
     match ip {
-        Blood network-address type::V4(v4) => !v4.is_loopback() && !v4.is_private() && !v4.is_link_local() && !v4.is_unspecified(),
-        Blood network-address type::V6(v6) => {
+        .V4(v4) => !v4.is_loopback() && !v4.is_private() && !v4.is_link_local() && !v4.is_unspecified(),
+        .V6(v6) => {
             !v6.is_loopback()
                 && !v6.is_unspecified()
                 && !v6.is_unicast_link_local()
@@ -20746,46 +20439,49 @@ pub fn is_public_ip(ip: Blood network-address type) -> bool {
 
 // get_all_domains returns all domains from DOMAIN env var
 // Used for CORS configuration and SSL certificates
-pub fn get_all_domains() -> Vec<String> {
-    let domain = std::env::var("DOMAIN").unwrap_or_default();
-    if domain.is_empty() {
-        return vec![];
+pub fn get_all_domains() -> Vec<str> needs { std.sys.Env } {
+    let domains: Vec<str> = []
+    let .Some(domain) = std.sys.Env.var("DOMAIN") else { return domains }
+    for part in domain.split(",") {
+        let s = part.trim()
+        if !s.is_empty() { domains.push(s.clone()) }
     }
-    domain.split(',').map(|p| p.trim().to_string()).filter(|d| !d.is_empty()).collect()
+    domains
 }
 
 // Infer a wildcard only from an explicit base plus trusted-proxy learned
 // subdomains, or from multiple explicit hosts sharing one base.
-pub fn get_wildcard_domain() -> String {
-    let mut domains = get_all_domains();
+// get_learned_origins_by_source and normalize_hostname are the project's own.
+pub fn get_wildcard_domain() -> str needs { std.sys.Env, sql.Db } {
+    let domains = get_all_domains()
     if domains.len() <= 1 {
         // Reads normalized learned_origins rows where source='trusted_proxy'.
-        domains.extend(get_learned_origins_by_source("trusted_proxy"));
-    }
-    if domains.len() < 2 { return String::new(); }
-
-    let base = extract_base_domain(&normalize_hostname(&domains[0]));
-    let mut has_strict_subdomain = false;
-    for domain in &domains {
-        let host = normalize_hostname(domain); // lowercase, remove port and trailing dot
-        if extract_base_domain(&host) != base { return String::new(); }
-        if host != base && host.ends_with(&format!(".{}", base)) {
-            has_strict_subdomain = true;
+        for learned in get_learned_origins_by_source("trusted_proxy") {
+            domains.push(learned.clone())
         }
     }
-    if has_strict_subdomain { format!("*.{}", base) } else { String::new() }
+    if domains.len() < 2 { return "" }
+
+    let base = extract_base_domain(normalize_hostname(domains[0]))
+    let has_strict_subdomain = false
+    for domain in domains {
+        // lowercase, remove port and trailing dot
+        let host = normalize_hostname(domain)
+        if extract_base_domain(host) != base { return "" }
+        if host != base && host.ends_with(".${base}") {
+            has_strict_subdomain = true
+        }
+    }
+    if has_strict_subdomain { "*.${base}" } else { "" }
 }
 
 // Return normalized hosts from learned_origins filtered by source.
 // Only rows with source='trusted_proxy' may contribute to wildcard inference.
 
 // extract_base_domain gets eTLD+1 from the embedded public suffix list (`public_suffix_list()` of "FQDN Validation Rules")
-pub fn extract_base_domain(domain: &str) -> String {
-    public_suffix_list()
-        .domain(domain.as_bytes())
-        .and_then(|d| std::str::from_utf8(d.as_bytes()).ok())
-        .map(str::to_string)
-        .unwrap_or_else(|| domain.to_string())
+pub fn extract_base_domain(domain: str) -> str {
+    // registrable_domain is the project's own lookup in the embedded list; .None means no match
+    registrable_domain(public_suffix_list(), domain) ?? domain.clone()
 }
 ```
 
@@ -20818,45 +20514,46 @@ export DOMAIN=myapp.com,www.myapp.com,api.myapp.com
 
 **Get display URL (returns ONE URL):**
 
-```text
+```blood
 // get_display_url returns the best URL for display/access
 // Prefers valid FQDN, falls back to global IP if dev TLD
 // is_https: true if this is the HTTPS port (second port in dual mode)
-pub fn get_display_url(project_name: &str, port: u16, is_https: bool, dev_mode: bool) -> String {
-    let fqdn = get_fqdn(project_name, dev_mode);
+pub fn get_display_url(project_name: str, port: u16, is_https: bool, dev_mode: bool) -> str needs { std.sys.Env } {
+    let fqdn = get_fqdn(project_name, dev_mode)
 
     // If valid production FQDN, use it
-    if !fqdn.is_empty() && !is_dev_tld(&fqdn, project_name) {
-        return format_url(&fqdn, port, is_https);
+    if !fqdn.is_empty() && !is_dev_tld(fqdn, project_name) {
+        return format_url(fqdn, port, is_https)
     }
 
     // Dev TLD or unresolved - use global IP instead
-    if let Some(ipv6) = get_global_ipv6() {
-        return format_url(&format!("[{}]", ipv6), port, is_https);
+    if get_global_ipv6() is .Some(ipv6) {
+        return format_url("[${ipv6}]", port, is_https)
     }
-    if let Some(ipv4) = get_global_ipv4() {
-        return format_url(&ipv4, port, is_https);
+    if get_global_ipv4() is .Some(ipv4) {
+        return format_url(ipv4, port, is_https)
     }
 
     // Nothing resolved: no display URL is built from a guess; the caller prints the listen address (host:port) instead
-    String::new()
+    ""
 }
 
-pub fn is_dev_tld(host: &str, project_name: &str) -> bool {
-    let lower = host.to_lowercase();
+// to_lowercase is the project's own lowercasing helper
+pub fn is_dev_tld(host: str, project_name: str) -> bool {
+    let lower = to_lowercase(host)
 
     // Check dynamic project-specific TLD (e.g., app.jokes, dev.quotes, quotes, jokes, {project_name})
     if !project_name.is_empty() {
-        let name = project_name.to_lowercase();
-        if lower == name || lower.ends_with(&format!(".{}", name)) {
-            return true;
+        let name = to_lowercase(project_name)
+        if lower == name || lower.ends_with(".${name}") {
+            return true
         }
     }
 
     // Check static dev TLDs
-    for tld in DEV_ONLY_TLDS.iter() {
-        if lower.ends_with(&format!(".{}", tld)) || lower == *tld {
-            return true;
+    for tld in DEV_ONLY_TLDS {
+        if lower.ends_with(".${tld}") || lower == tld {
+            return true
         }
     }
 
@@ -20894,35 +20591,30 @@ pub fn is_dev_tld(host: &str, project_name: &str) -> bool {
 
 **CLI, TUI and GUI print no startup banner**, in any mode: a one-shot command prints only its result, and a TUI or GUI opens straight into its interface, as command-line programs do. A TUI or GUI draws its own title bar (`{binary_name}`, `{project_version}` and the server it talks to) as part of the screen with the TUI toolkit, never through this package and never as ASCII art.
 
-```text
+```blood
 // src/common/banner/banner.blood
-
-use std::io::{IsTerminal, Write};
-use terminal_size::{terminal_size, Width};
-use unicode_width::UnicodeWidthStr;
+// console_width (.None without a terminal), stdout_is_terminal, emoji_enabled, display_width
+// (terminal columns, an emoji counts as two), rsplit_last_space and repeat are the project's own functions
 
 /// One banner line. `plain` is printed in the Plain, small and medium layouts; `fancy` (or `icon` + " " + `plain`
 /// when `fancy` is empty) in the large and x-large layouts.
-#[derive(Default)]
 pub struct Line {
-    pub icon: &'static str,
-    pub plain: String,
-    pub fancy: String
+    pub icon: str = "",
+    pub plain: str = "",
+    pub fancy: str = ""
 }
 
-impl Line {
-    pub fn new(icon: &'static str, plain: String) -> Self {
-        Line { icon, plain, fancy: String::new() }
-    }
+pub fn Line.new(icon: str, move plain: str) -> Line {
+    Line { icon: icon.clone(), plain }
+}
 
-    fn decorated(&self) -> String {
-        if !self.fancy.is_empty() {
-            self.fancy.clone()
-        } else if !self.icon.is_empty() {
-            format!("{} {}", self.icon, self.plain)
-        } else {
-            self.plain.clone()
-        }
+priv fn Line.decorated(line: Line) -> str {
+    if !line.fancy.is_empty() {
+        line.fancy.clone()
+    } else if !line.icon.is_empty() {
+        "${line.icon} ${line.plain}"
+    } else {
+        line.plain.clone()
     }
 }
 
@@ -20930,83 +20622,93 @@ impl Line {
 /// small layout; this package prints nothing after the banner.
 pub struct Banner {
     pub groups: Vec<Vec<Line>>,
-    pub micro: String
+    pub micro: str
+}
+
+priv fn push_lines(b: Banner, fancy: bool, mut out: str) {
+    for group in b.groups {
+        for line in group {
+            let text = if fancy { line.decorated() } else { line.plain.clone() }
+            out.push(text)
+            out.push("\n")
+        }
+    }
 }
 
 /// Builds the whole banner as ONE string in the layout the console width selects.
-pub fn render(b: &Banner) -> String {
-    let width = terminal_size().map(|(Width(w), _)| w as usize);
-    let plain_out = !std::io::stdout().is_terminal() || !output::emoji_enabled();
-    let mut out = String::new();
-    let lines = |fancy: bool, out: &mut String| {
-        for line in b.groups.iter().flatten() {
-            out.push_str(&if fancy { line.decorated() } else { line.plain.clone() });
-            out.push('\n');
-        }
-    };
+pub fn render(b: Banner) -> str {
+    let width = console_width()
+    let plain_out = !stdout_is_terminal() || !emoji_enabled()
+    let out = ""
     match width {
         // Plain
-        None => lines(false, &mut out),
-        Some(_) if plain_out => lines(false, &mut out),
+        .None => push_lines(b, false, mut out),
+        .Some(_) if plain_out => push_lines(b, false, mut out),
         // small: one line when it fits, otherwise the name and the URL on two lines
-        Some(w) if w < 40 => {
-            if b.micro.width() > w {
+        .Some(w) if w < 40 => {
+            if display_width(b.micro) > w {
                 // the URL has no spaces, so the last space separates it from a name that may have some
-                match b.micro.rsplit_once(' ') {
-                    Some((name, url)) => out.push_str(&format!("{name}\n{url}")),
-                    None => out.push_str(&b.micro)
+                match rsplit_last_space(b.micro) {
+                    .Some((name, url)) => out.push("$name\n$url"),
+                    .None => out.push(b.micro),
                 }
             } else {
-                out.push_str(&b.micro);
+                out.push(b.micro)
             }
-            out.push('\n');
+            out.push("\n")
         }
         // medium
-        Some(w) if w < 60 => lines(false, &mut out),
+        .Some(w) if w < 60 => push_lines(b, false, mut out),
         // large
-        Some(w) if w < 80 => lines(true, &mut out),
+        .Some(w) if w < 80 => push_lines(b, true, mut out),
         // x-large: the box when it fits, otherwise the large layout
-        Some(w) => match render_box(&b.groups, w) {
-            Some(boxed) => out.push_str(&boxed),
-            None => lines(true, &mut out)
-        }
+        .Some(w) => match render_box(b.groups, w) {
+            .Some(boxed) => out.push(boxed),
+            .None => push_lines(b, true, mut out),
+        },
     }
     out
 }
 
 /// Draws the rounded box sized to its widest line (display width: an emoji counts as two columns);
-/// None when it does not fit, so its border never wraps.
-fn render_box(groups: &[Vec<Line>], width: usize) -> Option<String> {
-    let inner = groups.iter().flatten().map(|l| l.decorated().width()).max().unwrap_or(0);
-    if inner + 6 > width {
-        return None;
-    }
-    let bar = "─".repeat(inner + 4);
-    let mut out = format!("╭{bar}╮\n");
-    for (i, group) in groups.iter().enumerate() {
-        if i > 0 {
-            out.push_str(&format!("├{bar}┤\n"));
-        }
+/// .None when it does not fit, so its border never wraps.
+priv fn render_box(groups: Vec<Vec<Line>>, width: u64) -> Option<str> {
+    let inner: u64 = 0
+    for group in groups {
         for line in group {
-            let f = line.decorated();
-            out.push_str(&format!("│  {}{}  │\n", f, " ".repeat(inner - f.width())));
+            inner = std.num.max(inner, display_width(line.decorated()))
         }
     }
-    out.push_str(&format!("╰{bar}╯\n"));
-    Some(out)
+    if inner + 6 > width {
+        return .None
+    }
+    let bar = repeat("─", inner + 4)
+    let out = "╭$bar╮\n"
+    for i in 0..groups.len() {
+        if i > 0 {
+            out.push("├$bar┤\n")
+        }
+        for line in groups[i] {
+            let f = line.decorated()
+            let pad = repeat(" ", inner - display_width(f))
+            out.push("│  $f$pad  │\n")
+        }
+    }
+    out.push("╰$bar╯\n")
+    .Some(out)
 }
 
-/// Writes the banner with ONE write while holding the stdout lock the logger's console writer uses.
-pub fn print(b: &Banner) {
-    let text = render(b);
-    let mut stdout = std::io::stdout().lock();
-    let _ = stdout.write_all(text.as_bytes());
+/// Writes the banner with ONE write. The logger's console writer must not interleave with it.
+pub fn print(b: Banner) needs { std.sys.Stdio } {
+    let text = render(b)
+    // a write failure is ignored
+    try { std.sys.Stdio.write_out(text)? } catch { _ => () }
 }
 ```
 
 ### Responsive Startup Banner
 
-**ONE banner, defined here. Every layout prints the same lines in the same order and only drops decoration to fit (the small layout is the one exception: it prints the name, the first URL and, when this start generated the token, the token alone); a project never adds a logo, ASCII art, a separate "Debug" line or any line that is not in the table.** The banner decides on COLUMNS only (rows are ignored because a banner scrolls). The server builds these lines in `server::banner` from one `ServerBannerInfo` and draws them with the ONE shared renderer, `common::banner` ("Banner Package"), which the client and agent use too.
+**ONE banner, defined here. Every layout prints the same lines in the same order and only drops decoration to fit (the small layout is the one exception: it prints the name, the first URL and, when this start generated the token, the token alone); a project never adds a logo, ASCII art, a separate "Debug" line or any line that is not in the table.** The banner decides on COLUMNS only (rows are ignored because a banner scrolls). The server builds these lines in `server.banner` from one `ServerBannerInfo` and draws them with the ONE shared renderer, `common.banner` ("Banner Package"), which the client and agent use too.
 
 **The lines, in this order, in every layout:**
 
@@ -21039,86 +20741,92 @@ The box is drawn only when it fits, so a border never wraps; a long URL in the o
 
 **Every binary that prints a banner uses this contract.** Only a headless or web-server start prints a startup banner (CLI, TUI and GUI print none, "Banner Package"), and it uses the four widths, the Plain rule, the box, the single write and the resize handling defined here. No binary prints ASCII art or a logo anywhere: not in a banner, a TUI header, `--version` or `--help`. Icons: 🚀 and 📦 on line 1, 🔒 (production) or 🔧 (development) on line 2, 📧 SMTP, 📡 Listening on, 👤 Running as, 🌐 each clearnet URL, 🔑 the admin token, ✅ Server started on. `--color` changes ANSI color only, never the layout.
 
-```text
+```blood
 // src/server/banner.blood
 
-use package::common::banner::{self as common, Banner, Line};
+// The shared banner types (common.banner.Banner, common.banner.Line, common.banner.print) are the
+// project's own "Banner Package"; t is the project's own translation function.
 
 // ServerBannerInfo is everything the server banner shows; the startup flow fills it from the resolved placeholders
 // ("Banner Placeholders (Must Be Defined)") and nothing else is read by the banner.
 pub struct ServerBannerInfo {
     // the ACTUAL executable name, or app_name when the project sets one
-    pub app_name: String,
-    pub version: String,
+    pub app_name: str,
+    pub version: str,
     // get_app_mode_string(): "production", "development" or "debug", plus " [debugging]" when debugging is on
-    pub app_mode: String,
+    pub app_mode: str,
     // "started on" value, "%B %d, %Y at %H:%M:%S %Z" in the server timezone
-    pub startup_datetime: String,
+    pub startup_datetime: str,
     // resolved clearnet URLs, one URL line each
-    pub urls: Vec<String>,
-    pub smtp_address: String,
+    pub urls: Vec<str>,
+    pub smtp_address: str,
     // the server.operator_token generated by THIS start, empty otherwise (the one-time first-start disclosure)
-    pub admin_token: String,
+    pub admin_token: str,
     // the effective user and group once startup's privilege handling is done, the global (public) IP and the bound port
-    pub run_user: String,
-    pub run_group: String,
-    pub global_ip: String,
-    pub port: String
+    pub run_user: str,
+    pub run_group: str,
+    pub global_ip: str,
+    pub port: str,
 }
 
 /// Maps the info onto the shared banner ("Banner Package"): ONE group, the lines of the table above in order.
-fn server_banner(info: &ServerBannerInfo) -> Banner {
-    let mode_icon = if info.app_mode.starts_with("development") { "🔧" } else { "🔒" };
-    let mut lines = vec![
-        Line::new("🚀", format!("{}: {}", info.app_name, info.version)),
-        Line::new(mode_icon, format!("{}: {}", i18n::t("cli.running_in_mode_label"), info.app_mode)),
-        Line::new("👤", format!("{}: {} {}", i18n::t("cli.banner_running_as_label"), info.run_user, info.run_group).trim_end().to_string()),
-    ];
+fn server_banner(info: ServerBannerInfo) -> common.banner.Banner {
+    let mode_icon = if info.app_mode.starts_with("development") { "🔧" } else { "🔒" }
+    let running_as = "${t("cli.banner_running_as_label")}: ${info.run_user} ${info.run_group}"
+    let lines = [
+        common.banner.Line.new("🚀", "${info.app_name}: ${info.version}"),
+        common.banner.Line.new(mode_icon, "${t("cli.running_in_mode_label")}: ${info.app_mode}"),
+        common.banner.Line.new("👤", running_as.trim()),
+    ]
     if !info.global_ip.is_empty() {
-        let host = if info.global_ip.contains(':') { format!("[{}]", info.global_ip) } else { info.global_ip.clone() };
-        lines.push(Line::new("📡", format!("{}: {}:{}", i18n::t("cli.banner_listening_label"), host, info.port)));
+        let host = if info.global_ip.contains(":") { "[${info.global_ip}]" } else { info.global_ip.clone() }
+        lines.push(common.banner.Line.new("📡", "${t("cli.banner_listening_label")}: ${host}:${info.port}"))
     }
     if !info.smtp_address.is_empty() {
-        lines.push(Line::new("📧", format!("{}: {}", i18n::t("cli.banner_smtp_label"), info.smtp_address)));
+        lines.push(common.banner.Line.new("📧", "${t("cli.banner_smtp_label")}: ${info.smtp_address}"))
     }
-    for url in &info.urls {
-        lines.push(Line::new("🌐", url.clone()));
+    for url in info.urls {
+        lines.push(common.banner.Line.new("🌐", url.clone()))
     }
     if !info.admin_token.is_empty() {
         // Inside the box: it is sized to its widest line, so the token is never wrapped or truncated ("First-start disclosure")
-        lines.push(Line::new("🔑", format!("{}: {} ({})", i18n::t("cli.banner_admin_token_label"), info.admin_token, i18n::t("cli.banner_shown_once"))));
+        lines.push(common.banner.Line.new("🔑", "${t("cli.banner_admin_token_label")}: ${info.admin_token} (${t("cli.banner_shown_once")})"))
     }
-    lines.push(Line::new("✅", format!("{} {}", i18n::t("cli.banner_started_label"), info.startup_datetime)));
-    Banner {
-        groups: vec![lines],
-        micro: match info.urls.first() {
-            Some(url) => format!("{} {}", info.app_name, url),
-            None => info.app_name.clone()
-        }
+    lines.push(common.banner.Line.new("✅", "${t("cli.banner_started_label")} ${info.startup_datetime}"))
+    let micro = if info.urls.len() > 0 {
+        "${info.app_name} ${info.urls[0]}"
+    } else {
+        info.app_name.clone()
+    }
+    common.banner.Banner {
+        groups: [lines],
+        micro,
     }
 }
 
 /// Prints the server banner through the shared renderer: one write, the layout by console width.
-pub fn print_server_startup_banner(info: &ServerBannerInfo) {
-    common::print(&server_banner(info));
+pub fn print_server_startup_banner(info: ServerBannerInfo) needs { std.sys.Stdio } {
+    common.banner.print(server_banner(info))
 }
 ```
 
 **Terminal Size Detection on Startup:**
-```text
+```blood
 // In main.blood or server init
-pub fn init_terminal_size(runtime: &mut RuntimeState, config: &Config) {
-    let (width, height) = terminal_size::terminal_size()
-        .map(|(terminal_size::Width(w), terminal_size::Height(h))| (w as usize, h as usize))
-        .unwrap_or((0, 0));
+// console_size() -> Option<(u64, u64)> and log_debug are the project's own helpers
+pub fn init_terminal_size(mut runtime: RuntimeState, config: Config) {
+    let (width, height) = match console_size() {
+        .Some((w, h)) => (w, h),
+        .None => (0, 0),
+    }
 
     // Store for use throughout application
-    runtime.terminal_width = width;
-    runtime.terminal_height = height;
+    runtime.terminal_width = width
+    runtime.terminal_height = height
 
     // Log terminal size in debug mode
     if config.debug {
-        log::debug!("Terminal size: {}x{}", width, height);
+        log_debug("Terminal size: ${width}x${height}")
     }
 }
 ```
@@ -21126,58 +20834,46 @@ pub fn init_terminal_size(runtime: &mut RuntimeState, config: &Config) {
 **Resize Handling (for long-running servers):**
 
 ```text
-// --- resize_unix.blood ---
-// cfg(not(windows))
+resize_unix.blood (every platform except Windows)
 
-// Handle SIGWINCH for terminal resize (Unix only)
-#[cfg(not(target_os = "windows"))]
-pub async fn watch_terminal_size(ctx: tasks::sync::watch::Receiver<()>, runtime: Arc<Mutex<RuntimeState>>) {
-    use tasks::signal::unix::{signal, SignalKind};
-    let mut sigwinch = signal(SignalKind::window_change()).expect("failed to register SIGWINCH");
+watch_terminal_size(shutdown signal, shared runtime state):
+Handle SIGWINCH for terminal resize (Unix only)
+1. Register a SIGWINCH handler. If registration fails, abort with
+   "failed to register SIGWINCH".
+2. Loop, waiting for whichever happens first:
+   - the shutdown signal changes: return;
+   - SIGWINCH arrives: read the terminal size; when a size is available,
+     lock the runtime state and store terminal_width and terminal_height.
 
-    loop {
-        tasks::select! {
-            _ = ctx.changed() => return,
-            _ = sigwinch.recv() => {
-                if let Some((terminal_size::Width(w), terminal_size::Height(h))) = terminal_size::terminal_size() {
-                    let mut state = runtime.lock().await;
-                    state.terminal_width = w as usize;
-                    state.terminal_height = h as usize;
-                }
-            }
-        }
-    }
-}
+not supported yet (researched 2026-12): receiving SIGWINCH; added as
+Blood supports it.
 ```
 
-```text
+```blood
 // --- resize_windows.blood ---
-// cfg(target_os = "windows")
+// built for Windows only
 
 // Handle terminal resize (Windows - polling based)
 // Windows doesn't have SIGWINCH, so poll periodically
-#[cfg(target_os = "windows")]
-pub async fn watch_terminal_size(mut ctx: tasks::sync::watch::Receiver<()>, runtime: Arc<Mutex<RuntimeState>>) {
-    let mut interval = tasks::time::interval(std::time::Duration::from_millis(500));
-    let mut last_width = 0usize;
-    let mut last_height = 0usize;
+// console_size() and sleep_ms (a cancellable delay over std.tasks.sleep) are the project's own helpers.
+// Run it in a fork; cancelling shutdown is the shutdown signal.
+pub fn watch_terminal_size(shutdown: std.tasks.CancelToken, runtime: std.sync.Shared<std.sync.Mutex<RuntimeState>>)
+needs { std.tasks.Tasks } {
+    let last_width: u64 = 0
+    let last_height: u64 = 0
 
-    loop {
-        tasks::select! {
-            _ = ctx.changed() => return,
-            _ = interval.tick() => {
-                if let Some((terminal_size::Width(w), terminal_size::Height(h))) = terminal_size::terminal_size() {
-                    let (w, h) = (w as usize, h as usize);
-                    if w != last_width || h != last_height {
-                        last_width = w;
-                        last_height = h;
-                        let mut state = runtime.lock().await;
-                        state.terminal_width = w;
-                        state.terminal_height = h;
-                    }
-                }
+    while !shutdown.is_cancelled() {
+        if console_size() is .Some((w, h)) {
+            if w != last_width || h != last_height {
+                last_width = w
+                last_height = h
+                std.sync.Shared.with_mutex(runtime, { mut state =>
+                    state.terminal_width = w
+                    state.terminal_height = h
+                })
             }
         }
+        sleep_ms(500)
     }
 }
 ```
@@ -21224,16 +20920,16 @@ Displayed immediately after the header line, before URLs. Shows current mode and
 | 443 | HTTPS | `https://host` |
 | Other | Depends on config | `{proto}://host:{port}` |
 
-```text
-pub fn format_url(host: &str, port: u16, is_https: bool) -> String {
-    let proto = if is_https || port == 443 { "https" } else { "http" };
+```blood
+pub fn format_url(host: str, port: u16, is_https: bool) -> str {
+    let proto = if is_https || port == 443 { "https" } else { "http" }
 
     // Always strip :80 and :443
     if port == 80 || port == 443 {
-        return format!("{}://{}", proto, host);
+        return "${proto}://${host}"
     }
 
-    format!("{}://{}:{}", proto, host, port)
+    "${proto}://${host}:${port}"
 }
 ```
 
@@ -21407,7 +21103,7 @@ Default `text` layout:
 | Scheduler / background task activity (started, completed, skipped, failed, next run) | Log files only |
 | `healthcheck_self` results and all incoming health probe requests (Docker/compose healthchecks, k8s probes, uptime monitors) | Log files only (successful health hits are already excluded from `access.log` by default) |
 | Recurring internal work — cache maintenance, metrics collection, certificate renewal checks, heartbeats, cleanup tasks | Log files only |
-| Per-request lines, in every mode (debug included) | `access.log` only, written by the project's own access-log middleware in `logging.access_log.format` (default `apache`, "Access Log Formats"); the debug request and response detail goes to `debug.log`. A router's or framework's built-in request logger (`tower_http::trace::TraceLayer` with its default `Blood logging APIs` output, or `println!`/`eprintln!` request lines) is never mounted |
+| Per-request lines, in every mode (debug included) | `access.log` only, written by the project's own access-log middleware in `logging.access_log.format` (default `apache`, "Access Log Formats"); the debug request and response detail goes to `debug.log`. A router's or framework's built-in request logger (a built-in request-logging middleware with its default `std.Log` output, or print-style request lines) is never mounted |
 
 **The console after the banner shows ONLY:** WARN/ERROR conditions, direct responses
 to interactive commands, and shutdown messages. Everything else is log-file material
@@ -21595,7 +21291,7 @@ The release artifact is inspected and tested without the source checkout before 
 **Reserved Names (MUST block from registration):**
 
 ```text
-let reserved_names: Vec<&str> = vec![
+let reserved_names: Vec<str> = [
     // System routes
     "api", "server", "static", "assets", "healthz", "health", "status", "metrics", "version",
     "webhook", "webhooks", "internal", "private", "public", "well-known", "cgi-bin", "tmp", "temp",
@@ -21631,7 +21327,7 @@ let reserved_names: Vec<&str> = vec![
     "sitemap", "robots", "favicon", "manifest", "browserconfig.xml", "sw.js", "service-worker.js",
 
     // Project-specific (add yours in IDEA.md)
-];
+]
 ```
 
 **Reserved-name matching (applies to EVERY name a user, org, project or admin can choose):** the check runs on usernames, org and team slugs, project resource slugs, vanity routes and short codes or aliases (a link shortener's `/{code}` included), not only on registration. A candidate is reserved when, after trimming, lowercasing, Unicode NFKC normalization and removing one leading `@`:
@@ -21647,48 +21343,50 @@ The reserved list is checked BEFORE collision lookups, never loosened by configu
 
 **ALL routes MUST normalize URLs before processing. Apply this middleware right after the request ID and the logger, which run first so that a normalization redirect already carries `X-Request-ID` and gets its log entry.**
 
-```text
+```blood
 // url_normalize normalizes URLs for consistent routing:
 // - Removes trailing slashes (except for root "/")
 // - Redirects to the canonical URL if normalization changed the path: 301 for GET/HEAD, 308 for other methods
-pub fn url_normalize_layer() -> impl Layer<
-    http::routing::Route,
-    Service = impl http_middleware::Service<Request<Body>>,
-> {
-    http::middleware::from_fn(url_normalize_middleware)
+
+pub enum Normalized {
+    Route { path: str },
+    Redirect { response: http.Response },
 }
 
-async fn url_normalize_middleware(
-    req: Request<Body>,
-    next: http::middleware::Next,
-) -> impl IntoResponse {
-    let path = req.uri().path().to_owned();
+// The server entry calls this before routing and after the request ID and logger.
+// path and query are the request's own; query is .None when the URL has no "?".
+fn url_normalize(method: http.Method, raw_path: str, query: Option<str>) -> Normalized {
+    let path = raw_path.clone()
 
     // Root path "/" stays as-is
     if path == "/" {
-        return next.run(req).await.into_response();
+        return .Route { path }
     }
 
     // Remove trailing slash (canonical form: no trailing slash)
-    if path.ends_with('/') {
-        let last_segment = &path[path.rfind('/').unwrap_or(0)..];
+    if path.ends_with("/") {
+        let last_slash: u64 = 0
+        for i in 0..path.len() {
+            if path.byte(i) == '/' { last_slash = i }
+        }
+        let last_segment: view str = path[last_slash..path.len()]
         // Exception: explicit file requests (e.g., /dir/index.html)
-        if !last_segment.contains('.') {
-            let canonical = path.trim_end_matches('/');
-            let query = req.uri().query();
-            let location = match query {
-                Some(q) => format!("{}?{}", canonical, q),
-                None => canonical.to_owned()
-            };
-            // 301 for GET/HEAD; 308 for every other method so it is replayed with the same method and body
-            if req.method() == http::http::Method::GET || req.method() == http::http::Method::HEAD {
-                return (http::http::StatusCode::MOVED_PERMANENTLY, [(http::http::header::LOCATION, location)]).into_response();
+        if !last_segment.contains(".") {
+            let canonical = path.clone()
+            while canonical.ends_with("/") {
+                canonical = canonical[0..canonical.len() - 1].clone()
             }
-            return Redirect::permanent(&location).into_response();
+            let location = match query {
+                .Some(q) => "${canonical}?${q}",
+                .None => canonical.clone(),
+            }
+            // 301 for GET/HEAD; 308 for every other method so it is replayed with the same method and body
+            let status: u16 = if method is .Get | .Head { 301 } else { 308 }
+            return .Redirect { response: http.Response.empty(status).with_header("Location", location) }
         }
     }
 
-    next.run(req).await.into_response()
+    .Route { path }
 }
 ```
 
@@ -21747,33 +21445,29 @@ async fn url_normalize_middleware(
 
 **ALL frontend routes with CRUD operations MUST work in BOTH modes:**
 
-```text
-fn detect_client_type(req: &Request) -> &'static str {
+```blood
+fn detect_client_type(req: http.Request) -> str {
     // 1. Explicit Accept header preference (JSON first, matching the frontend priority table)
-    let accept = req
-        .headers()
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    let accept = req.header("accept") ?? ""
     if accepts_explicit(accept, "application/json") {
-        return "json";
+        return "json"
     }
     if accepts_explicit(accept, "text/html") {
-        return "html";
+        return "html"
     }
     if accepts_explicit(accept, "text/plain") {
-        return "text";
+        return "text"
     }
 
     // 3. Text-mode browsers (lynx, w3m, links, ...) are a browser class -
     // they receive the no-JS HTML alternative (see is_text_browser)
     if is_text_browser(req) {
-        return "html";
+        return "html"
     }
 
     // 4. Known HTTP tools get formatted text; an empty User-Agent defaults to HTML.
     if is_http_tool(req) {
-        return "text";
+        return "text"
     }
 
     // 5. Default: every other client, including unrecognized ones, is treated as a browser (HTML)
@@ -22694,7 +22388,7 @@ document.addEventListener('click', function(e) {
 
 | # | Rule | Wrong (seen in real projects) | Right |
 |---|------|-------------------------------|-------|
-| 1 | **Stylesheets** are `common.css`, `components.css`, `public.css`, `admin.css` (plain CSS, no template actions inside) and the generated `runtime.css`; vendored files live under `static/vendor/` | `*.css.tmpl` with `{{.Dark.Primary}}` inside, `style.css`, `theme.css`, `app.css`, a `<style>` block, one file per page | A project palette is set through `branding.accent` and the generated `runtime.css` only |
+| 1 | **Stylesheets** are `common.css`, `components.css`, `public.css`, `admin.css` (plain CSS, no template holes inside) and the generated `runtime.css`; vendored files live under `static/vendor/` | `*.css.tmpl` with `${dark.primary}` inside, `style.css`, `theme.css`, `app.css`, a `<style>` block, one file per page | A project palette is set through `branding.accent` and the generated `runtime.css` only |
 | 2 | **No CSS framework** and no framework output: no Tailwind, Bootstrap, Font Awesome, no compiled-component classes | `flex items-center py-2 rounded-md text-sm`, `fas fa-copy`, `svelte-1gf5iup`, `tw-bg-opacity` | `.cluster`, `.stack`, `.grid`, `.btn`, `.icon` and the utilities of "Utilities" |
 | 3 | **Token names** are exactly those of "CSS Variable Reference" and "Additional tokens", plus a component property `--{component}-{property}` or a project token `--{project}-{name}` ("Additional tokens"); a name outside them is a defect, a defined component or project token that nothing uses is a defect; the scale tokens of the "CSS Variable Reference" block are defined whole and are exempt (an entry such as `--space-10` without a consumer is not a defect) | `--accent`, `--bg`, `--border`, `--text`, `--primary`, `--color-text-primary`, `--color-bg-tertiary`, `--color-on-accent`, `--font-family`, `--border-radius` | "Token name map" below |
 | 4 | **Contrast of a color pair** is computed by the lint from the hex values of both themes: `--color-primary` on `--color-on-primary`, `--color-error` on `--color-on-error`, `--color-text`, `--color-muted` and `--color-border-strong` on `--color-bg` and `--color-bg-card`, each at least 4.5:1 (the border at least 3:1). `--color-on-primary` and `--color-on-error` are defined per theme, never one fixed `#ffffff` | A pastel primary with `color: #fff` (1.6:1), `--color-on-accent: #ffffff` in both themes | The pair of the reference palette, or a darker or lighter step until the lint passes |
@@ -23652,7 +23346,7 @@ This rule governs the entire spec — it is not restricted to buttons, not restr
 
 | Rule | Description | Details |
 |------|-------------|---------|
-| **Askama Templates** | ALL HTML uses Askama (type-safe, compiled) | See Template Rules below |
+| **`html` Templates** | ALL HTML uses the `html` package (type-safe, compiled) | See Template Rules below |
 | **Pure Vanilla JS** | NO frameworks | See JavaScript Rules below |
 | **CSS-First** | Prefer CSS over JS | See CSS Rules below |
 | **NO JS Alerts** | Use custom modals/toasts | See UI Components below |
@@ -24288,28 +23982,33 @@ document.querySelectorAll(".site-banner .site-banner-dismiss").forEach((form) =>
 
 **Theme Cycle Logic (this is what makes repeated clicks keep working):** the button's POST target is never a hardcoded value — it is always the *next* mode after whatever the server just rendered, computed server-side from the current `theme` cookie via `next_theme()`. A hardcoded target (e.g. a button that always submits `"light"`) is the classic bug: the first click changes the theme away from the default, but every click after that resubmits the same value and nothing changes. Computing the target from actual current state on every render is what prevents that.
 
-```text
+```blood
 // next_theme returns the next mode in the cycle: dark -> light -> auto -> dark.
 // Called when rendering the toggle button so its target is always derived
 // from the theme actually in effect for this request - never a fixed value.
-fn next_theme(current: &str) -> &'static str {
+fn next_theme(current: str) -> str {
     match current {
         "dark" => "light",
         "light" => "auto",
-        _ => "dark", // "auto" or empty/unset
+        // "auto" or empty/unset
+        _ => "dark",
     }
 }
 ```
 
 **HTML Structure:**
-```html
-<form action="/server/preferences" method="POST" class="theme-toggle-form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <input type="hidden" name="theme" value="{{ next_theme(theme) }}">
-  <button type="submit" class="theme-button" aria-label="Switch theme (currently {{ theme }})" title="Switch theme">
-    <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
-  </button>
-</form>
+```blood
+fn theme_toggle(page: PageContext) -> html.Html {
+    html"""
+        <form action="/server/preferences" method="POST" class="theme-toggle-form">
+          <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+          <input type="hidden" name="theme" value="${next_theme(page.theme)}">
+          <button type="submit" class="theme-button" aria-label="Switch theme (currently ${page.theme})" title="Switch theme">
+            <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
+          </button>
+        </form>
+        """
+}
 ```
 
 **CSS for Header Actions:**
@@ -24341,17 +24040,21 @@ fn next_theme(current: &str) -> &'static str {
 **Without a session (no per-system-user `sys_` token, no admin token — PART 28), the header MUST still expose a way to reach Preferences and switch theme. Do NOT rely on the footer alone for this**: a footer link satisfies "reachable" but not "discoverable" — the header is where users look first.
 
 **Guest Header HTML Structure (same `.site-header-actions` region the user menu would otherwise occupy):**
-```html
-<div class="site-header-actions">
-  <a href="/server/preferences" class="site-header-link" aria-label="Preferences">⚙️</a>
-  <form action="/server/preferences" method="POST" class="theme-toggle-form">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="theme" value="{{ next_theme(theme) }}">
-    <button type="submit" class="theme-button" aria-label="Switch theme (currently {{ theme }})" title="Switch theme">
-      <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
-    </button>
-  </form>
-</div>
+```blood
+fn actions_guest(page: PageContext) -> html.Html {
+    html"""
+        <div class="site-header-actions">
+          <a href="/server/preferences" class="site-header-link" aria-label="Preferences">⚙️</a>
+          <form action="/server/preferences" method="POST" class="theme-toggle-form">
+            <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+            <input type="hidden" name="theme" value="${next_theme(page.theme)}">
+            <button type="submit" class="theme-button" aria-label="Switch theme (currently ${page.theme})" title="Switch theme">
+              <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
+            </button>
+          </form>
+        </div>
+        """
+}
 ```
 
 No JS required — the button is a real form submit whose target is the server-computed next mode (dark → light → auto → dark), so repeated clicks keep cycling; it sets the `theme` cookie server-side and redirects back (303 See Other), exactly like the authenticated theme toggle. External JS may preview the theme class instantly but never replaces the submit (progressive enhancement, not a requirement).
@@ -24638,34 +24341,27 @@ textarea:user-invalid {
 
 The Blood HTTP package server serves the manifest and service worker as static files from the embedded assets ("Embedded Assets"). The `/manifest.json` and `/sw.js` routes are registered on the router:
 
-```text
-use http::{Router, routing::get};
-pub fn pwa_routes() -> Router {
-    Router::new()
-        .route("/manifest.json", get(serve_manifest))
-        .route("/sw.js", get(serve_service_worker))
+```blood
+// static_asset(name) -> Option<Vec<u8>> is the project's own lookup in the embedded assets
+pub fn pwa_routes(mut b: http.RouterBuilder, manifest_id: u32, sw_id: u32) fails { http.RouteConflict } {
+    b.add(.Get, "/manifest.json", manifest_id)?
+    b.add(.Get, "/sw.js", sw_id)?
 }
 
-async fn serve_manifest() -> impl http::response::IntoResponse {
-    match StaticAssets::get("manifest.json") {
-        Some(content) => (
-            [(http::http::header::CONTENT_TYPE, "application/manifest+json")],
-            content.data,
-        ).into_response(),
-        None => http::http::StatusCode::NOT_FOUND.into_response()
+fn serve_manifest() -> http.Response {
+    match static_asset("manifest.json") {
+        .Some(content) => http.Response.bytes(200, content.clone())
+            .with_content_type("application/manifest+json"),
+        .None => http.Response.status(404),
     }
 }
 
-async fn serve_service_worker() -> impl http::response::IntoResponse {
-    match StaticAssets::get("sw.js") {
-        Some(content) => (
-            [
-                (http::http::header::CONTENT_TYPE, "application/javascript"),
-                (http::http::header::CACHE_CONTROL, "no-cache"),
-            ],
-            content.data,
-        ).into_response(),
-        None => http::http::StatusCode::NOT_FOUND.into_response()
+fn serve_service_worker() -> http.Response {
+    match static_asset("sw.js") {
+        .Some(content) => http.Response.bytes(200, content.clone())
+            .with_content_type("application/javascript")
+            .with_header("Cache-Control", "no-cache"),
+        .None => http.Response.status(404),
     }
 }
 ```
@@ -25834,26 +25530,30 @@ if (new URLSearchParams(window.location.search).get('source') === 'pwa') {
 | Web Share Target | Yes | No |
 
 **iOS-specific meta tags:**
-```html
-<head>
-  <!-- Standard manifest -->
-  <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#000000">
+```blood
+fn pwa_head() -> html.Html {
+    html"""
+        <head>
+          <!-- Standard manifest -->
+          <link rel="manifest" href="/manifest.json">
+          <meta name="theme-color" content="#000000">
 
-  <!-- iOS-specific -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="{app_name}">
-  <link rel="apple-touch-icon" href="{{ asset("icons/icon-180.png") }}">
+          <!-- iOS-specific -->
+          <meta name="apple-mobile-web-app-capable" content="yes">
+          <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+          <meta name="apple-mobile-web-app-title" content="{app_name}">
+          <link rel="apple-touch-icon" href="${asset("icons/icon-180.png")}">
 
-  <!-- iOS splash screens -->
-  <link rel="apple-touch-startup-image"
-        href="{{ asset("splash/iphone-1179x2556.png") }}"
-        media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3)">
-  <link rel="apple-touch-startup-image"
-        href="{{ asset("splash/iphone-1284x2778.png") }}"
-        media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3)">
-</head>
+          <!-- iOS splash screens -->
+          <link rel="apple-touch-startup-image"
+                href="${asset("splash/iphone-1179x2556.png")}"
+                media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3)">
+          <link rel="apple-touch-startup-image"
+                href="${asset("splash/iphone-1284x2778.png")}"
+                media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3)">
+        </head>
+        """
+}
 ```
 
 **iOS and every browser without `beforeinstallprompt`:** the static steps of the Help install section ("Install Action") are the whole answer. They are server-rendered text; nothing detects the browser, and no modal, dialog or install instruction appears anywhere else.
@@ -25887,43 +25587,47 @@ async function requestPersistentStorage() {
 | **Optimized** | Maskable icon | At least one with `purpose: maskable` |
 
 **Full HTML head for PWA compliance:**
-```html
-<!DOCTYPE html>
-<html lang="{{ lang }}" dir="{{ dir }}">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#000000">
-  <meta name="description" content="{app_description}">
+```blood
+fn app_shell(page: PageContext) -> html.Html {
+    html"""
+        <!DOCTYPE html>
+        <html lang="${page.lang}" dir="${page.dir}">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <meta name="theme-color" content="#000000">
+          <meta name="description" content="{app_description}">
 
-  <!-- PWA Manifest -->
-  <link rel="manifest" href="/manifest.json">
+          <!-- PWA Manifest -->
+          <link rel="manifest" href="/manifest.json">
 
-  <!-- Icons -->
-  <link rel="icon" type="image/png" sizes="32x32" href="{{ asset("icons/favicon-32.png") }}">
-  <link rel="icon" type="image/png" sizes="16x16" href="{{ asset("icons/favicon-16.png") }}">
-  <link rel="apple-touch-icon" href="{{ asset("icons/icon-180.png") }}">
+          <!-- Icons -->
+          <link rel="icon" type="image/png" sizes="32x32" href="${asset("icons/favicon-32.png")}">
+          <link rel="icon" type="image/png" sizes="16x16" href="${asset("icons/favicon-16.png")}">
+          <link rel="apple-touch-icon" href="${asset("icons/icon-180.png")}">
 
-  <!-- iOS specific -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="{app_name}">
+          <!-- iOS specific -->
+          <meta name="apple-mobile-web-app-capable" content="yes">
+          <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+          <meta name="apple-mobile-web-app-title" content="{app_name}">
 
-  <title>{app_name}</title>
-  <link rel="stylesheet" href="{{ asset("css/common.css") }}">
-  <link rel="stylesheet" href="{{ asset("css/components.css") }}">
-  <link rel="stylesheet" href="{{ asset("css/public.css") }}">
-</head>
-<body>
-  <!-- Offline indicator -->
-  <div id="offline-indicator" aria-live="polite"></div>
+          <title>{app_name}</title>
+          <link rel="stylesheet" href="${asset("css/common.css")}">
+          <link rel="stylesheet" href="${asset("css/components.css")}">
+          <link rel="stylesheet" href="${asset("css/public.css")}">
+        </head>
+        <body>
+          <!-- Offline indicator -->
+          <div id="offline-indicator" aria-live="polite"></div>
 
-  <!-- App content -->
-  <div id="app"></div>
+          <!-- App content -->
+          <div id="app"></div>
 
-  <script src="{{ asset("js/app.js") }}"></script>
-</body>
-</html>
+          <script src="${asset("js/app.js")}"></script>
+        </body>
+        </html>
+        """
+}
 ```
 
 **Run Lighthouse audit:**
@@ -26070,38 +25774,39 @@ Canonical shape is defined in PART 13 — this is a summary, not a re-definition
 
 **All consumers (WebUI, external tools) parse the same way:**
 
-```text
-use data::{Deserialize, Serialize};
-use serde_json::Value;
-
+```blood
 // Universal API response parser - works for server, client
-#[derive(Debug, Serialize, Deserialize)]
+@derive(std.Json)
 pub struct ApiResponse {
     pub ok: bool,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub details: Option<serde_json::Value>
+    @std.Json(omit_empty)
+    pub data: Option<std.json.Value>,
+    @std.Json(omit_empty)
+    pub error: Option<str>,
+    @std.Json(omit_empty)
+    pub message: Option<str>,
+    @std.Json(omit_empty)
+    pub details: Option<std.json.Value>,
 }
 
-pub fn parse_api_response(body: &[u8]) -> Result<ApiResponse, serde_json::Error> {
-    serde_json::from_slice(body)
+@derive(Show)
+pub struct ApiFailure { text: str }
+
+pub fn parse_api_response(body: [u8]) -> ApiResponse fails { std.Malformed, std.json.Bad } {
+    std.json.decode<ApiResponse>(std.text.from_utf8_slice(body)?)?
 }
 
 // Usage in client
-fn handle_response(body: &[u8]) -> Error::Result<Value> {
-    let resp = parse_api_response(body)?;
+// .None stands for a JSON null result
+fn handle_response(body: [u8]) -> Option<std.json.Value> fails { std.Malformed, std.json.Bad, ApiFailure } {
+    let resp = parse_api_response(body)?
     if !resp.ok {
-        let error = resp.error.as_deref().unwrap_or("UNKNOWN");
-        let message = resp.message.as_deref().unwrap_or("unknown error");
-        return Err(Error::Error!("{}: {}", error, message));
+        let error = resp.error.clone() ?? "UNKNOWN"
+        let message = resp.message.clone() ?? "unknown error"
+        fail ApiFailure { text: "${error}: ${message}" }
     }
     // Success: use resp.data
-    Ok(resp.data.unwrap_or(Value::Null))
+    resp.data.clone()
 }
 ```
 
@@ -26238,41 +25943,42 @@ A route opts into bare-value output only by declaring a primary value; there is 
 
 **Route definition (the one contract every HTTP route is registered from).** The RouteRegistry owns API, PAGE and INTERNAL routes. A route is registered once, as a `Route` value, and the router, llms.txt and the text serializer all read that same value, so nothing is declared twice:
 
-```text
+```blood
+// RouteKind and Auth are the project's own enums; Schema is its own request/response schema type
 pub struct Route {
     // GET, POST, PUT, PATCH, DELETE (HEAD is implied by every GET, OPTIONS is answered by the CORS middleware: neither is registered)
-    pub method: Method,
+    pub method: http.Method,
     // api, page or internal: the class the route is compared under (api: router and inventory; page: router, inventory and, for a rendered page, the PageRegistry; internal: router and inventory only). The registry checks it against the Path (a path under /api/ or the /mcp alias is api, except that every metrics route, including /api/metrics[/{service}] and /api/{api_version}/server/metrics[/{service}], is internal: the metrics routes are in no MCP tool list or llms.txt document, yet they are never content-negotiated; the debug and local-CLI control routes are internal; every other route is page, with ONE exception: the OIDC back-channel logout receiver `POST /server/auth/oidc/{provider}/backchannel-logout` is a server-to-server protocol route outside `/api/` and is api, with Auth `signed`, in no MCP tool list and no PageRegistry) and rejects a contradiction. Internal is true exactly when Kind is internal
     pub kind: RouteKind,
     // The versioned path, for example /api/{api_version}/jokes/{id}
-    pub path: &'static str,
+    pub path: str,
     // Unique, camelCase: listJokes
-    pub operation_id: &'static str,
+    pub operation_id: str,
     // One line; feeds llms.txt and the MCP tool description
-    pub summary: &'static str,
+    pub summary: str,
     // None, Owner, Operator, Token (any valid Bearer token, owner or linked: the MCP endpoint), Service (a per-service metrics token) Setup (the one-time setup Bearer token, valid only while setup is pending: the setup API routes), Session (a signed-in session: the web session cookie, plus a Bearer token of the same account on a route whose row of the auth-exceptions table says Bearer, such as logout), Partial (the mid-login `partial_token`: the 2FA and recovery-key routes) or Signed (no cookie and no Bearer: the signed token or message in the request is the credential, such as the OIDC back-channel logout receiver and the SAML ACS and SLO callback)
     pub auth: Auth,
     // Listed in llms.txt (public and authenticated routes; never operator-only or service ones). Listed does NOT limit MCP: the MCP tool list is generated for every route the caller's token may call, never the service routes, the setup routes, the `Signed` routes and the routes with `internal` set
     pub listed: bool,
     pub internal: bool,
     // None means always mounted; otherwise this is its stable config predicate (`mounted-when`).
-    pub mounted_when: Option<&'static str>,
+    pub mounted_when: Option<str>,
     // Request and response schemas; the response struct's declared field order is the text output order
-    pub request: Option<SchemaFn>,
-    pub response: SchemaFn,
+    pub request: Option<fn() -> Schema>,
+    pub response: fn() -> Schema,
     // Success status when it is not 200 (201, 202, 204) and the error statuses the operation answers; parameters and
     // headers come from the request schema
     pub status: Option<u16>,
-    pub errors: &'static [u16],
+    pub errors: Vec<u16>,
     // Name of the response field returned bare in text output
-    pub primary: Option<&'static str>,
+    pub primary: Option<str>,
     // Default {message} of the text serializer; None means the operation default
-    pub message: Option<&'static str>,
+    pub message: Option<str>,
     // Some: the route answers with this binary media type (an image, a file) and skips text and JSON negotiation
-    pub binary: Option<&'static str>,
+    pub binary: Option<str>,
     // standard (None), upload, download, stream or job: which deadlines apply ("Timeouts Follow the Request's Class")
-    pub class: Option<&'static str>,
-    pub handler: Handler
+    pub class: Option<str>,
+    pub handler: fn(http.Request) -> http.Response,
 }
 ```
 
@@ -26315,37 +26021,20 @@ pub struct Route {
 
 **Why:** Ensures consistent parsing, clean terminal output, proper file concatenation.
 
-```text
-use http::{
-    response::{IntoResponse, Response},
-    http::{header, StatusCode},
-    Json
-};
-use data::Serialize;
-
+```blood
 // Server response helper — JSON with trailing newline
-pub fn write_json<T: Serialize>(data: T) -> Response {
-    // http's Json extractor serializes with trailing newline via serde_json
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/json")],
-        Json(data),
-    )
-        .into_response()
+pub fn write_json<T: std.Json>(data: T) -> http.Response {
+    // std.json.encode adds no newline, so append the single trailing newline here
+    http.Response.text(200, "${std.json.encode(data)}\n").with_content_type("application/json")
 }
 
 // Server response helper — plain text with trailing newline
-pub fn write_text(text: impl Into<String>) -> Response {
-    let mut body = text.into();
-    if !body.ends_with('\n') {
-        body.push('\n');
+pub fn write_text(move text: str) -> http.Response {
+    let body = text
+    if !body.ends_with("\n") {
+        body.push("\n")
     }
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        body,
-    )
-        .into_response()
+    http.Response.text(200, body).with_content_type("text/plain; charset=utf-8")
 }
 ```
 
@@ -26507,9 +26196,9 @@ See **JavaScript Rules** section below for `app.js` structure.
 -->
 ```
 
-### Askama Templates
+### `html` Package Templates
 
-**ALL frontend HTML MUST use the `askama` package for type-safe templating.**
+**ALL frontend HTML MUST use the `html` package for type-safe templating.**
 
 **Untrusted-content rule:** pasted text, repo blobs, markdown files, and any user-submitted file content are data, not templates. Follow PART 11 "Untrusted File / Rich Content Handling" and NEVER pass user-controlled content as raw HTML unless it came from a sanitizer for an explicitly approved field.
 
@@ -26521,13 +26210,13 @@ See **JavaScript Rules** section below for `app.js` structure.
 
 | Location | Purpose |
 |----------|---------|
-| `src/server/templates/` | All `.html` askama template files |
+| `src/server/templates/` | All HTML template sources (`html"..."` literals) |
 | `src/server/templates/partials/` | Reusable template partials |
 | `src/server/templates/layouts/` | Base layouts |
 | `src/server/templates/pages/` | Page-specific templates |
 | `src/server/static/` | Static assets (CSS, JS, images) |
 
-**Template Structure (the same in every project; the engine is Askama (the `askama` package, compile-time checked), `.html` files):**
+**Template Structure (the same in every project; the engine is the `html` package (`html"..."` literals compiled into the binary; separate `.html` template files are not supported yet (researched 2026-12), so the `.html` names below are logical template names)):**
 ```
 src/server/templates/
 ├── layouts/
@@ -26566,7 +26255,7 @@ src/server/templates/
 
 **Render order of `base.html`:** `<!DOCTYPE html>`, `<html lang dir class="theme-…">`, the `head` partial, `<body>`, `skip_links`, `banner_dock`, the layout's chrome (public and account: `public/header`; admin: `admin/header` and `admin/sidebar`), `<main id="main-content" class="site-main">` holding the page block (account pages: `account/subnav` first), the layout's footer (`public/footer` or `admin/footer`), `public/nav_drawer` (public and account), `toast`, `confirm_dialog`, `scripts`.
 
-**Engine (Askama).** `layouts/base.html` is the root; each layout `{% extends "layouts/base.html" %}` and fills `{% block body %}`; each page `{% extends "layouts/public.html" %}` (or `account.html`, `admin.html`) and fills `{% block content %}`; partials are `{% include "partials/…" %}`. The header actions variant is chosen in the template from the page context (`signed_in`), never by a second header.
+**Engine (`html` package).** `layouts/base.html` is the root render function; each layout `layouts/public.html` (or `account.html`, `admin.html`) wraps `layouts/base.html` and fills its `body` slot; each page wraps one of those layouts and fills `content`; partials are `partials/…` render functions the templates call. The header actions variant is chosen in the template from the page context (`signed_in`), never by a second header.
 
 ## Error Pages (MUST Match Theme)
 
@@ -26594,81 +26283,60 @@ src/server/templates/
 
 **Panic-safety implementation (recover middleware):**
 
-```text
-use http::{
-    extract::Request,
-    http::{header, StatusCode},
-    middleware::Next,
-    response::{IntoResponse, Response}
-};
+```blood
+// recover_response guarantees every request terminates in a response when a
+// handler fails. Apply it as the outermost step, around routing, logging and
+// any other step that could itself fail.
+// not supported yet (researched 2026-12): recovering from a runtime trap inside a
+// handler (a trap exits the server process; run it under a process supervisor);
+// added as Blood supports it. Handle returned errors at the request boundary.
+// AppError is the project's own error type; log_error is its own helper over std.Log.
+pub fn recover_response(accept: Option<str>, move outcome: Result<http.Response, AppError>) -> http.Response {
+    let wants_json = if accept is .Some(a) { accepts_explicit(a, "application/json") } else { false }
 
-// recover_middleware guarantees every request terminates in a response,
-// even when a handler panics. Wrap the router with this as the outermost
-// layer, before routing, logging, or any other layer that could itself
-// panic. Requires documented recoverable runtime errors in [profile.release] — see Scheduler
-// > Task Execution Panic Safety. Running the handler inside a spawned task
-// isolates its panic as a catchable `JoinError` instead of unwinding into
-// the caller — the standard, executor-safe way to recover from a panic in
-// Handle returned errors at the request boundary; runtime traps follow documented Blood behavior.
-// in general, since the task may be polled by a different thread).
-pub async fn recover_middleware(request: Request, next: Next) -> Response {
-    let wants_json = request
-        .headers()
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|accept| accepts_explicit(accept, "application/json"));
-
-    match tasks::spawn(next.run(request)).await {
-        Ok(response) => response,
-        Err(join_err) => {
-            log::error!("panic recovered: {join_err}");
-            render_fallback_error(StatusCode::INTERNAL_SERVER_ERROR, wants_json)
+    match move outcome {
+        .Ok(response) => response,
+        .Err(err) => {
+            log_error("panic recovered: ${err}")
+            render_fallback_error(500, wants_json)
         }
     }
 }
 
 // render_fallback_error is the last-resort error response used when the
-// themed error template itself fails to render, or a panic is recovered
+// themed error template itself fails to render, or a failure is recovered
 // here. It MUST NOT depend on the template engine, theme system, or any
-// state that could itself panic or fail — plain strings only.
+// state that could itself trap or fail — plain strings only.
 // It is the ONE page exempt from the shared page shell and chrome (PART 15 "Page Shell, Hubs and Uniformity"):
-// a constant with no header, footer, consent banner or theme, and no translation lookup (its text is fixed English, `http.StatusText` and "Home", because it runs when the template and i18n machinery itself failed), used only when the themed page cannot be
+// a constant with no header, footer, consent banner or theme, and no translation lookup (its text is fixed English, the standard status reason phrase and "Home", because it runs when the template and i18n machinery itself failed), used only when the themed page cannot be
 // rendered. It is still valid HTML: a doctype, a title, one main and one h1, and a link home.
-fn render_fallback_error(status: StatusCode, wants_json: bool) -> Response {
+// reason_phrase is the project's own constant table of HTTP reason phrases ("" when unknown).
+fn render_fallback_error(status: u16, wants_json: bool) -> http.Response {
+    let reason = reason_phrase(status)
     if wants_json {
-        return (
-            status,
-            [(header::CONTENT_TYPE, "application/json")],
-            // the canonical error envelope (PART 14): ok, error code and message; never a status field
-            format!(r#"{{"ok":false,"error":"SERVER_ERROR","message":"{}"}}"#, status.canonical_reason().unwrap_or("")),
-        )
-            .into_response();
+        // the canonical error envelope (PART 14): ok, error code and message; never a status field
+        let body = "{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":\"${reason}\"}"
+        return http.Response.text(status, body).with_content_type("application/json")
     }
-    (
-        status,
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        format!(
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{code} {reason}</title></head><body><main><h1>{code} {reason}</h1><p><a href=\"/\">Home</a></p></main></body></html>",
-            code = status.as_u16(),
-            reason = status.canonical_reason().unwrap_or("")
-        ),
-    )
-        .into_response()
+    let page = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${status} ${reason}</title></head><body><main><h1>${status} ${reason}</h1><p><a href=\"/\">Home</a></p></main></body></html>"
+    http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
 }
 ```
 
-**Error page structure (askama):**
-```html
-{% extends "layouts/public.html" %}
-
-{% block content %}
-<section class="stack text-center" aria-labelledby="error-title">
-  <h1 class="page-title" id="error-title">{{ status_code }}</h1>
-  <p class="page-lead">{{ status_text }}</p>
-  <p>{{ message }}</p>
-  <a href="/" class="btn">Go Home</a>
-</section>
-{% endblock %}
+**Error page structure (`html` package):**
+```blood
+// Extends layouts/public.html: public_layout wraps the page and fills `content`
+fn error_page(page: PageContext, status_code: u16, status_text: str, message: str) -> html.Html {
+    let content = html"""
+        <section class="stack text-center" aria-labelledby="error-title">
+          <h1 class="page-title" id="error-title">${status_code}</h1>
+          <p class="page-lead">${status_text}</p>
+          <p>${message}</p>
+          <a href="/" class="btn">Go Home</a>
+        </section>
+        """
+    public_layout(page, content)
+}
 ```
 
 ## Layout Separation
@@ -26748,12 +26416,16 @@ Admin-panel-only — the full admin layout specification (header with notificati
 | **No ambiguity** | One set of theme rules for the entire project |
 
 **Both layouts start with:**
-```html
-<!DOCTYPE html>
-<html lang="{{ lang }}" dir="{{ dir }}" class="theme-dark">  <!-- or theme-light -->
-<head>
-  {% include "partials/head.html" %}
-</head>
+```blood
+fn layout_start(page: PageContext) -> html.Html {
+    html"""
+        <!DOCTYPE html>
+        <html lang="${page.lang}" dir="${page.dir}" class="theme-dark">  <!-- or theme-light -->
+        <head>
+          ${head_partial(page)}
+        </head>
+        """
+}
 ```
 
 **Theme class on `<html>` element (NOT `<body>`):**
@@ -26803,15 +26475,16 @@ after that resubmits the same value and nothing changes. Computing the target
 from actual current state on every render is what keeps repeated clicks
 cycling.
 
-```text
+```blood
 // next_theme returns the next mode in the cycle: dark -> light -> auto -> dark.
 // Called when rendering the toggle button so its target is always derived
 // from the resolved cookie/DB preference - never a fixed value.
-fn next_theme(current: &str) -> &'static str {
+fn next_theme(current: str) -> str {
     match current {
         "dark" => "light",
         "light" => "auto",
-        _ => "dark", // "auto" or empty/unset
+        // "auto" or empty/unset
+        _ => "dark",
     }
 }
 ```
@@ -26999,7 +26672,7 @@ function confirmDelete(form, dialogId) {
 |------|--------|
 | **Names** | `static/js/pages/{page}.js` for a page (`{page}` is its page hook, `page-{page}`) and `static/js/components/{component}.js` for a component (`{component}` is the `component/` partial or the IDEA.md `### UI components` row). One file per page or component, one directory level, no sub-folders, no shared file between scoped files: a feature two or more pages need is one component with its own `components/{component}.js`, requested by the component's partial on each of those pages; only what every page needs lives in `app.js` |
 | **Declared** | Every scoped file has one row in IDEA.md `### JavaScript features`: the file, the page or component, the user action, and why HTML, CSS and the server cannot do it. A scoped file without a row, or a row without a file, fails the lint |
-| **Loading** | The page template (or the component's `component/` partial) requests its file and `partial/scripts` emits one external `<script src="{{ asset "js/pages/{page}.js" }}" defer>` per requested file, once per page however many instances of a component appear, after the `app.js` tag. No inline script, no `import()` hook in markup, no bundler, no module graph: a scoped file never imports another file and never loads one, so `script-src 'self'` is unchanged |
+| **Loading** | The page template (or the component's `component/` partial) requests its file and `partial/scripts` emits one external `<script src="${asset("js/pages/{page}.js")}" defer>` per requested file, once per page however many instances of a component appear, after the `app.js` tag. No inline script, no `import()` hook in markup, no bundler, no module graph: a scoped file never imports another file and never loads one, so `script-src 'self'` is unchanged |
 | **Progressive enhancement** | The page and the component work without the file, like without `app.js`; the file starts only when its own marker exists (the page hook or the component's `data-js-*` hook) and does nothing otherwise |
 | **Rules** | Every rule of "JavaScript budget and the closed list" holds for a scoped file: the "Never in JavaScript" list, no inline handlers, no `localStorage` as truth, no polling, no markup building. A scoped file may use the functions `app.js` defines; it defines none for the other files |
 | **Budget** | At most 300 non-blank, non-comment lines per scoped file; the lint counts each file and fails above it |
@@ -27014,7 +26687,7 @@ function confirmDelete(form, dialogId) {
 
 | Rule | Description |
 |------|-------------|
-| **One engine** | Askama (the `askama` package, compile-time checked), `.html` files |
+| **One engine** | The `html` package (`html"..."` literals, compiled into the binary) |
 | **Layouts for structure** | `layouts/base.html` under `public`, `account` and `admin` ("Template Structure") |
 | **Partials for reuse** | The shell, the public/account chrome and the admin chrome; a context that needs a different piece gets its own partial in its own folder, never a branch that renders two looks from one partial |
 | **Pages for content** | One file per page/route |
@@ -27141,81 +26814,100 @@ Mobile:
                                               └───────────────────┘
 ```
 
-```html
-<!-- Menu state checkbox, drawer panel and scrim are children of <body>, NOT of <header>
-     (a fixed panel inside a header with transform/backdrop-filter is clipped to the header). -->
-<!-- NOT the `hidden` attribute: that removes the control from the focus order. It is visually hidden by CSS and is the focus target of the menu (Space toggles it, no JS) -->
-<input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="Toggle navigation">
+```blood
+fn public_header(page: PageContext) -> html.Html {
+    let guest_links = html.when(page.user is .None) {
+        html"""
+                  <a href="/server/auth/login">Login</a>
+            """
+    }
+    let actions = if page.user is .Some(u) {
+        html"""
+                  <div class="dropdown">
+                    <button class="dropdown-toggle user-icon" aria-label="User menu">
+                      <svg>...</svg>
+                    </button>
+                    <div class="dropdown-menu">
+                      <span class="dropdown-header">${u.username}</span>
+                      <a href="/server/preferences" class="dropdown-item" role="menuitem">Preferences</a>
+                      <a href="/server/help">Help</a>
+                      <hr />
+                      <form action="/server/auth/logout" method="POST">
+                        <button type="submit" class="dropdown-item logout">Logout</button>
+                      </form>
+                    </div>
+                  </div>
+            """
+    } else {
+        html"""
+                  <a href="/server/preferences" class="site-header-link" aria-label="Preferences" title="Preferences">
+                    <svg class="icon-preferences"><!-- gear icon --></svg>
+                  </a>
+            """
+    }
+    html"""
+        <!-- Menu state checkbox, drawer panel and scrim are children of <body>, NOT of <header>
+             (a fixed panel inside a header with transform/backdrop-filter is clipped to the header). -->
+        <!-- NOT the `hidden` attribute: that removes the control from the focus order. It is visually hidden by CSS and is the focus target of the menu (Space toggles it, no JS) -->
+        <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="Toggle navigation">
 
-<!-- Header bar: single row — brand | centered links | profile/preferences | theme toggle -->
-<header class="site-header">
-  <a href="/" class="site-brand">{project_name}</a>
+        <!-- Header bar: single row — brand | centered links | profile/preferences | theme toggle -->
+        <header class="site-header">
+          <a href="/" class="site-brand">{project_name}</a>
 
-  <!-- Desktop: inline links, centered | Mobile: hamburger only -->
-  <nav class="nav-links">
-    <a href="/">Home</a>
-    <!-- App-specific sections (project-defined) -->
-    <!-- Login: a nav link, only while nobody is signed in -->
-    {{ if not .User }}
-      <a href="/server/auth/login">Login</a>
-    {{ end }}
-  </nav>
+          <!-- Desktop: inline links, centered | Mobile: hamburger only -->
+          <nav class="nav-links">
+            <a href="/">Home</a>
+            <!-- App-specific sections (project-defined) -->
+            <!-- Login: a nav link, only while nobody is signed in -->
+            ${guest_links}
+          </nav>
 
-  <!-- Mobile: hamburger toggle (checkbox label); part of the navigation zone with .nav-links, shown only when the links are hidden -->
-  <label for="nav-toggle" class="nav-toggle">☰</label>
+          <!-- Mobile: hamburger toggle (checkbox label); part of the navigation zone with .nav-links, shown only when the links are hidden -->
+          <label for="nav-toggle" class="nav-toggle">☰</label>
 
-  <!-- Actions: profile/preferences zone, then theme toggle (always visible, far right) -->
-  <div class="site-header-actions">
-    <!-- Profile/preferences zone: Guest Header when no session, Profile Icon
-         dropdown when signed in — see "Guest Header" / "Profile Icon" above
-         for the full markup. Simplified here to show placement only. -->
-    {% if let Some(user) = user %}
-      <div class="dropdown">
-        <button class="dropdown-toggle user-icon" aria-label="User menu">
-          <svg>...</svg>
-        </button>
-        <div class="dropdown-menu">
-          <span class="dropdown-header">{{ user.username }}</span>
-          <a href="/server/preferences" class="dropdown-item" role="menuitem">Preferences</a>
-          <a href="/server/help">Help</a>
-          <hr />
-          <form action="/server/auth/logout" method="POST">
-            <button type="submit" class="dropdown-item logout">Logout</button>
-          </form>
+          <!-- Actions: profile/preferences zone, then theme toggle (always visible, far right) -->
+          <div class="site-header-actions">
+            <!-- Profile/preferences zone: Guest Header when no session, Profile Icon
+                 dropdown when signed in — see "Guest Header" / "Profile Icon" above
+                 for the full markup. Simplified here to show placement only. -->
+            ${actions}
+            <!-- Theme toggle: a form whose target is the SERVER-COMPUTED next mode
+                 (next_theme(), see "Theme preference source" → cycle logic above),
+                 never a hardcoded value - that's what makes repeated clicks keep
+                 cycling instead of sticking after the first one. `theme` is the
+                 single resolved value (cookie for public, DB preference for
+                 logged-in/admin users). -->
+            <form action="/server/preferences" method="POST" class="theme-toggle-form">
+              <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+              <input type="hidden" name="theme" value="${next_theme(page.theme)}">
+              <button type="submit" class="theme-button" aria-label="Switch theme (currently ${page.theme})" title="Switch theme">
+                <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
+              </button>
+            </form>
+          </div>
+        </header>
+        """
+}
+
+fn nav_drawer(page: PageContext) -> html.Html {
+    let guest_links = html.when(page.user is .None) {
+        html"""
+                <a href="/server/auth/login">Login</a>
+            """
+    }
+    html"""
+        <!-- Slide-in panel for mobile: SAME links as .nav-links, solid background; a later sibling of <main> in <body>, after the footer (body order: "Body and Page-Chrome Conformance") -->
+        <div class="nav-panel" id="nav-panel">
+          <label for="nav-toggle" class="nav-close">✕</label>
+          <a href="/" aria-current="page">Home</a>
+          <!-- App-specific sections (project-defined) -->
+          <!-- Login: a nav link, only while nobody is signed in -->
+          ${guest_links}
         </div>
-      </div>
-    {% else %}
-      <a href="/server/preferences" class="site-header-link" aria-label="Preferences" title="Preferences">
-        <svg class="icon-preferences"><!-- gear icon --></svg>
-      </a>
-    {% endif %}
-    <!-- Theme toggle: a form whose target is the SERVER-COMPUTED next mode
-         (next_theme(), see "Theme preference source" → cycle logic above),
-         never a hardcoded value - that's what makes repeated clicks keep
-         cycling instead of sticking after the first one. `theme` is the
-         single resolved value (cookie for public, DB preference for
-         logged-in/admin users). -->
-    <form action="/server/preferences" method="POST" class="theme-toggle-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="theme" value="{{ next_theme(theme) }}">
-      <button type="submit" class="theme-button" aria-label="Switch theme (currently {{ theme }})" title="Switch theme">
-        <svg class="icon-theme"><!-- reflects theme: moon/sun/circle-half --></svg>
-      </button>
-    </form>
-  </div>
-</header>
-
-<!-- Slide-in panel for mobile: SAME links as .nav-links, solid background; a later sibling of <main> in <body>, after the footer (body order: "Body and Page-Chrome Conformance") -->
-<div class="nav-panel" id="nav-panel">
-  <label for="nav-toggle" class="nav-close">✕</label>
-  <a href="/" aria-current="page">Home</a>
-  <!-- App-specific sections (project-defined) -->
-  <!-- Login: a nav link, only while nobody is signed in -->
-  {{ if not .User }}
-    <a href="/server/auth/login">Login</a>
-  {{ end }}
-</div>
-<label for="nav-toggle" class="nav-overlay"></label>
+        <label for="nav-toggle" class="nav-overlay"></label>
+        """
+}
 ```
 
 ```css
@@ -27475,23 +27167,24 @@ src/server/templates/components/
 └── pagination.html          # APP-SPECIFIC - pagination controls
 ```
 
-**Usage in Askama page templates:**
-```html
-{% extends "layouts/public.html" %}
+**Usage in `html` page templates:**
+```blood
+// Extends layouts/public.html: public_layout wraps the page and fills `content`
+fn search_page(page: PageContext, results: Vec<SearchResult>) -> html.Html {
+    let cards = html.each(results.view_of()) { result => result_card(result) }
+    let content = html"""
+        <div class="search-section">
+          ${search_box(page)}
+        </div>
 
-{% block content %}
-<div class="search-section">
-  {% include "components/search-box.html" %}
-</div>
+        <div class="results">
+          ${cards}
+        </div>
 
-<div class="results">
-  {% for result in results %}
-    {% include "components/result-card.html" %}
-  {% endfor %}
-</div>
-
-{% include "components/pagination.html" %}
-{% endblock %}
+        ${pagination(page)}
+        """
+    public_layout(page, content)
+}
 ```
 
 **Guidelines for app-specific partials:**
@@ -27504,30 +27197,36 @@ src/server/templates/components/
 
 All templates and static assets MUST be embedded in the binary, through the generated module `src/gen/assets.blood` ("Embedded Assets").
 
-**Template Usage with Askama:**
-```html
-<!-- src/server/templates/layouts/base.html -->
-<!DOCTYPE html>
-<html lang="{{ lang }}" dir="{{ dir }}" class="theme-{{ theme }}">
-<head>{% include "partials/head.html" %}</head>
-<body>
-  {% include "partials/skip_links.html" %}
-  {% include "partials/banner_dock.html" %}
-  {% block body %}{% endblock %}
-  {% include "partials/toast.html" %}
-  {% include "partials/confirm_dialog.html" %}
-  {% include "partials/scripts.html" %}
-</body>
-</html>
+**Template Usage with the `html` package:**
+```blood
+// src/server/templates/layouts/base.html (logical template name): the root render function
+fn base_layout(page: PageContext, body: html.Html) -> html.Html {
+    html"""
+        <!DOCTYPE html>
+        <html lang="${page.lang}" dir="${page.dir}" class="theme-${page.theme}">
+        <head>${head_partial(page)}</head>
+        <body>
+          ${skip_links(page)}
+          ${banner_dock(page)}
+          ${body}
+          ${toast(page)}
+          ${confirm_dialog(page)}
+          ${scripts(page)}
+        </body>
+        </html>
+        """
+}
 
-<!-- src/server/templates/layouts/public.html -->
-{% extends "layouts/base.html" %}
-{% block body %}
-  {% include "partials/public/header.html" %}
-  <main id="main-content" class="site-main">{% block content %}{% endblock %}</main>
-  {% include "partials/public/footer.html" %}
-  {% include "partials/public/nav_drawer.html" %}
-{% endblock %}
+// src/server/templates/layouts/public.html (logical template name): wraps base_layout
+fn public_layout(page: PageContext, content: html.Html) -> html.Html {
+    let body = html"""
+          ${public_header(page)}
+          <main id="main-content" class="site-main">${content}</main>
+          ${public_footer(page)}
+          ${nav_drawer(page)}
+        """
+    base_layout(page, body)
+}
 ```
 
 ### Embedded vs External Assets
@@ -27640,7 +27339,7 @@ Full CSS rules (custom properties, theming, layout): see "CSS Rules" earlier in 
 - Web interface (HTML pages)
 - Admin panel (when the project implements it — PART 28)
 - CLI colored output
-- TUI (Blood TUI package/crossterm)
+- TUI (`tui` and `terminal` packages)
 - Native GUI
 - ReadTheDocs documentation (if possible)
 - All interactive elements
@@ -27682,60 +27381,59 @@ Full CSS rules (custom properties, theming, layout): see "CSS Rules" earlier in 
 
 **The Blood `ThemePalette` definition is authoritative for shared semantic color roles. `common.css` maps those roles to the same values (checked by a unit test), while page-only roles remain CSS-defined.** CLI, TUI, and GUI derive their theming from the same semantic roles but resolve them differently (see below) rather than consuming the hex values directly.
 
-```text
+```blood
 // src/common/theme/colors.blood
-use data::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(Show, std.Json)
 pub struct ThemePalette {
-    pub background: String,
-    pub foreground: String,
-    pub primary: String,
-    pub secondary: String,
-    pub accent: String,
-    pub success: String,
-    pub warning: String,
-    pub error: String,
-    pub info: String,
-    pub surface: String,
-    pub surface_alt: String,
-    pub border: String,
-    pub muted: String
+    pub background: str,
+    pub foreground: str,
+    pub primary: str,
+    pub secondary: str,
+    pub accent: str,
+    pub success: str,
+    pub warning: str,
+    pub error: str,
+    pub info: str,
+    pub surface: str,
+    pub surface_alt: str,
+    pub border: str,
+    pub muted: str,
 }
 
 pub fn dark_palette() -> ThemePalette {
     ThemePalette {
-        background: "#282a36".into(),
-        foreground: "#f8f8f2".into(),
-        primary: "#e0c7ff".into(),
-        secondary: "#50fa7b".into(),
-        accent: "#ffb3d9".into(),
-        success: "#50fa7b".into(),
-        warning: "#ffb86c".into(),
-        error: "#ffb3b3".into(),
-        info: "#8be9fd".into(),
-        surface: "#2b2d3a".into(),
-        surface_alt: "#21222c".into(),
-        border: "#959bad".into(),
-        muted: "#b8c0e0".into()
+        background: "#282a36",
+        foreground: "#f8f8f2",
+        primary: "#e0c7ff",
+        secondary: "#50fa7b",
+        accent: "#ffb3d9",
+        success: "#50fa7b",
+        warning: "#ffb86c",
+        error: "#ffb3b3",
+        info: "#8be9fd",
+        surface: "#2b2d3a",
+        surface_alt: "#21222c",
+        border: "#959bad",
+        muted: "#b8c0e0",
     }
 }
 
 pub fn light_palette() -> ThemePalette {
     ThemePalette {
-        background: "#ffffff".into(),
-        foreground: "#1f2328".into(),
-        primary: "#0969da".into(),
-        secondary: "#1a7f37".into(),
-        accent: "#8250df".into(),
-        success: "#1a7f37".into(),
-        warning: "#7d4e00".into(),
-        error: "#d1242f".into(),
-        info: "#0969da".into(),
-        surface: "#ffffff".into(),
-        surface_alt: "#f6f8fa".into(),
-        border: "#818b98".into(),
-        muted: "#59636e".into()
+        background: "#ffffff",
+        foreground: "#1f2328",
+        primary: "#0969da",
+        secondary: "#1a7f37",
+        accent: "#8250df",
+        success: "#1a7f37",
+        warning: "#7d4e00",
+        error: "#d1242f",
+        info: "#0969da",
+        surface: "#ffffff",
+        surface_alt: "#f6f8fa",
+        border: "#818b98",
+        muted: "#59636e",
     }
 }
 ```
@@ -27765,40 +27463,40 @@ nearest ANSI color:
 - True-color terminals MAY additionally accept the literal hex palette as
   an opt-in enhancement, but the ANSI mapping is the required baseline
 
-```text
+```blood
 // TerminalPalette holds ANSI 16-color indices (0-15) for CLI/TUI — never
-// the literal hex ThemePalette. tui::style::Color::Indexed() and the
+// the literal hex ThemePalette. tui.Color.palette() and the
 // ESC[38;5;{n}m escape both accept these indices directly.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(Show, std.Json)
 pub struct TerminalPalette {
-    pub foreground: String,
-    pub muted: String,
-    pub primary: String,
-    pub success: String,
-    pub warning: String,
-    pub error: String,
-    pub info: String,
-    pub border: String
+    pub foreground: str,
+    pub muted: str,
+    pub primary: str,
+    pub success: str,
+    pub warning: str,
+    pub error: str,
+    pub info: str,
+    pub border: str,
 }
 
 pub fn terminal_palette_dark() -> TerminalPalette {
     TerminalPalette {
-        foreground: "15".into(), muted: "7".into(), primary: "13".into(),
-        success: "10".into(), warning: "11".into(), error: "9".into(),
-        info: "12".into(), border: "13".into()
+        foreground: "15", muted: "7", primary: "13",
+        success: "10", warning: "11", error: "9",
+        info: "12", border: "13",
     }
 }
 
 pub fn terminal_palette_light() -> TerminalPalette {
     TerminalPalette {
-        foreground: "0".into(), muted: "8".into(), primary: "4".into(),
-        success: "2".into(), warning: "3".into(), error: "1".into(),
-        info: "4".into(), border: "4".into()
+        foreground: "0", muted: "8", primary: "4",
+        success: "2", warning: "3", error: "1",
+        info: "4", border: "4",
     }
 }
 ```
 
-- TUI: `Blood TUI package`/`crossterm` do NOT auto-detect `NO_COLOR` — call
+- TUI: the `tui`/`terminal` packages do NOT auto-detect `NO_COLOR` — call
   `color_enabled(None)` (PART 8) before constructing `TuiStyles` and, when
   it returns `false`, use `TuiStyles` built entirely from `Style::default()`
   (no `fg`/`bg`) instead of `from_palette()`
@@ -27978,7 +27676,7 @@ branding:
 | **Variables** | The placeholders of "Footer Customization → Available Footer Variables" work in every body |
 | **Links** | A body MUST NOT link `/server/contact` (PART 15 → "Who can reach the form"). Scripts, styles, forms and frames are stripped by the sanitizer |
 | **Limits** | At most 256 KiB per body. A larger body, an unknown `format` or any other unusable value is ignored, one warning names the key, and the built-in content is used (the "Invalid → default" rule, PART 5) |
-| **Rendering** | One helper returns the final, sanitized, language-resolved HTML: `operator_html(lang: &str, name: &str) -> String` (already sanitized, so the Askama template prints it with `|safe`), where `name` is `header`, `about`, `privacy`, `terms` or `footer`. It returns an empty string when there is no usable entry, and then the built-in content applies. Every template calls it. The only other readers are the JSON responses that carry the content itself (`/api/{api_version}/server/about` and `/api/{api_version}/server/terms`): each calls the source helper `operator_source(lang: &str, name: &str) -> Option<(String, &'static str)>`, which returns the language-resolved body after placeholder substitution as written (not sanitized or rendered: the client renders it), with its configured `format` (`md`, `html` or `txt`; the JSON field names them `markdown`, `html` and `text`), and `None` when there is no usable entry, then the built-in text applies. The JSON `privacy` response (`/api/{api_version}/server/privacy`) carries only the sanitized extension, as its `extension` field from `operator_html(lang, "privacy")` (empty when there is none), and never the source. No other handler reads the configuration itself |
+| **Rendering** | One helper returns the final, sanitized, language-resolved HTML: `operator_html(lang: str, name: str) -> html.Html` (already sanitized, so the template inserts it without escaping again), where `name` is `header`, `about`, `privacy`, `terms` or `footer`. It returns an empty `html.Html` when there is no usable entry, and then the built-in content applies. Every template calls it. The only other readers are the JSON responses that carry the content itself (`/api/{api_version}/server/about` and `/api/{api_version}/server/terms`): each calls the source helper `operator_source(lang: str, name: str) -> Option<(str, str)>`, which returns the language-resolved body after placeholder substitution as written (not sanitized or rendered: the client renders it), with its configured `format` (`md`, `html` or `txt`; the JSON field names them `markdown`, `html` and `text`), and `.None` when there is no usable entry, then the built-in text applies. The JSON `privacy` response (`/api/{api_version}/server/privacy`) carries only the sanitized extension, as its `extension` field from `operator_html(lang, "privacy")` (empty when there is none), and never the source. No other handler reads the configuration itself |
 | **Overlay hosts** | Bodies are served as written, except that an external clearnet link in a body renders as plain text. |
 
 **Admin panel (SERVER and HYBRID, when the project implements it):** the Pages editors (About, Privacy, Terms) and the footer editor write these keys to the file that supplies them (PART 5 → "Configuration Files"); there is no separate content file, "Reset to default" removes the entry (the footer editor has its own `footer` page and API, never the pages routes: no `pages/{page}` route accepts `footer`), and a new entry is written as `md` (`html` for header and footer).
@@ -28352,157 +28050,133 @@ When the project implements the admin panel (PART 28) these are also editable at
 
 **The policy below governs EVERY server-side fetch of a URL that a request, a user or a stored setting supplies** (images, webhook targets, data sources and the clone URL of a source or repository an IDEA.md feature takes), not only images: the scheme is `https` unless the project's SPEC.md declares another one for a named feature (for example a repository protocol) or the URL is the operator-set Loki push URL on a loopback or private address ("Loki sink"), and a declared scheme gets the same address checks; the host is resolved once and the connection is made to the validated address itself (a second lookup at connect time could rebind to a private address), so the check applies to the address actually connected to (the example below validates by name for brevity; a real client enforces the same rules inside its dialer); every redirect hop is validated again, in the same way; loopback, private, link-local, CGNAT and metadata-service destinations are refused, and private-network support is never implied: a feature that needs it states it in SPEC.md and the operator enables it by a setting that defaults to off; a credential supplied for a fetch is bound to the one validated host, is never sent on a redirect to another host, is stored encrypted and never appears in a log or an error; content fetched from a user-supplied source is untrusted data, never executed or interpreted by the server itself.
 
-```text
+```blood
 // src/common/urlutil/fetch.blood
-use std::time::Duration;
-use Error::{bail, Context, Result};
-use http_client::Client;
-use url::Url;
+
+// Project's own helpers: parse_url (over std.url.Url, returns UrlParts with scheme and host),
+// resolve_ips (DNS lookup), is_blocked_ip, ascii_lower, fetch_redirect_config.
+
+@derive(Show)
+pub struct FetchError { message: str }
 
 pub struct FetchRemoteImageConfig {
     pub max_size: u64,
-    pub timeout: Duration,
-    pub allowed_types: Vec<String>,
-    pub allowed_schemes: Vec<String>
+    pub timeout_ms: u64,
+    pub allowed_types: Vec<str>,
+    pub allowed_schemes: Vec<str>,
 }
 
-impl Default for FetchRemoteImageConfig {
-    fn default() -> Self {
-        Self {
-            max_size: 10 * 1024 * 1024,
-            timeout: Duration::from_secs(30),
-            allowed_types: vec![
-                "image/png".into(),
-                "image/jpeg".into(),
-                "image/gif".into(),
-                "image/webp".into(),
-                "image/x-icon".into(),
-            ],
-            // NEVER allow http in production
-            allowed_schemes: vec!["https".into()]
-        }
+pub fn FetchRemoteImageConfig.default() -> FetchRemoteImageConfig {
+    FetchRemoteImageConfig {
+        max_size: 10 * 1024 * 1024,
+        timeout_ms: 30_000,
+        allowed_types: [
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "image/x-icon",
+        ],
+        // NEVER allow http in production
+        allowed_schemes: ["https"],
     }
 }
 
-pub fn validate_remote_url(raw_url: &str, cfg: &FetchRemoteImageConfig) -> Result<Url> {
-    let u = Url::parse(raw_url).context("invalid URL")?;
+pub fn validate_remote_url(raw_url: str, cfg: FetchRemoteImageConfig) -> UrlParts needs { std.sys.Dns } fails { FetchError } {
+    let u = parse_url(raw_url) ?? fail FetchError { message: "invalid URL" }
 
-    let scheme_allowed = cfg
-        .allowed_schemes
-        .iter()
-        .any(|s| s.eq_ignore_ascii_case(u.scheme()));
+    let scheme_allowed = false
+    for s in cfg.allowed_schemes {
+        if ascii_lower(s) == ascii_lower(u.scheme) { scheme_allowed = true }
+    }
     if !scheme_allowed {
-        bail!("scheme not allowed: {} (allowed: {:?})", u.scheme(), cfg.allowed_schemes);
+        let allowed = std.text.join(cfg.allowed_schemes.clone(), ", ")
+        fail FetchError { message: "scheme not allowed: ${u.scheme} (allowed: [${allowed}])" }
     }
 
-    let host = u.host_str().unwrap_or("");
-    let hostname = host.to_lowercase();
+    let host = u.host.clone()
+    let hostname = ascii_lower(host)
 
     if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
-        bail!("localhost URLs not allowed");
+        fail FetchError { message: "localhost URLs not allowed" }
     }
     if hostname.ends_with(".local") || hostname.ends_with(".internal") {
-        bail!("internal hostnames not allowed");
+        fail FetchError { message: "internal hostnames not allowed" }
     }
 
-    validate_not_private_ip(host)?;
+    validate_not_private_ip(host)?
 
-    Ok(u)
+    u
 }
 
-fn validate_not_private_ip(hostname: &str) -> Result<()> {
-    use std::net::ToSocketAddrs;
-    let addrs = format!("{}:443", hostname)
-        .to_socket_addrs()
-        .context("DNS lookup failed")?;
-    for addr in addrs {
-        let ip = addr.ip();
-        if ip.is_loopback() || is_private_ip(ip) {
-            bail!("private/local IP not allowed: {} resolves to {}", hostname, ip);
+// is_blocked_ip(ip) is true for: loopback (both families), IPv4 private and link-local,
+// IPv6 loopback and unspecified
+fn validate_not_private_ip(hostname: str) needs { std.sys.Dns } fails { FetchError } {
+    // every address the name resolves to (port 443)
+    let addrs = resolve_ips(hostname, 443) ?? fail FetchError { message: "DNS lookup failed" }
+    for ip in addrs {
+        if is_blocked_ip(ip) {
+            fail FetchError { message: "private/local IP not allowed: ${hostname} resolves to ${ip}" }
         }
     }
-    Ok(())
 }
 
-fn is_private_ip(ip: Blood network-address type) -> bool {
-    match ip {
-        Blood network-address type::V4(v4) => v4.is_private() || v4.is_link_local(),
-        Blood network-address type::V6(v6) => v6.is_loopback() || v6.is_unspecified()
-    }
-}
+// fetch_redirect_config() is an http.RedirectConfig that follows at most 4 redirects (the 5th is
+// refused), strips sensitive headers across origins and never downgrades from https. A redirect to a
+// scheme outside allowed_schemes is refused too: "redirect blocked or too many redirects".
+pub fn fetch_remote_image(raw_url: str, cfg: FetchRemoteImageConfig) -> (Vec<u8>, str) needs { http.Client, std.sys.Dns } fails { FetchError } {
+    let _ = validate_remote_url(raw_url, cfg)?
 
-pub async fn fetch_remote_image(
-    raw_url: &str,
-    cfg: &FetchRemoteImageConfig,
-) -> Result<(Vec<u8>, String)> {
-    let validated = validate_remote_url(raw_url, cfg)?;
-
-    let client = Client::builder()
-        .timeout(cfg.timeout)
-        .redirect(http_client::redirect::Policy::custom({
-            let cfg_schemes = cfg.allowed_schemes.clone();
-            move |attempt| {
-                let url = attempt.url();
-                let ok = cfg_schemes
-                    .iter()
-                    .any(|s| s.eq_ignore_ascii_case(url.scheme()));
-                if !ok || attempt.previous().len() >= 5 {
-                    attempt.error("redirect blocked or too many redirects")
-                } else {
-                    attempt.follow()
-                }
-            }
-        }))
-        .build()
-        .context("building HTTP client")?;
-
-    let accept = cfg.allowed_types.join(", ");
-    let resp = client
-        .get(validated)
-        // The server's one User-Agent, {project_name}/{version} ("Binary naming rules"), never a fixed version
-.header("User-Agent", format!("{project_name}/{VERSION}"))
-        .header("Accept", accept)
-        .send()
-        .await
-        .context("fetching URL")?;
-
-    if !resp.status().is_success() {
-        bail!("unexpected status: {}", resp.status());
+    let accept = std.text.join(cfg.allowed_types.clone(), ", ")
+    // the main function provides http.Client with the http.Client.Redirects(fetch_redirect_config()) layer
+    let resp = try {
+        let req = http.ClientRequest.get(raw_url)
+            // The server's one User-Agent, {project_name}/{version} ("Binary naming rules"), never a fixed version
+            .with_header("User-Agent", "{project_name}/${VERSION}")?
+            .with_header("Accept", accept)?
+            .with_timeout(http.ClientTimeout { total_ms: cfg.timeout_ms })
+            // one byte over the limit, so an oversized file is seen as oversized
+            .with_max_response_bytes(cfg.max_size + 1)
+        http.Client.execute(req)?
+    } catch {
+        _ => fail FetchError { message: "fetching URL" }
     }
 
-    let content_type = resp
-        .headers()
-        .get(http_client::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+    if resp.status < 200 || resp.status > 299 {
+        fail FetchError { message: "unexpected status: ${resp.status}" }
+    }
 
-    let type_allowed = cfg
-        .allowed_types
-        .iter()
-        .any(|t| content_type.starts_with(t.as_str()));
+    let content_type = resp.header("content-type") ?? ""
+
+    let type_allowed = false
+    for t in cfg.allowed_types {
+        if content_type.starts_with(t) { type_allowed = true }
+    }
     if !type_allowed {
-        bail!("content type not allowed: {}", content_type);
+        fail FetchError { message: "content type not allowed: ${content_type}" }
     }
 
-    let bytes = resp.bytes().await.context("reading response")?;
-    if bytes.len() as u64 > cfg.max_size {
-        bail!("file too large (max: {} bytes)", cfg.max_size);
+    let bytes = resp.bytes()
+    if bytes.len() > cfg.max_size {
+        fail FetchError { message: "file too large (max: ${cfg.max_size} bytes)" }
     }
 
-    Ok((bytes.to_vec(), content_type))
+    (bytes.to_vec(), content_type.clone())
 }
 ```
 
 **Usage for logo/favicon:**
 
-```text
+```blood
 // Branding images use the one branding limit ("Image size limit"), not the generic default
-let cfg = FetchRemoteImageConfig { max_size: 256 * 1024, ..FetchRemoteImageConfig::default() };
-let (data, content_type) = fetch_remote_image(&logo_url, &cfg).await.unwrap_or_else(|err| {
-    log::warn!(url = %logo_url, error = %err, "failed to fetch remote logo");
-    (EMBEDDED_DEFAULT_LOGO.to_vec(), "image/png".into())
-});
+let cfg = FetchRemoteImageConfig { max_size: 256 * 1024, ..FetchRemoteImageConfig.default() }
+// log_warn is the project's own warn-level logging helper over std.Log
+let (data, content_type) = try { fetch_remote_image(logo_url, cfg)? } catch {
+    FetchError { message } => {
+        log_warn("failed to fetch remote logo url=${logo_url} error=${message}")
+        (EMBEDDED_DEFAULT_LOGO.to_vec(), "image/png")
+    }
+}
 ```
 
 **Security Rules:**
@@ -28642,52 +28316,55 @@ Credentials (`Access-Control-Allow-Credentials: true`) are sent only when the po
 | Production | `*` | Allow all origins by default (configure if needed) |
 | Development | `*` | Allow all origins |
 
-Configure CORS in Blood HTTP package using `tower_http::cors::CorsLayer`:
+Configure CORS in Blood HTTP package using `http.CorsConfig`:
 
-```text
-use tower_http::cors::{CorsLayer, AllowOrigin, AllowMethods, AllowHeaders};
-use http::http::{header, HeaderName, HeaderValue, Method};
-
+```blood
 // Every supported auth header, by name — the `*` wildcard does NOT cover Authorization
 // and wildcards are invalid with credentials.
 // Keep in sync with PART 8 → "Auth Token Presentation".
-const CORS_ALLOW_HEADERS: [HeaderName; 16] = [
-    header::CONTENT_TYPE,
-    header::ACCEPT,
-    header::AUTHORIZATION,
-    HeaderName::from_static("x-requested-with"),
-    HeaderName::from_static("x-api-key"),
-    HeaderName::from_static("api-key"),
-    HeaderName::from_static("apikey"),
-    HeaderName::from_static("x-auth-token"),
-    HeaderName::from_static("x-access-token"),
-    HeaderName::from_static("x-token"),
-    HeaderName::from_static("token"),
-    HeaderName::from_static("x-csrf-token"),
-    HeaderName::from_static("x-xsrf-token"),
-    HeaderName::from_static("x-session-id"),
-    HeaderName::from_static("x-service-token"),
-    HeaderName::from_static("x-internal-token"),
-];
+const CORS_ALLOW_HEADERS: [str; 16] = [
+    "content-type",
+    "accept",
+    "authorization",
+    "x-requested-with",
+    "x-api-key",
+    "api-key",
+    "apikey",
+    "x-auth-token",
+    "x-access-token",
+    "x-token",
+    "token",
+    "x-csrf-token",
+    "x-xsrf-token",
+    "x-session-id",
+    "x-service-token",
+    "x-internal-token",
+]
 
-pub fn build_cors_layer(cors_config: &str) -> CorsLayer {
+// The project's own policy value; the project turns it into an http.CorsConfig
+// and applies it with req.cors_preflight(config) and req.apply_cors(response, config)
+pub enum CorsPolicy {
+    // no CORS headers
+    Off,
+    // any origin, method and header, without credentials
+    Permissive,
+    // only these origins: allows CORS_ALLOW_HEADERS, GET, POST, PUT, PATCH, DELETE and OPTIONS,
+    // with credentials and a max age of 86400 seconds
+    Listed { origins: Vec<str> },
+}
+
+pub fn build_cors_policy(cors_config: str) -> CorsPolicy {
     match cors_config {
-        "" => CorsLayer::new(),
-        "*" => CorsLayer::permissive(),
-        origins => {
-            let allowed: Vec<HeaderValue> = origins
-                .split(',')
-                .filter_map(|o| o.trim().parse().ok())
-                .collect();
-            CorsLayer::new()
-                .allow_origin(AllowOrigin::list(allowed))
-                .allow_methods([
-                    Method::GET, Method::POST, Method::PUT,
-                    Method::PATCH, Method::DELETE, Method::OPTIONS,
-                ])
-                .allow_headers(AllowHeaders::list(CORS_ALLOW_HEADERS))
-                .allow_credentials(true)
-                .max_age(std::time::Duration::from_secs(86400))
+        "" => .Off,
+        "*" => .Permissive,
+        _ => {
+            let allowed: Vec<str> = []
+            for o in cors_config.split(",") {
+                let origin = o.trim()
+                // entries that are not a valid header value are skipped
+                if http.is_valid_header("origin", origin) { allowed.push(origin.clone()) }
+            }
+            .Listed { origins: allowed }
         }
     }
 }
@@ -28788,52 +28465,35 @@ A `GET`, `HEAD` or `OPTIONS` request is never checked and never changes product 
 **`branding.content.footer` is SANITIZED before rendering. Scripts and dangerous elements are NEVER executed.**
 
 ```text
-// src/server/footer.blood
-use ammonia::Builder;
+src/server/footer.blood
 
-/// Sanitize custom footer HTML.
-/// Only allows safe formatting tags — NO scripts, NO event handlers.
-pub fn sanitize_footer_html(html: &str) -> String {
-    if html.trim().is_empty() {
-        return html.to_string();
-    }
+not supported yet (researched 2026-12): allow-list sanitizing of an HTML
+fragment; added as Blood supports it. The contract:
 
-    Builder::new()
-        // No h1: every page already has its one <h1> (the page title) and the footer renders on every page
-        .tags(std::collections::HashSet::from([
-            "p", "br", "span", "div",
-            "strong", "b", "em", "i", "u", "s", "small",
-            "h2", "h3", "h4", "h5", "h6",
-            "ul", "ol", "li", "a", "img",
-        ]))
-        // rel is NOT an allowed attribute of a: ammonia panics when rel is allowed and link_rel is set, and link_rel puts it on every link
-        .tag_attributes(std::collections::HashMap::from([
-            ("a".into(), std::collections::HashSet::from(["href", "title", "target"])),
-            ("img".into(), std::collections::HashSet::from(["src", "alt", "title", "width", "height"])),
-        ]))
-        .generic_attributes(std::collections::HashSet::from(["class", "id"]))
-        // https URLs and relative paths only: data: is never allowed (it cannot be limited to img[src] or to raster types)
-        .url_schemes(std::collections::HashSet::from(["https"]))
-        .url_relative(ammonia::UrlRelative::PassThrough)
-        .link_rel(Some("noopener noreferrer"))
-        .clean(html)
-        .to_string()
-}
+sanitize_footer_html(html) -> text
+  Sanitize custom footer HTML. Only safe formatting tags are allowed; NO
+  scripts, NO event handlers.
+  - If the trimmed input is empty, return the input unchanged.
+  - Allowed tags: p, br, span, div, strong, b, em, i, u, s, small, h2, h3,
+    h4, h5, h6, ul, ol, li, a, img. No h1: every page already has its one
+    <h1> (the page title) and the footer renders on every page.
+  - Allowed attributes of a: href, title, target.
+  - Allowed attributes of img: src, alt, title, width, height.
+  - Allowed on every tag: class, id.
+  - rel is NOT an allowed attribute of a in the input; instead every link
+    gets rel="noopener noreferrer".
+  - URLs: https URLs and relative paths only (relative ones pass through).
+    data: is never allowed (it cannot be limited to img[src] or to raster
+    types).
 
-/// Validate and return sanitized footer HTML.
-pub fn validate_footer_html(html: &str) -> Result<String, Error::Error> {
-    let sanitized = sanitize_footer_html(html);
-
-    if !html.is_empty() && sanitized.is_empty() {
-        Error::bail!("custom HTML contained only disallowed elements");
-    }
-
-    if html != sanitized && !html.trim().is_empty() {
-        log::warn!("branding.content.footer was sanitized: removed potentially dangerous content");
-    }
-
-    Ok(sanitized)
-}
+validate_footer_html(html) -> sanitized text, or an error
+  - sanitized = sanitize_footer_html(html)
+  - If html is not empty and sanitized is empty: fail with "custom HTML
+    contained only disallowed elements".
+  - If html differs from sanitized and the trimmed html is not empty: log
+    the warning "branding.content.footer was sanitized: removed potentially
+    dangerous content".
+  - Return sanitized.
 ```
 
 ### Allowed vs Blocked Elements
@@ -28909,39 +28569,48 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 
 ### Default Application Footer (Always Shown)
 
-```html
-<footer class="site-footer">
+```blood
+fn public_footer(page: PageContext) -> html.Html {
+    let docs_link = html.when(!page.docs_url.is_empty()) {
+        html"""
+            <a href="${page.docs_url}">Docs</a>
+                <span>•</span>
+            """
+    }
+    html"""
+        <footer class="site-footer">
 
 
-  <!-- Standard page links -->
-  <p>
-    <a href="/server/about">About</a>
-    <span>•</span>
-    <a href="/server/privacy">Privacy</a>
-    <span>•</span>
-    <a href="/server/terms">Terms</a>
-    <span>•</span>
-    <a href="/server/help">Help</a>
-    <span>•</span>
-    {% if docs_url %}<a href="{{ docs_url }}">Docs</a>
-    <span>•</span>{% endif %}
-    <a href="/server/preferences">Preferences</a>
-    <span>•</span>
-    <a href="/server/preferences#language" lang="{{ .Lang }}">{{ .LangName }}</a>
-  </p>
+          <!-- Standard page links -->
+          <p>
+            <a href="/server/about">About</a>
+            <span>•</span>
+            <a href="/server/privacy">Privacy</a>
+            <span>•</span>
+            <a href="/server/terms">Terms</a>
+            <span>•</span>
+            <a href="/server/help">Help</a>
+            <span>•</span>
+            ${docs_link}
+            <a href="/server/preferences">Preferences</a>
+            <span>•</span>
+            <a href="/server/preferences#language" lang="${page.lang}">${page.lang_name}</a>
+          </p>
 
-  <!-- Application branding -->
-  <p>
-    <a href="{PLATFORM_REPO_URL}" target="_blank">Made with</a> ❤️
-    <span>•</span>
-    <span>{project_version}</span>
-  </p>
+          <!-- Application branding -->
+          <p>
+            <a href="{PLATFORM_REPO_URL}" target="_blank">Made with</a> ❤️
+            <span>•</span>
+            <span>{project_version}</span>
+          </p>
 
-  <!-- Build stamp -->
-  <p>
-    <a href="/server/healthz">Last update: {build_datetime}</a>
-  </p>
-</footer>
+          <!-- Build stamp -->
+          <p>
+            <a href="/server/healthz">Last update: {build_datetime}</a>
+          </p>
+        </footer>
+        """
+}
 ```
 
 **No `<br />` spacers between rows** — rows are consecutive `<p>` elements; vertical rhythm comes from CSS (`footer p { margin: 0.25rem 0; }`), kept tight. Row order is fixed: page links → branding → last update. A disabled feature drops its row entirely without leaving a gap. **An address row is one line in the reading direction:** the icon link (🧅 or 🔗) is the FIRST item, to the left of the address in a left-to-right language (to the right in a right-to-left one), the address follows and the copy button is last; the icon is never stacked above the address at any width, and a long address wraps inside its own `<code>` element (the CSS above).
@@ -28952,40 +28621,51 @@ Admin-panel-only (PART 28) — not rendered unless the project implements the ad
 
 **Location:** `src/server/templates/partials/admin/footer.html`
 
-```html
-<footer class="admin-footer">
-  <div class="admin-footer-content">
-    <!-- Version info -->
-    <span class="admin-footer-version">
-      <a href="/server/{admin_path}/info">{project_name} {project_version}</a>
-    </span>
+```blood
+fn admin_footer(page: PageContext) -> html.Html {
+    let status = if page.server_status.healthy {
+        html"""
+                    <span class="status-indicator status-ok" title="All systems operational">●</span>
+                    <span>Healthy</span>
+            """
+    } else if page.server_status.degraded {
+        html"""
+                    <span class="status-indicator status-warning" title="Some issues detected">●</span>
+                    <span>Degraded</span>
+            """
+    } else {
+        html"""
+                    <span class="status-indicator status-error" title="System issues">●</span>
+                    <span>Issues</span>
+            """
+    }
+    html"""
+        <footer class="admin-footer">
+          <div class="admin-footer-content">
+            <!-- Version info -->
+            <span class="admin-footer-version">
+              <a href="/server/{admin_path}/info">{project_name} {project_version}</a>
+            </span>
 
-    <span class="admin-footer-separator">•</span>
+            <span class="admin-footer-separator">•</span>
 
-    <!-- Documentation link -->
-    <span class="admin-footer-docs">
-      <a href="https://{RTD_URL}" target="_blank" rel="noopener">
-        Docs
-      </a>
-    </span>
+            <!-- Documentation link -->
+            <span class="admin-footer-docs">
+              <a href="https://{RTD_URL}" target="_blank" rel="noopener">
+                Docs
+              </a>
+            </span>
 
-    <span class="admin-footer-separator">•</span>
+            <span class="admin-footer-separator">•</span>
 
-    <!-- Server status indicator -->
-    <span class="admin-footer-status">
-      {% if server_status.healthy %}
-        <span class="status-indicator status-ok" title="All systems operational">●</span>
-        <span>Healthy</span>
-      {% else if server_status.degraded %}
-        <span class="status-indicator status-warning" title="Some issues detected">●</span>
-        <span>Degraded</span>
-      {% else %}
-        <span class="status-indicator status-error" title="System issues">●</span>
-        <span>Issues</span>
-      {% endif %}
-    </span>
-  </div>
-</footer>
+            <!-- Server status indicator -->
+            <span class="admin-footer-status">
+              ${status}
+            </span>
+          </div>
+        </footer>
+        """
+}
 ```
 
 **Admin Footer CSS:**
@@ -29141,38 +28821,50 @@ When the project implements the admin panel (PART 28) the footer HTML is also ed
 let message = cfg.privacy.get_consent_message();
 ```
 
-```html
-<!-- Cookie Consent Banner - SERVER-RENDERED only when no valid cookie_consent
-     cookie exists (consent_middleware parses it; get_consent_from_jar()).
-     The banner is fully functional without JavaScript: Accept/Decline are
-     plain POST forms. No hidden-by-default + JS-reveal pattern. -->
-<!-- {message} is dynamically selected based on privacy.data.sold -->
-<!-- The dock is always rendered: it is empty until the consent banner or the update banner of an installed app is in it -->
-<!-- The update banner labels come from i18n keys, rendered server-side; the script never holds a literal label -->
-<div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="{{ t("update.available") }}" data-update-now="{{ t("update.now") }}" data-update-later="{{ t("update.later") }}">
-{% if !consent_given && !is_preferences_page %}
-<div id="cookie-consent" class="cookie-banner" data-sold="{data_sold}">
-  <div class="cookie-banner-content">
-    <span class="cookie-message">
-      {message} <a href="{policy_url}" class="policy-link">{policy_text}</a>
-      {% if show_preferences %}· <a href="/server/privacy#cookie-preferences" class="policy-link" data-js-cookie-preferences>{preferences_text}</a>{% endif %}
-    </span>
-    <div class="cookie-buttons">
-      <form method="post" action="/server/consent">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="choice" value="decline">
-        <button type="submit" class="btn btn-secondary btn-sm">{decline_text}</button>
-      </form>
-      <form method="post" action="/server/consent">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="choice" value="accept">
-        <button type="submit" class="btn btn-primary btn-sm">{accept_text}</button>
-      </form>
-    </div>
-  </div>
-</div>
-{% endif %}
-</div>
+```blood
+fn banner_dock(page: PageContext) -> html.Html {
+    let banner = html.when(!page.consent_given && !page.is_preferences_page) {
+        let preferences_link = html.when(page.show_preferences) {
+            html"""
+                · <a href="/server/privacy#cookie-preferences" class="policy-link" data-js-cookie-preferences>{preferences_text}</a>
+                """
+        }
+        html"""
+            <div id="cookie-consent" class="cookie-banner" data-sold="{data_sold}">
+              <div class="cookie-banner-content">
+                <span class="cookie-message">
+                  {message} <a href="{policy_url}" class="policy-link">{policy_text}</a>
+                  ${preferences_link}
+                </span>
+                <div class="cookie-buttons">
+                  <form method="post" action="/server/consent">
+                    <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+                    <input type="hidden" name="choice" value="decline">
+                    <button type="submit" class="btn btn-secondary btn-sm">{decline_text}</button>
+                  </form>
+                  <form method="post" action="/server/consent">
+                    <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+                    <input type="hidden" name="choice" value="accept">
+                    <button type="submit" class="btn btn-primary btn-sm">{accept_text}</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+            """
+    }
+    html"""
+        <!-- Cookie Consent Banner - SERVER-RENDERED only when no valid cookie_consent
+             cookie exists (consent_middleware parses it; get_consent_from_jar()).
+             The banner is fully functional without JavaScript: Accept/Decline are
+             plain POST forms. No hidden-by-default + JS-reveal pattern. -->
+        <!-- {message} is dynamically selected based on privacy.data.sold -->
+        <!-- The dock is always rendered: it is empty until the consent banner or the update banner of an installed app is in it -->
+        <!-- The update banner labels come from i18n keys, rendered server-side; the script never holds a literal label -->
+        <div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="${i18n.t(page.lang, "update.available")}" data-update-now="${i18n.t(page.lang, "update.now")}" data-update-later="${i18n.t(page.lang, "update.later")}">
+        ${banner}
+        </div>
+        """
+}
 ```
 
 **Server handler (`POST /server/consent`) — the no-JS baseline:**
@@ -29217,7 +28909,7 @@ document.addEventListener('click', (e) => {
 
 function loadTracking() {
   // Load analytics if tracking is configured AND consent.analytics is true.
-  // On full page loads the server injects the script via {{ trackingScript }};
+  // On full page loads the server injects the script via page.tracking_script;
   // this only covers the no-reload accept path.
 }
 ```
@@ -29344,49 +29036,62 @@ function loadTracking() {
 
 **Implementation:**
 
-```text
+```blood
 // check_tracking_allowed returns true only if:
 // 1. User has accepted cookies (analytics: true)
 // 2. the root `tracking` section is configured (`analytics.provider` is set)
-pub fn check_tracking_allowed(headers: &HeaderMap, cfg: &Config) -> bool {
-    let Some(consent) = get_consent_from_headers(headers) else {
+pub fn check_tracking_allowed(req: http.Request, cfg: Config) -> bool {
+    let .Some(consent) = get_consent_from_headers(req) else {
         // No consent or declined
-        return false;
-    };
+        return false
+    }
     if !consent.analytics {
-        return false;
+        return false
     }
     !cfg.tracking.tracking_type.is_empty()
 }
 
 // Template helper - only inject tracking if allowed
-pub fn tracking_script(headers: &HeaderMap, cfg: &Config) -> askama::MarkupDisplay<String> {
-    if !check_tracking_allowed(headers, cfg) {
-        return askama::MarkupDisplay::new_safe(String::new());
+// tracking_snippet(cfg) is the project's own function that renders the configured script
+pub fn tracking_script(req: http.Request, cfg: Config) -> html.Html {
+    if !check_tracking_allowed(req, cfg) {
+        return html""
     }
-    tracking_script(cfg)
+    tracking_snippet(cfg)
 }
 ```
 
-**Consent check in templates (Askama):**
+**Consent check in templates (`html` package):**
 
-```html
-<!-- Only show tracking script if user consented -->
-{% if tracking_allowed %}
-  {{ tracking_script|safe }}
-{% endif %}
+```blood
+fn consent_content(page: PageContext) -> html.Html {
+    let tracking = html.when(page.tracking_allowed) {
+        html"""
+              ${page.tracking_script}
+            """
+    }
+    let embed = if !page.preferences_allowed {
+        html"""
+              <div class="embed-blocked">
+                <p>External content blocked due to cookie preferences.</p>
+                <a href="/server/consent" class="btn" data-consent-preferences>Manage Preferences</a>
+              </div>
+            """
+    } else {
+        html"""
+              <!-- Actual embed -->
+            """
+    }
+    html"""
+        <!-- Only show tracking script if user consented -->
+        ${tracking}
 
-<!-- Show placeholder for blocked embeds -->
-<!-- The link targets the server-rendered /server/consent page (works without JS);
-     app.js upgrades it to open the preferences <dialog> in place -->
-{% if !preferences_allowed %}
-  <div class="embed-blocked">
-    <p>External content blocked due to cookie preferences.</p>
-    <a href="/server/consent" class="btn" data-consent-preferences>Manage Preferences</a>
-  </div>
-{% else %}
-  <!-- Actual embed -->
-{% endif %}
+        <!-- Show placeholder for blocked embeds -->
+        <!-- The link targets the server-rendered /server/consent page (works without JS);
+             app.js upgrades it to open the preferences <dialog> in place -->
+        ${embed}
+        """
+}
 ```
 
 ## Page Shell, Hubs and Uniformity
@@ -29681,45 +29386,49 @@ Language is detected automatically and changed in Preferences. It is never a hea
 - Any placeholder text
 
 **Example About Page (for a jokes API)** — the page CONTENT, rendered inside the shared page shell of PART 16 (each `<section>` is a card section in `.section-card`); the class names in the example are hook-only names ("Classes" rule) with no stylesheet rule of their own:
-```html
-<article class="about-page">
-  <h1 class="page-title">About</h1>
-  <p class="tagline">A free API for random jokes</p>
+```blood
+fn about_page(version: str, build_date: str) -> html.Html {
+    html"""
+        <article class="about-page">
+          <h1 class="page-title">About</h1>
+          <p class="tagline">A free API for random jokes</p>
 
-  <section class="description">
-    <h2>Description</h2>
-    <p>JokeAPI is a free, open-source REST API that serves random jokes.
-    It supports multiple categories, formats, and languages.</p>
-  </section>
+          <section class="description">
+            <h2>Description</h2>
+            <p>JokeAPI is a free, open-source REST API that serves random jokes.
+            It supports multiple categories, formats, and languages.</p>
+          </section>
 
-  <section class="features">
-    <h2>Features</h2>
-    <ul>
-      <li>Multiple joke categories (programming, misc, dark, pun)</li>
-      <li>Safe mode filtering</li>
-      <li>Multiple response formats (JSON, XML, YAML, plain text)</li>
-      <li>No authentication required</li>
-    </ul>
-  </section>
+          <section class="features">
+            <h2>Features</h2>
+            <ul>
+              <li>Multiple joke categories (programming, misc, dark, pun)</li>
+              <li>Safe mode filtering</li>
+              <li>Multiple response formats (JSON, XML, YAML, plain text)</li>
+              <li>No authentication required</li>
+            </ul>
+          </section>
 
-  <section class="version">
-    <h2>Version</h2>
-    <p>{{ version }} ({{ build_date }})</p>
-  </section>
+          <section class="version">
+            <h2>Version</h2>
+            <p>${version} (${build_date})</p>
+          </section>
 
-  <section class="links">
-    <h2>Links</h2>
-    <ul>
-      <li><a href="https://github.com/example/jokeapi">GitHub</a></li>
-      <li><a href="https://jokeapi.readthedocs.io">Documentation</a></li>
-    </ul>
-  </section>
+          <section class="links">
+            <h2>Links</h2>
+            <ul>
+              <li><a href="https://github.com/example/jokeapi">GitHub</a></li>
+              <li><a href="https://jokeapi.readthedocs.io">Documentation</a></li>
+            </ul>
+          </section>
 
-  <section class="attribution">
-    <h2>Third-Party Attribution</h2>
-    <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
-  </section>
-</article>
+          <section class="attribution">
+            <h2>Third-Party Attribution</h2>
+            <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
+          </section>
+        </article>
+        """
+}
 ```
 
 **GeoIP attribution content above is canonical — see PART 18: GEOIP → "License & Attribution" for the source of these notices; do not let this copy drift if that section is ever updated.**
@@ -29749,211 +29458,253 @@ Language is detected automatically and changed in Preferences. It is never a hea
 
 **Page Layout** (the page CONTENT, rendered inside the shared page shell and components of PART 16: the `<article>` sits in the shell's `<main>`, each `<section>` is a card section, a table sits in the `table-wrapper` with `scope="col"` headers, and every state-changing POST form carries the `csrf_token` field; the example shows exactly that markup, with the shell around it left out):
 
-```html
-<article class="privacy-policy">
-  <p class="last-updated">Last updated: {build_datetime}</p>
+```blood
+// markdown_to_html (sanitized html.Html) and humanize are the project's own helpers.
+fn privacy_article(page: PageContext, data: PrivacyTemplateData) -> html.Html {
+    let sold_point = if data.privacy.data.sold {
+        html"""
+                  <div class="alert alert-warning key-point key-point-warning">
+                    <span class="icon">⚠️</span>
+                    <strong>Your data may be sold</strong>
+                    <p>Your personal information may be shared with or sold to third parties. <a href="#ccpa-opt-out">Opt out of data sales</a>.</p>
+                  </div>
+            """
+    } else {
+        html"""
+                  <div class="alert alert-info key-point">
+                    <span class="icon">🚫</span>
+                    <strong>We never sell your data</strong>
+                    <p>Your personal information is never sold to third parties.</p>
+                  </div>
+            """
+    }
+    let analytics = if !data.tracking.tracking_type.is_empty() {
+        html"""
+                <!-- Dynamic: get_analytics_description() returns description + appropriate suffix based on data.sold -->
+                <p>${data.privacy.get_analytics_description(page.lang)}</p>
+                <p>We use <strong>${data.tracking.type_name}</strong> for analytics.</p>
+            """
+    } else {
+        html"""
+                <p>We do not use analytics tracking on this site.</p>
+            """
+    }
+    let sharing_rows = html.each(data.privacy.data.sharing.view_of()) { entry =>
+        html"""
+                  <li><strong>${humanize(entry.condition)}:</strong> ${entry.when} - ${entry.data}</li>
+            """
+    }
+    let sale_item = if data.privacy.data.sold {
+        html"""
+                  <li>Your data <strong>may be sold</strong> to third parties. See <a href="#ccpa-opt-out">CCPA opt-out</a> below.</li>
+            """
+    } else {
+        html"""
+                  <li>Your data is <strong>never sold</strong></li>
+            """
+    }
+    let services = if !data.privacy.third_party.services.is_empty() {
+        let service_rows = html.each(data.privacy.third_party.services.view_of()) { svc =>
+            html"""
+                        <tr>
+                          <td>${svc.name}</td>
+                          <td>${svc.purpose}</td>
+                          <td>${svc.data_sent}</td>
+                          <td><a href="${svc.policy_url}" target="_blank" rel="noopener">View Policy</a></td>
+                        </tr>
+                """
+        }
+        html"""
+                <p>We use the following third-party services:</p>
+                <div class="table-wrapper">
+                <table class="data-table">
+                  <thead>
+                    <tr><th scope="col">Service</th><th scope="col">Purpose</th><th scope="col">Data Sent</th><th scope="col">Privacy Policy</th></tr>
+                  </thead>
+                  <tbody>
+                    ${service_rows}
+                  </tbody>
+                </table>
+                </div>
+            """
+    } else {
+        html"""
+                <p><strong>We do not currently use any third-party services that receive your data.</strong></p>
+                <p>If analytics tracking is enabled and you consent, anonymized usage data may be sent to the configured analytics provider. Check the Cookie Policy section above for details.</p>
+            """
+    }
+    let ccpa = if data.privacy.data.sold {
+        let ccpa_form = if data.ccpa_opted_out {
+            html"""
+                      <div class="ccpa-status opted-out">
+                        <span class="status-icon">✓</span>
+                        <span>You have opted out of data sales.</span>
+                      </div>
+                      <form method="post" action="/server/ccpa">
+                        <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+                        <input type="hidden" name="opt_out" value="false">
+                        <button type="submit" class="btn-secondary">Opt Back In</button>
+                      </form>
+                """
+        } else {
+            html"""
+                      <form method="post" action="/server/ccpa">
+                        <input type="hidden" name="csrf_token" value="${page.csrf_token}">
+                        <input type="hidden" name="opt_out" value="true">
+                        <button type="submit" class="btn-primary btn-ccpa-opt-out">Do Not Sell My Personal Information</button>
+                      </form>
+                """
+        }
+        html"""
+              <section id="ccpa-opt-out" class="ccpa-section">
+                <h2>California Privacy Rights (CCPA)</h2>
+                <p>Under the California Consumer Privacy Act (CCPA), California residents have the right to:</p>
+                <ul>
+                  <li><strong>Know</strong> what personal information is collected and how it's used</li>
+                  <li><strong>Request deletion</strong> of personal information</li>
+                  <li><strong>Opt out</strong> of the sale of personal information</li>
+                  <li><strong>Non-discrimination</strong> for exercising your privacy rights</li>
+                </ul>
 
-  <!-- Summary - Key Points (always shown first) -->
-  <!-- Dynamic: Second key-point changes based on privacy.data.sold -->
-  <section id="summary" class="section-card privacy-summary">
-    <h2>Summary</h2>
-    <div class="grid key-points">
-      <div class="alert alert-info key-point">
-        <span class="icon">🔒</span>
-        <strong>Your data is stored on our servers</strong>
-        <p>All personal data is stored securely on our infrastructure.</p>
-      </div>
-      {% if privacy.data.sold %}
-      <div class="alert alert-warning key-point key-point-warning">
-        <span class="icon">⚠️</span>
-        <strong>Your data may be sold</strong>
-        <p>Your personal information may be shared with or sold to third parties. <a href="#ccpa-opt-out">Opt out of data sales</a>.</p>
-      </div>
-      {% else %}
-      <div class="alert alert-info key-point">
-        <span class="icon">🚫</span>
-        <strong>We never sell your data</strong>
-        <p>Your personal information is never sold to third parties.</p>
-      </div>
-      {% endif %}
-      <div class="alert alert-info key-point">
-        <span class="icon">🎛️</span>
-        <strong>You control your data</strong>
-        <p>Request export or deletion of your data anytime through the privacy contact on the privacy page.</p>
-      </div>
-    </div>
-  </section>
+                <div class="ccpa-opt-out-box">
+                  <h3>Do Not Sell My Personal Information</h3>
+                  <p>Click the button below to opt out of the sale of your personal information.</p>
+                  <!-- Plain POST forms - the CCPA opt-out works without JavaScript;
+                       the server sets/clears the ccpa_opt_out cookie and redirects back -->
+                  ${ccpa_form}
+                </div>
 
-  <!-- Cookie Policy Section - from privacy.cookies -->
-  <section id="cookies">
-    <h2>Cookie Policy</h2>
-    <p>We use cookies to ensure our website functions properly and to improve your experience.</p>
+                <p class="ccpa-note">Note: This opt-out applies to the sale of personal information. Essential cookies and site functionality will continue to work normally.</p>
+              </section>
+            """
+    } else {
+        html"""
+              <section id="ccpa-notice" class="ccpa-section">
+                <h2>California Privacy Rights (CCPA)</h2>
+                <p>We do not sell your personal information.</p>
+              </section>
+            """
+    }
+    html"""
+        <article class="privacy-policy">
+          <p class="last-updated">Last updated: {build_datetime}</p>
 
-    <h3>Essential Cookies</h3>
-    <p>{{ t(lang, "privacy.cookies.essential") }}</p>
+          <!-- Summary - Key Points (always shown first) -->
+          <!-- Dynamic: Second key-point changes based on privacy.data.sold -->
+          <section id="summary" class="section-card privacy-summary">
+            <h2>Summary</h2>
+            <div class="grid key-points">
+              <div class="alert alert-info key-point">
+                <span class="icon">🔒</span>
+                <strong>Your data is stored on our servers</strong>
+                <p>All personal data is stored securely on our infrastructure.</p>
+              </div>
+              ${sold_point}
+              <div class="alert alert-info key-point">
+                <span class="icon">🎛️</span>
+                <strong>You control your data</strong>
+                <p>Request export or deletion of your data anytime through the privacy contact on the privacy page.</p>
+              </div>
+            </div>
+          </section>
 
-    <h3>Preference Cookies</h3>
-    <p>{{ t(lang, "privacy.cookies.preferences") }}</p>
+          <!-- Cookie Policy Section - from privacy.cookies -->
+          <section id="cookies">
+            <h2>Cookie Policy</h2>
+            <p>We use cookies to ensure our website functions properly and to improve your experience.</p>
 
-    <h3>Analytics Cookies</h3>
-    {% if !tracking.tracking_type.is_empty() %}
-    <!-- Dynamic: get_analytics_description() returns description + appropriate suffix based on data.sold -->
-    <p>{{ privacy.get_analytics_description() }}</p>
-    <p>We use <strong>{{ tracking.type_name }}</strong> for analytics.</p>
-    {% else %}
-    <p>We do not use analytics tracking on this site.</p>
-    {% endif %}
+            <h3>Essential Cookies</h3>
+            <p>${i18n.t(page.lang, "privacy.cookies.essential")}</p>
 
-    <div class="manage-cookies">
-      <!-- No-JS baseline: navigates to the server-rendered /server/consent page;
-           app.js upgrades it to open the preferences <dialog> in place -->
-      <a href="/server/consent" class="btn" data-consent-preferences>Manage Cookie Preferences</a>
-    </div>
-  </section>
+            <h3>Preference Cookies</h3>
+            <p>${i18n.t(page.lang, "privacy.cookies.preferences")}</p>
 
-  <!-- Data Collection - built-in project data -->
-  <section id="data-collection">
-    <h2>Data We Collect</h2>
-    {{ content.data_collection|markdown_to_html|safe }}
-  </section>
+            <h3>Analytics Cookies</h3>
+            ${analytics}
 
-  <!-- Data Usage - built-in project data -->
-  <!-- Dynamic: get_data_usage_content() returns data_usage or data_usage_if_sold based on data.sold -->
-  <section id="data-usage">
-    <h2>How We Use Your Data</h2>
-    {{ privacy.get_data_usage_content()|markdown_to_html|safe }}
-  </section>
+            <div class="manage-cookies">
+              <!-- No-JS baseline: navigates to the server-rendered /server/consent page;
+                   app.js upgrades it to open the preferences <dialog> in place -->
+              <a href="/server/consent" class="btn" data-consent-preferences>Manage Cookie Preferences</a>
+            </div>
+          </section>
 
-  <!-- Data Security - built-in project data -->
-  <section id="data-security">
-    <h2>Data Security</h2>
-    {{ content.data_security|markdown_to_html|safe }}
-  </section>
+          <!-- Data Collection - built-in project data -->
+          <section id="data-collection">
+            <h2>Data We Collect</h2>
+            ${markdown_to_html(data.content.data_collection)}
+          </section>
 
-  <!-- Data Storage - from privacy.data -->
-  <section id="data-storage">
-    <h2>Data Storage & Third-Party Sharing</h2>
-    <p><strong>All your data is stored on our servers.</strong> We do not use third-party cloud storage for your personal data.</p>
+          <!-- Data Usage - built-in project data -->
+          <!-- Dynamic: get_data_usage_content() returns data_usage or data_usage_if_sold based on data.sold -->
+          <section id="data-usage">
+            <h2>How We Use Your Data</h2>
+            ${markdown_to_html(data.privacy.get_data_usage_content())}
+          </section>
 
-    <h3>When Data May Be Shared</h3>
-    <p>Your data is only sent to third parties in these specific situations:</p>
-    <ul>
-      {% for entry in privacy.data.sharing %}
-      <li><strong>{{ entry.condition|humanize }}:</strong> {{ entry.when }} - {{ entry.data }}</li>
-      {% endfor %}
-    </ul>
+          <!-- Data Security - built-in project data -->
+          <section id="data-security">
+            <h2>Data Security</h2>
+            ${markdown_to_html(data.content.data_security)}
+          </section>
 
-    <p><strong>In all cases:</strong></p>
-    <ul>
-      <li>Data is only shared when necessary for the stated purpose</li>
-      <li>You can opt out of analytics by declining cookies</li>
-      {% if privacy.data.sold %}
-      <li>Your data <strong>may be sold</strong> to third parties. See <a href="#ccpa-opt-out">CCPA opt-out</a> below.</li>
-      {% else %}
-      <li>Your data is <strong>never sold</strong></li>
-      {% endif %}
-    </ul>
-  </section>
+          <!-- Data Storage - from privacy.data -->
+          <section id="data-storage">
+            <h2>Data Storage & Third-Party Sharing</h2>
+            <p><strong>All your data is stored on our servers.</strong> We do not use third-party cloud storage for your personal data.</p>
 
-  <!-- Data Retention - from privacy.retention -->
-  <section id="data-retention">
-    <h2>Data Retention</h2>
-    <p>{{ privacy.retention.period }}</p>
-  </section>
+            <h3>When Data May Be Shared</h3>
+            <p>Your data is only sent to third parties in these specific situations:</p>
+            <ul>
+              ${sharing_rows}
+            </ul>
 
-  <!-- Third Parties - from privacy.third_party -->
-  <section id="third-parties">
-    <h2>Third-Party Services</h2>
-    {% if !privacy.third_party.services.is_empty() %}
-    <p>We use the following third-party services:</p>
-    <div class="table-wrapper">
-    <table class="data-table">
-      <thead>
-        <tr><th scope="col">Service</th><th scope="col">Purpose</th><th scope="col">Data Sent</th><th scope="col">Privacy Policy</th></tr>
-      </thead>
-      <tbody>
-        {% for svc in privacy.third_party.services %}
-        <tr>
-          <td>{{ svc.name }}</td>
-          <td>{{ svc.purpose }}</td>
-          <td>{{ svc.data_sent }}</td>
-          <td><a href="{{ svc.policy_url }}" target="_blank" rel="noopener">View Policy</a></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p><strong>We do not currently use any third-party services that receive your data.</strong></p>
-    <p>If analytics tracking is enabled and you consent, anonymized usage data may be sent to the configured analytics provider. Check the Cookie Policy section above for details.</p>
-    {% endif %}
-  </section>
+            <p><strong>In all cases:</strong></p>
+            <ul>
+              <li>Data is only shared when necessary for the stated purpose</li>
+              <li>You can opt out of analytics by declining cookies</li>
+              ${sale_item}
+            </ul>
+          </section>
 
-  <!-- Your Rights - from privacy.retention -->
-  <section id="your-rights">
-    <h2>Your Rights</h2>
-    <p>You have the following rights regarding your data:</p>
-    <ul>
-      <li><strong>Access:</strong> Request a summary of all data we have about you.</li>
-      <li><strong>Export:</strong> Download a copy of all your data in a portable format.</li>
-      <li><strong>Deletion:</strong> Request permanent deletion of all data associated with you.</li>
-      <li><strong>Correction:</strong> Update or correct your personal information anytime.</li>
-      <li><strong>Cookie Control:</strong> <a href="/server/consent" data-consent-preferences>Manage your cookie preferences</a></li>
-    </ul>
-  </section>
+          <!-- Data Retention - from privacy.retention -->
+          <section id="data-retention">
+            <h2>Data Retention</h2>
+            <p>${data.privacy.retention.period}</p>
+          </section>
 
-  <!-- CCPA: the "Do Not Sell" opt-out section when privacy.data.sold = true, the no-sale notice when it is false -->
-  {% if privacy.data.sold %}
-  <section id="ccpa-opt-out" class="ccpa-section">
-    <h2>California Privacy Rights (CCPA)</h2>
-    <p>Under the California Consumer Privacy Act (CCPA), California residents have the right to:</p>
-    <ul>
-      <li><strong>Know</strong> what personal information is collected and how it's used</li>
-      <li><strong>Request deletion</strong> of personal information</li>
-      <li><strong>Opt out</strong> of the sale of personal information</li>
-      <li><strong>Non-discrimination</strong> for exercising your privacy rights</li>
-    </ul>
+          <!-- Third Parties - from privacy.third_party -->
+          <section id="third-parties">
+            <h2>Third-Party Services</h2>
+            ${services}
+          </section>
 
-    <div class="ccpa-opt-out-box">
-      <h3>Do Not Sell My Personal Information</h3>
-      <p>Click the button below to opt out of the sale of your personal information.</p>
-      <!-- Plain POST forms - the CCPA opt-out works without JavaScript;
-           the server sets/clears the ccpa_opt_out cookie and redirects back -->
-      {% if ccpa_opted_out %}
-      <div class="ccpa-status opted-out">
-        <span class="status-icon">✓</span>
-        <span>You have opted out of data sales.</span>
-      </div>
-      <form method="post" action="/server/ccpa">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="opt_out" value="false">
-        <button type="submit" class="btn-secondary">Opt Back In</button>
-      </form>
-      {% else %}
-      <form method="post" action="/server/ccpa">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="opt_out" value="true">
-        <button type="submit" class="btn-primary btn-ccpa-opt-out">Do Not Sell My Personal Information</button>
-      </form>
-      {% endif %}
-    </div>
+          <!-- Your Rights - from privacy.retention -->
+          <section id="your-rights">
+            <h2>Your Rights</h2>
+            <p>You have the following rights regarding your data:</p>
+            <ul>
+              <li><strong>Access:</strong> Request a summary of all data we have about you.</li>
+              <li><strong>Export:</strong> Download a copy of all your data in a portable format.</li>
+              <li><strong>Deletion:</strong> Request permanent deletion of all data associated with you.</li>
+              <li><strong>Correction:</strong> Update or correct your personal information anytime.</li>
+              <li><strong>Cookie Control:</strong> <a href="/server/consent" data-consent-preferences>Manage your cookie preferences</a></li>
+            </ul>
+          </section>
 
-    <p class="ccpa-note">Note: This opt-out applies to the sale of personal information. Essential cookies and site functionality will continue to work normally.</p>
-  </section>
-  {% else %}
-  <section id="ccpa-notice" class="ccpa-section">
-    <h2>California Privacy Rights (CCPA)</h2>
-    <p>We do not sell your personal information.</p>
-  </section>
-  {% endif %}
+          <!-- CCPA: the "Do Not Sell" opt-out section when privacy.data.sold = true, the no-sale notice when it is false -->
+          ${ccpa}
 
-  <!-- Operator extension (branding.content.privacy): sanitized, appended before Contact -->
+          <!-- Operator extension (branding.content.privacy): sanitized, appended before Contact -->
 
-  <!-- Contact -->
-  <section id="contact">
-    <h2>Contact Us</h2>
-    <p>For privacy-related inquiries, see <a href="/server/security">how to reach us</a>.</p>
-  </section>
-</article>
+          <!-- Contact -->
+          <section id="contact">
+            <h2>Contact Us</h2>
+            <p>For privacy-related inquiries, see <a href="/server/security">how to reach us</a>.</p>
+          </section>
+        </article>
+        """
+}
 ```
 
 **API Endpoint (`/api/{api_version}/server/privacy`):**
@@ -30710,10 +30461,11 @@ notify:
 - Reply-To: `{notification_reply_to}` (if set in `notify.email.reply_to`, otherwise omitted)
 
 **SMTP Check Before Sending:**
-```text
+```blood
 // Check if email notifications can be sent
 fn can_send_email() -> bool {
-    email::transport_available()
+    // transport_available is in the project's own email module
+    app.email.transport_available()
 }
 ```
 
@@ -30745,7 +30497,7 @@ Time: {timestamp}
 - Body: Plain text with variables
 - Variables: `{variable_name}` syntax
 
-**Translation:** this engine does plain substitution only — it cannot call functions, so `{{ t "key" }}`/`{{ tf "key" ... }}` do NOT work here. Per PART 26's i18n mandate, resolve every translated string server-side (`translate`/`tf`) BEFORE rendering, then pass the already-translated result as a plain `{variable}` value — see PART 26 § "Email Template Translation" for the full pattern.
+**Translation:** this engine does plain substitution only — it cannot call functions, so `${i18n.t(lang, "key")}`/`${i18n.tf(lang, "key", args)}` do NOT work here. Per PART 26's i18n mandate, resolve every translated string server-side (`translate`/`tf`) BEFORE rendering, then pass the already-translated result as a plain `{variable}` value — see PART 26 § "Email Template Translation" for the full pattern.
 
 ## Global Variables (Available in All Templates)
 
@@ -32263,413 +32015,366 @@ metric:
 
 ### Core Metrics Module
 
-```text
+```blood
 // src/metrics/metrics.blood
-use prometheus::{
-    Counter, CounterVec, Gauge, GaugeVec, Histogram, HistogramOpts, HistogramVec, Opts, Registry
-};
-use std::sync::OnceLock;
+namespace app.metrics
 
-pub static HTTP_REQUESTS_TOTAL: OnceLock<CounterVec> = OnceLock::new();
-pub static HTTP_REQUEST_DURATION: OnceLock<HistogramVec> = OnceLock::new();
-pub static HTTP_REQUEST_SIZE: OnceLock<HistogramVec> = OnceLock::new();
-pub static HTTP_RESPONSE_SIZE: OnceLock<HistogramVec> = OnceLock::new();
-pub static HTTP_ACTIVE_REQUESTS: OnceLock<Gauge> = OnceLock::new();
+// Handles are linear: the application owns this struct and lends it to every caller
+pub struct Metrics {
+    pub http_requests_total: metrics.CounterVec
+    pub http_request_duration: metrics.HistogramVec
+    pub http_request_size: metrics.HistogramVec
+    pub http_response_size: metrics.HistogramVec
+    pub http_active_requests: metrics.Gauge
 
-pub static DB_QUERIES_TOTAL: OnceLock<CounterVec> = OnceLock::new();
-pub static DB_QUERY_DURATION: OnceLock<HistogramVec> = OnceLock::new();
-pub static DB_CONNECTIONS_OPEN: OnceLock<Gauge> = OnceLock::new();
-pub static DB_CONNECTIONS_IN_USE: OnceLock<Gauge> = OnceLock::new();
-pub static DB_ERRORS: OnceLock<CounterVec> = OnceLock::new();
+    pub db_queries_total: metrics.CounterVec
+    pub db_query_duration: metrics.HistogramVec
+    pub db_connections_open: metrics.Gauge
+    pub db_connections_in_use: metrics.Gauge
+    pub db_errors: metrics.CounterVec
 
-pub static CACHE_HITS: OnceLock<CounterVec> = OnceLock::new();
-pub static CACHE_MISSES: OnceLock<CounterVec> = OnceLock::new();
-pub static CACHE_EVICTIONS: OnceLock<CounterVec> = OnceLock::new();
-pub static CACHE_SIZE: OnceLock<GaugeVec> = OnceLock::new();
-pub static CACHE_BYTES: OnceLock<GaugeVec> = OnceLock::new();
+    pub cache_hits: metrics.CounterVec
+    pub cache_misses: metrics.CounterVec
+    pub cache_evictions: metrics.CounterVec
+    pub cache_size: metrics.GaugeVec
+    pub cache_bytes: metrics.GaugeVec
 
-pub static SCHEDULER_TASKS_TOTAL: OnceLock<CounterVec> = OnceLock::new();
-pub static SCHEDULER_TASK_DURATION: OnceLock<HistogramVec> = OnceLock::new();
-pub static SCHEDULER_TASKS_RUNNING: OnceLock<GaugeVec> = OnceLock::new();
-pub static SCHEDULER_LAST_RUN: OnceLock<GaugeVec> = OnceLock::new();
+    pub scheduler_tasks_total: metrics.CounterVec
+    pub scheduler_task_duration: metrics.HistogramVec
+    pub scheduler_tasks_running: metrics.GaugeVec
+    pub scheduler_last_run: metrics.FloatGaugeVec
 
-pub static AUTH_ATTEMPTS: OnceLock<CounterVec> = OnceLock::new();
-pub static API_TOKENS_ACTIVE: OnceLock<Gauge> = OnceLock::new();
+    pub auth_attempts: metrics.CounterVec
+    pub api_tokens_active: metrics.Gauge
 
-pub static APP_INFO: OnceLock<GaugeVec> = OnceLock::new();
-pub static APP_UPTIME: OnceLock<Gauge> = OnceLock::new();
-pub static APP_START_TIME: OnceLock<Gauge> = OnceLock::new();
-
-pub fn register_metrics(registry: &Registry) -> Error::Result<()> {
-    let http_requests = CounterVec::new(
-        Opts::new("{project_name}_http_requests_total", "Total number of HTTP requests"),
-        &["method", "path", "status"],
-    )?;
-    registry.register(Box::new(http_requests.clone()))?;
-    HTTP_REQUESTS_TOTAL.set(http_requests).ok();
-
-    let http_duration = HistogramVec::new(
-        HistogramOpts::new(
-            "{project_name}_http_request_duration_seconds",
-            "HTTP request duration in seconds",
-        )
-        .buckets(vec![0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]),
-        &["method", "path"],
-    )?;
-    registry.register(Box::new(http_duration.clone()))?;
-    HTTP_REQUEST_DURATION.set(http_duration).ok();
-
-    let http_req_size = HistogramVec::new(
-        HistogramOpts::new(
-            "{project_name}_http_request_size_bytes",
-            "HTTP request size in bytes",
-        )
-        .buckets(vec![100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0]),
-        &["method", "path"],
-    )?;
-    registry.register(Box::new(http_req_size.clone()))?;
-    HTTP_REQUEST_SIZE.set(http_req_size).ok();
-
-    let http_resp_size = HistogramVec::new(
-        HistogramOpts::new(
-            "{project_name}_http_response_size_bytes",
-            "HTTP response size in bytes",
-        )
-        .buckets(vec![100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0]),
-        &["method", "path"],
-    )?;
-    registry.register(Box::new(http_resp_size.clone()))?;
-    HTTP_RESPONSE_SIZE.set(http_resp_size).ok();
-
-    let active_requests = Gauge::new(
-        "{project_name}_http_active_requests",
-        "Number of active HTTP requests",
-    )?;
-    registry.register(Box::new(active_requests.clone()))?;
-    HTTP_ACTIVE_REQUESTS.set(active_requests).ok();
-
-    let db_queries = CounterVec::new(
-        Opts::new("{project_name}_db_queries_total", "Total number of database queries"),
-        &["operation", "table"],
-    )?;
-    registry.register(Box::new(db_queries.clone()))?;
-    DB_QUERIES_TOTAL.set(db_queries).ok();
-
-    let db_duration = HistogramVec::new(
-        HistogramOpts::new(
-            "{project_name}_db_query_duration_seconds",
-            "Database query duration in seconds",
-        )
-        .buckets(vec![0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0]),
-        &["operation", "table"],
-    )?;
-    registry.register(Box::new(db_duration.clone()))?;
-    DB_QUERY_DURATION.set(db_duration).ok();
-
-    let db_conn_open = Gauge::new(
-        "{project_name}_db_connections_open",
-        "Number of open database connections",
-    )?;
-    registry.register(Box::new(db_conn_open.clone()))?;
-    DB_CONNECTIONS_OPEN.set(db_conn_open).ok();
-
-    let db_conn_in_use = Gauge::new(
-        "{project_name}_db_connections_in_use",
-        "Number of database connections in use",
-    )?;
-    registry.register(Box::new(db_conn_in_use.clone()))?;
-    DB_CONNECTIONS_IN_USE.set(db_conn_in_use).ok();
-
-    let db_errors = CounterVec::new(
-        Opts::new("{project_name}_db_errors_total", "Total number of database errors"),
-        &["operation", "error_type"],
-    )?;
-    registry.register(Box::new(db_errors.clone()))?;
-    DB_ERRORS.set(db_errors).ok();
-
-    let cache_hits = CounterVec::new(
-        Opts::new("{project_name}_cache_hits_total", "Total number of cache hits"),
-        &["cache"],
-    )?;
-    registry.register(Box::new(cache_hits.clone()))?;
-    CACHE_HITS.set(cache_hits).ok();
-
-    let cache_misses = CounterVec::new(
-        Opts::new("{project_name}_cache_misses_total", "Total number of cache misses"),
-        &["cache"],
-    )?;
-    registry.register(Box::new(cache_misses.clone()))?;
-    CACHE_MISSES.set(cache_misses).ok();
-
-    let cache_evictions = CounterVec::new(
-        Opts::new("{project_name}_cache_evictions_total", "Total number of cache evictions"),
-        &["cache"],
-    )?;
-    registry.register(Box::new(cache_evictions.clone()))?;
-    CACHE_EVICTIONS.set(cache_evictions).ok();
-
-    let cache_size = GaugeVec::new(
-        Opts::new("{project_name}_cache_size", "Current cache size (items)"),
-        &["cache"],
-    )?;
-    registry.register(Box::new(cache_size.clone()))?;
-    CACHE_SIZE.set(cache_size).ok();
-
-    let cache_bytes = GaugeVec::new(
-        Opts::new("{project_name}_cache_bytes", "Current cache size (bytes)"),
-        &["cache"],
-    )?;
-    registry.register(Box::new(cache_bytes.clone()))?;
-    CACHE_BYTES.set(cache_bytes).ok();
-
-    let scheduler_tasks = CounterVec::new(
-        Opts::new("{project_name}_scheduler_tasks_total", "Total number of scheduled tasks executed"),
-        &["task", "status"],
-    )?;
-    registry.register(Box::new(scheduler_tasks.clone()))?;
-    SCHEDULER_TASKS_TOTAL.set(scheduler_tasks).ok();
-
-    let scheduler_duration = HistogramVec::new(
-        HistogramOpts::new(
-            "{project_name}_scheduler_task_duration_seconds",
-            "Scheduled task duration in seconds",
-        )
-        .buckets(vec![0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0]),
-        &["task"],
-    )?;
-    registry.register(Box::new(scheduler_duration.clone()))?;
-    SCHEDULER_TASK_DURATION.set(scheduler_duration).ok();
-
-    let scheduler_running = GaugeVec::new(
-        Opts::new("{project_name}_scheduler_tasks_running", "Number of currently running scheduled tasks"),
-        &["task"],
-    )?;
-    registry.register(Box::new(scheduler_running.clone()))?;
-    SCHEDULER_TASKS_RUNNING.set(scheduler_running).ok();
-
-    let scheduler_last_run = GaugeVec::new(
-        Opts::new("{project_name}_scheduler_last_run_timestamp", "Timestamp of last task run"),
-        &["task"],
-    )?;
-    registry.register(Box::new(scheduler_last_run.clone()))?;
-    SCHEDULER_LAST_RUN.set(scheduler_last_run).ok();
-
-    let auth_attempts = CounterVec::new(
-        Opts::new("{project_name}_auth_attempts_total", "Total authentication attempts"),
-        &["method", "status"],
-    )?;
-    registry.register(Box::new(auth_attempts.clone()))?;
-    AUTH_ATTEMPTS.set(auth_attempts).ok();
-
-    let api_tokens = Gauge::new(
-        "{project_name}_api_tokens_active",
-        "Number of active API tokens",
-    )?;
-    registry.register(Box::new(api_tokens.clone()))?;
-    API_TOKENS_ACTIVE.set(api_tokens).ok();
-
-    let app_info = GaugeVec::new(
-        Opts::new("{project_name}_app_info", "Application information"),
-        &["version", "commit", "build_date", "blood_version"],
-    )?;
-    registry.register(Box::new(app_info.clone()))?;
-    APP_INFO.set(app_info).ok();
-
-    let app_uptime = Gauge::new(
-        "{project_name}_app_uptime_seconds",
-        "Application uptime in seconds",
-    )?;
-    registry.register(Box::new(app_uptime.clone()))?;
-    APP_UPTIME.set(app_uptime).ok();
-
-    let app_start = Gauge::new(
-        "{project_name}_app_start_timestamp",
-        "Application start timestamp",
-    )?;
-    registry.register(Box::new(app_start.clone()))?;
-    APP_START_TIME.set(app_start).ok();
-
-    Ok(())
+    pub app_info: metrics.GaugeVec
+    pub app_uptime: metrics.FloatGauge
+    pub app_start_time: metrics.FloatGauge
 }
 
-pub fn init_metrics_app_info(version: &str, commit: &str, build_date: &str) {
-    // BLOOD_TOOLCHAIN_VERSION is the toolchain version (`Blood compiler --version`) obtained
-    // only through a documented Blood compiler metadata interface
-    let blood_version = <Blood compiler version, when exposed by a documented API>;
-    if let Some(info) = APP_INFO.get() {
-        info.with_label_values(&[version, commit, build_date, blood_version]).set(1.0);
+pub fn register_metrics(registry: metrics.Registry) -> Metrics fails { metrics.Error } {
+    let http_requests = registry.counter_vec(
+        "{project_name}_http_requests_total",
+        "Total number of HTTP requests",
+        ["method", "path", "status"]
+    )?
+
+    let http_duration = metrics.HistogramVec.new(
+        ["method", "path"],
+        [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+    )?
+    registry.register_histogram_vec(
+        "{project_name}_http_request_duration_seconds",
+        "HTTP request duration in seconds",
+        http_duration
+    )?
+
+    let http_req_size = metrics.HistogramVec.new(
+        ["method", "path"],
+        [100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0]
+    )?
+    registry.register_histogram_vec(
+        "{project_name}_http_request_size_bytes",
+        "HTTP request size in bytes",
+        http_req_size
+    )?
+
+    let http_resp_size = metrics.HistogramVec.new(
+        ["method", "path"],
+        [100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0]
+    )?
+    registry.register_histogram_vec(
+        "{project_name}_http_response_size_bytes",
+        "HTTP response size in bytes",
+        http_resp_size
+    )?
+
+    let active_requests = registry.gauge(
+        "{project_name}_http_active_requests",
+        "Number of active HTTP requests"
+    )?
+
+    let db_queries = registry.counter_vec(
+        "{project_name}_db_queries_total",
+        "Total number of database queries",
+        ["operation", "table"]
+    )?
+
+    let db_duration = metrics.HistogramVec.new(
+        ["operation", "table"],
+        [0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0]
+    )?
+    registry.register_histogram_vec(
+        "{project_name}_db_query_duration_seconds",
+        "Database query duration in seconds",
+        db_duration
+    )?
+
+    let db_conn_open = registry.gauge(
+        "{project_name}_db_connections_open",
+        "Number of open database connections"
+    )?
+
+    let db_conn_in_use = registry.gauge(
+        "{project_name}_db_connections_in_use",
+        "Number of database connections in use"
+    )?
+
+    let db_errors = registry.counter_vec(
+        "{project_name}_db_errors_total",
+        "Total number of database errors",
+        ["operation", "error_type"]
+    )?
+
+    let cache_hits = registry.counter_vec(
+        "{project_name}_cache_hits_total",
+        "Total number of cache hits",
+        ["cache"]
+    )?
+
+    let cache_misses = registry.counter_vec(
+        "{project_name}_cache_misses_total",
+        "Total number of cache misses",
+        ["cache"]
+    )?
+
+    let cache_evictions = registry.counter_vec(
+        "{project_name}_cache_evictions_total",
+        "Total number of cache evictions",
+        ["cache"]
+    )?
+
+    let cache_size = registry.gauge_vec(
+        "{project_name}_cache_size",
+        "Current cache size (items)",
+        ["cache"]
+    )?
+
+    let cache_bytes = registry.gauge_vec(
+        "{project_name}_cache_bytes",
+        "Current cache size (bytes)",
+        ["cache"]
+    )?
+
+    let scheduler_tasks = registry.counter_vec(
+        "{project_name}_scheduler_tasks_total",
+        "Total number of scheduled tasks executed",
+        ["task", "status"]
+    )?
+
+    let scheduler_duration = metrics.HistogramVec.new(
+        ["task"],
+        [0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0]
+    )?
+    registry.register_histogram_vec(
+        "{project_name}_scheduler_task_duration_seconds",
+        "Scheduled task duration in seconds",
+        scheduler_duration
+    )?
+
+    let scheduler_running = registry.gauge_vec(
+        "{project_name}_scheduler_tasks_running",
+        "Number of currently running scheduled tasks",
+        ["task"]
+    )?
+
+    let scheduler_last_run = registry.float_gauge_vec(
+        "{project_name}_scheduler_last_run_timestamp",
+        "Timestamp of last task run",
+        ["task"]
+    )?
+
+    let auth_attempts = registry.counter_vec(
+        "{project_name}_auth_attempts_total",
+        "Total authentication attempts",
+        ["method", "status"]
+    )?
+
+    let api_tokens = registry.gauge(
+        "{project_name}_api_tokens_active",
+        "Number of active API tokens"
+    )?
+
+    let app_info = registry.gauge_vec(
+        "{project_name}_app_info",
+        "Application information",
+        ["version", "commit", "build_date", "blood_version"]
+    )?
+
+    let app_uptime = registry.float_gauge(
+        "{project_name}_app_uptime_seconds",
+        "Application uptime in seconds"
+    )?
+
+    let app_start = registry.float_gauge(
+        "{project_name}_app_start_timestamp",
+        "Application start timestamp"
+    )?
+
+    Metrics {
+        http_requests_total: http_requests,
+        http_request_duration: http_duration,
+        http_request_size: http_req_size,
+        http_response_size: http_resp_size,
+        http_active_requests: active_requests,
+        db_queries_total: db_queries,
+        db_query_duration: db_duration,
+        db_connections_open: db_conn_open,
+        db_connections_in_use: db_conn_in_use,
+        db_errors: db_errors,
+        cache_hits: cache_hits,
+        cache_misses: cache_misses,
+        cache_evictions: cache_evictions,
+        cache_size: cache_size,
+        cache_bytes: cache_bytes,
+        scheduler_tasks_total: scheduler_tasks,
+        scheduler_task_duration: scheduler_duration,
+        scheduler_tasks_running: scheduler_running,
+        scheduler_last_run: scheduler_last_run,
+        auth_attempts: auth_attempts,
+        api_tokens_active: api_tokens,
+        app_info: app_info,
+        app_uptime: app_uptime,
+        app_start_time: app_start
     }
-    if let Some(start) = APP_START_TIME.get() {
-        start.set(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs_f64(),
-        );
-    }
+}
+
+// blood_version is the toolchain version (`Blood compiler --version`) obtained
+// only through a documented Blood compiler metadata interface
+pub fn init_metrics_app_info(m: Metrics, version: str, commit: str, build_date: str, blood_version: str) needs { std.sys.Clock } {
+    m.app_info.set([version.clone(), commit.clone(), build_date.clone(), blood_version.clone()], 1) ?? ()
+    m.app_start_time.set(std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0)
 }
 ```
 
 ### Metrics Middleware
 
-```text
+```blood
 // src/middlewares/metrics.blood
-use http::{
-    body::Body,
-    extract::State,
-    http::{Request, StatusCode},
-    middleware::Next,
-    response::Response
-};
-use std::time::Instant;
+// The wrapping HTTP layer passes the request straight through when metrics are disabled.
+// Otherwise it takes the start time, calls request_started, runs the next handler,
+// then calls request_finished with the response status and Content-Length.
 
-use package::metrics::{
-    HTTP_ACTIVE_REQUESTS, HTTP_REQUEST_DURATION, HTTP_REQUEST_SIZE, HTTP_REQUESTS_TOTAL,
-    HTTP_RESPONSE_SIZE
-};
-
-pub async fn metrics_middleware(
-    State(metrics_enabled): State<bool>,
-    req: Request<Body>,
-    next: Next,
-) -> Response {
-    if !metrics_enabled {
-        return next.run(req).await;
+// method is http.method_name(req.method()); raw_path is the request path as text
+pub fn request_started(m: app.metrics.Metrics, patterns: PathPatterns, req: http.Request, method: str, raw_path: str) -> str {
+    let path = normalize_path(patterns, raw_path)
+    let content_length = match req.header("content-length") {
+        .Some(v) => std.num.parse_f64(v) ?? 0.0,
+        .None => 0.0
     }
 
-    let start = Instant::now();
-    let method = req.method().to_string();
-    let path = normalize_path(req.uri().path());
-    let content_length = req
-        .headers()
-        .get(http::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.0);
-
-    if let Some(active) = HTTP_ACTIVE_REQUESTS.get() {
-        active.inc();
-    }
+    m.http_active_requests.inc()
 
     if content_length > 0.0 {
-        if let Some(req_size) = HTTP_REQUEST_SIZE.get() {
-            req_size.with_label_values(&[&method, &path]).observe(content_length);
-        }
+        m.http_request_size.observe([method.clone(), path.clone()], content_length) ?? ()
     }
-
-    let response = next.run(req).await;
-
-    let duration = start.elapsed().as_secs_f64();
-    let status = response.status().as_u16().to_string();
-    let resp_size = response
-        .headers()
-        .get(http::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.0);
-
-    if let Some(active) = HTTP_ACTIVE_REQUESTS.get() {
-        active.dec();
-    }
-    if let Some(total) = HTTP_REQUESTS_TOTAL.get() {
-        total.with_label_values(&[&method, &path, &status]).inc();
-    }
-    if let Some(duration_hist) = HTTP_REQUEST_DURATION.get() {
-        duration_hist.with_label_values(&[&method, &path]).observe(duration);
-    }
-    if resp_size > 0.0 {
-        if let Some(resp_size_hist) = HTTP_RESPONSE_SIZE.get() {
-            resp_size_hist.with_label_values(&[&method, &path]).observe(resp_size);
-        }
-    }
-
-    response
+    path
 }
 
-fn normalize_path(path: &str) -> String {
-    use once_cell::sync::Lazy;
-    use regex::Regex;
+// duration is in seconds; path is the value request_started returned
+pub fn request_finished(m: app.metrics.Metrics, method: str, path: str, status: u16, response: http.Response, duration: f64) {
+    let resp_size = match response.header("content-length") {
+        .Some(v) => std.num.parse_f64(v) ?? 0.0,
+        .None => 0.0
+    }
 
-    static UUID_REGEX: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").expect("invariant: valid regex pattern")
-    });
-    static NUMERIC_ID_REGEX: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"/\d+(?:/|$)").expect("invariant: valid regex pattern")
-    });
+    m.http_active_requests.dec()
+    m.http_requests_total.inc([method.clone(), path.clone(), "$status"]) ?? ()
+    m.http_request_duration.observe([method.clone(), path.clone()], duration) ?? ()
+    if resp_size > 0.0 {
+        m.http_response_size.observe([method.clone(), path.clone()], resp_size) ?? ()
+    }
+}
 
-    let path = UUID_REGEX.replace_all(path, ":id");
-    let path = NUMERIC_ID_REGEX.replace_all(&path, "/:id/");
-    path.to_string()
+// Compiled once at startup
+pub struct PathPatterns {
+    uuid: regex.Matcher
+    numeric_id: regex.Matcher
+}
+
+pub fn PathPatterns.new() -> PathPatterns fails { regex.Refused } {
+    PathPatterns {
+        uuid: regex.Matcher.compile(r#"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"#, regex.CompileOptions {})?,
+        numeric_id: regex.Matcher.compile(r#"/\d+(?:/|$)"#, regex.CompileOptions {})?
+    }
+}
+
+fn normalize_path(patterns: PathPatterns, path: str) -> str {
+    let without_uuids = replace_matches(path, patterns.uuid, ":id")
+    replace_matches(without_uuids, patterns.numeric_id, "/:id/")
+}
+
+fn replace_matches(s: str, pattern: regex.Matcher, replacement: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    for span in regex.find_all(pattern, s) {
+        out.push(s[at..span.lo])
+        out.push(replacement)
+        at = span.hi
+    }
+    out.push(s[at..s.len()])
+    out
 }
 ```
 
 ### Database Metrics Wrapper
 
-```text
+```blood
 // src/db/metrics.blood
-use sql::{Pool, Sqlite};
-use std::time::Instant;
+namespace app.db
 
-use package::metrics::{DB_ERRORS, DB_QUERIES_TOTAL, DB_QUERY_DURATION};
+pub fn record_query(m: app.metrics.Metrics, query: str, duration: f64, error: Option<str>) {
+    let (operation, table) = parse_query(query)
 
-pub fn record_query(query: &str, duration: f64, error: Option<&str>) {
-    let (operation, table) = parse_query(query);
-
-    if let Some(total) = DB_QUERIES_TOTAL.get() {
-        total.with_label_values(&[&operation, &table]).inc();
-    }
-    if let Some(dur) = DB_QUERY_DURATION.get() {
-        dur.with_label_values(&[&operation, &table]).observe(duration);
-    }
-    if let Some(err_str) = error {
-        if let Some(errors) = DB_ERRORS.get() {
-            let error_type = classify_error(err_str);
-            errors.with_label_values(&[&operation, error_type]).inc();
-        }
+    m.db_queries_total.inc([operation.clone(), table.clone()]) ?? ()
+    m.db_query_duration.observe([operation.clone(), table.clone()], duration) ?? ()
+    if error is .Some(err_str) {
+        let error_type = classify_error(err_str)
+        m.db_errors.inc([operation.clone(), error_type]) ?? ()
     }
 }
 
-pub fn update_connection_metrics(pool: &Pool<Sqlite>) {
-    use package::metrics::{DB_CONNECTIONS_IN_USE, DB_CONNECTIONS_OPEN};
-    let size = pool.size() as f64;
-    let idle = pool.num_idle() as f64;
-    if let Some(open) = DB_CONNECTIONS_OPEN.get() {
-        open.set(size);
-    }
-    if let Some(in_use) = DB_CONNECTIONS_IN_USE.get() {
-        in_use.set(size - idle);
-    }
+// not supported yet (researched 2026-12): reading pool size and idle count from sql; added as Blood supports it
+pub fn update_connection_metrics(m: app.metrics.Metrics, size: u64, idle: u64) {
+    m.db_connections_open.set(size.to_i64())
+    m.db_connections_in_use.set(size.to_i64() - idle.to_i64())
 }
 
-fn parse_query(query: &str) -> (String, String) {
-    let upper = query.trim().to_uppercase();
-    let parts: Vec<&str> = upper.split_whitespace().collect();
+// uppercase, lowercase (Unicode case mapping) and split_whitespace are the project's own helpers
+fn parse_query(query: str) -> (str, str) {
+    let parts = split_whitespace(uppercase(query.trim()))
     if parts.is_empty() {
-        return ("unknown".to_string(), "unknown".to_string());
+        return ("unknown", "unknown")
     }
 
-    let operation = parts[0].to_lowercase();
-    let table = match operation.as_str() {
-        "select" | "delete" => parts
-            .iter()
-            .position(|&p| p == "FROM")
-            .and_then(|i| parts.get(i + 1))
-            .map(|t| t.to_lowercase())
-            .unwrap_or_else(|| "unknown".to_string()),
-        "insert" => parts
-            .iter()
-            .position(|&p| p == "INTO")
-            .and_then(|i| parts.get(i + 1))
-            .map(|t| t.to_lowercase())
-            .unwrap_or_else(|| "unknown".to_string()),
-        "update" => parts.get(1).map(|t| t.to_lowercase()).unwrap_or_else(|| "unknown".to_string()),
-        _ => "unknown".to_string()
-    };
+    let operation = lowercase(parts[0])
+    let table = if operation == "select" || operation == "delete" {
+        word_after(parts, "FROM")
+    } else if operation == "insert" {
+        word_after(parts, "INTO")
+    } else if operation == "update" && parts.len() > 1 {
+        lowercase(parts[1])
+    } else {
+        "unknown"
+    }
 
     (operation, table)
 }
 
-fn classify_error(err: &str) -> &'static str {
+// The lowercased word after the first occurrence of keyword, or "unknown"
+fn word_after(parts: Vec<str>, keyword: str) -> str {
+    for i in 0..parts.len() {
+        if parts[i] == keyword {
+            if i + 1 < parts.len() {
+                return lowercase(parts[i + 1])
+            }
+            return "unknown"
+        }
+    }
+    "unknown"
+}
+
+fn classify_error(err: str) -> str {
     if err.contains("connection") {
         "connection"
     } else if err.contains("timeout") {
@@ -32686,229 +32391,123 @@ fn classify_error(err: &str) -> &'static str {
 
 ### Cache Metrics Wrapper
 
-```text
+```blood
 // src/cache/metrics.blood
-use std::time::Duration;
+namespace app.cache
 
-use package::metrics::{CACHE_BYTES, CACHE_EVICTIONS, CACHE_HITS, CACHE_MISSES, CACHE_SIZE};
-
-pub struct MetricsCache<C> {
-    cache: C,
-    name: String
+// The project's cache wrapper calls these around its own get, set and delete
+pub struct MetricsCache {
+    name: str
 }
 
-impl<C> MetricsCache<C> {
-    pub fn new(cache: C, name: impl Into<String>) -> Self {
-        Self { cache, name: name.into() }
+pub fn MetricsCache.new(name: str) -> MetricsCache {
+    MetricsCache { name: name.clone() }
+}
+
+// After get: hit is true when the cache returned a value
+pub fn MetricsCache.on_get(c: MetricsCache, m: app.metrics.Metrics, hit: bool) {
+    if hit {
+        m.cache_hits.inc([c.name.clone()]) ?? ()
+    } else {
+        m.cache_misses.inc([c.name.clone()]) ?? ()
     }
 }
 
-impl<C: Cache> MetricsCache<C> {
-    pub fn get(&self, key: &str) -> Option<C::Value> {
-        let result = self.cache.get(key);
-        if result.is_some() {
-            if let Some(hits) = CACHE_HITS.get() {
-                hits.with_label_values(&[&self.name]).inc();
-            }
-        } else if let Some(misses) = CACHE_MISSES.get() {
-            misses.with_label_values(&[&self.name]).inc();
-        }
-        result
-    }
+// After set (with its TTL) and after delete: items and bytes come from the cache's statistics
+pub fn MetricsCache.update_size_metrics(c: MetricsCache, m: app.metrics.Metrics, items: u64, bytes: u64) {
+    m.cache_size.set([c.name.clone()], items.to_i64()) ?? ()
+    m.cache_bytes.set([c.name.clone()], bytes.to_i64()) ?? ()
+}
 
-    pub fn set(&self, key: &str, value: C::Value, ttl: Duration) {
-        self.cache.set(key, value, ttl);
-        self.update_size_metrics();
-    }
-
-    pub fn delete(&self, key: &str) {
-        self.cache.delete(key);
-        self.update_size_metrics();
-    }
-
-    pub fn on_eviction(&self) {
-        if let Some(evictions) = CACHE_EVICTIONS.get() {
-            evictions.with_label_values(&[&self.name]).inc();
-        }
-    }
-
-    fn update_size_metrics(&self) {
-        let stats = self.cache.stats();
-        if let Some(size) = CACHE_SIZE.get() {
-            size.with_label_values(&[&self.name]).set(stats.items as f64);
-        }
-        if let Some(bytes) = CACHE_BYTES.get() {
-            bytes.with_label_values(&[&self.name]).set(stats.bytes as f64);
-        }
-    }
+pub fn MetricsCache.on_eviction(c: MetricsCache, m: app.metrics.Metrics) {
+    m.cache_evictions.inc([c.name.clone()]) ?? ()
 }
 ```
 
 ### Scheduler Metrics
 
-```text
+```blood
 // src/scheduler/metrics.blood
-use std::time::Duration;
+namespace app.scheduler
 
-use package::metrics::{
-    SCHEDULER_LAST_RUN, SCHEDULER_TASK_DURATION, SCHEDULER_TASKS_RUNNING, SCHEDULER_TASKS_TOTAL
-};
-
-pub fn record_task_start(task_name: &str) {
-    if let Some(running) = SCHEDULER_TASKS_RUNNING.get() {
-        running.with_label_values(&[task_name]).inc();
-    }
+pub fn record_task_start(m: app.metrics.Metrics, task_name: str) {
+    m.scheduler_tasks_running.inc([task_name.clone()]) ?? ()
 }
 
-pub fn record_task_end(task_name: &str, duration: Duration, error: Option<&Error::Error>) {
-    if let Some(running) = SCHEDULER_TASKS_RUNNING.get() {
-        running.with_label_values(&[task_name]).dec();
-    }
-    if let Some(dur) = SCHEDULER_TASK_DURATION.get() {
-        dur.with_label_values(&[task_name]).observe(duration.as_secs_f64());
-    }
-    if let Some(last_run) = SCHEDULER_LAST_RUN.get() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64();
-        last_run.with_label_values(&[task_name]).set(now);
-    }
+// duration is in seconds
+pub fn record_task_end(m: app.metrics.Metrics, task_name: str, duration: f64, error: Option<str>) needs { std.sys.Clock } {
+    m.scheduler_tasks_running.dec([task_name.clone()]) ?? ()
+    m.scheduler_task_duration.observe([task_name.clone()], duration) ?? ()
+    let now = std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0
+    m.scheduler_last_run.set([task_name.clone()], now) ?? ()
 
-    let status = if error.is_none() { "success" } else { "error" };
-    if let Some(total) = SCHEDULER_TASKS_TOTAL.get() {
-        total.with_label_values(&[task_name, status]).inc();
-    }
+    let status = if error.is_none() { "success" } else { "error" }
+    m.scheduler_tasks_total.inc([task_name.clone(), status]) ?? ()
 }
 ```
 
 ### System Metrics Collector
 
 ```text
-// src/metrics/system.blood
-use prometheus::{Counter, Gauge, GaugeVec, Opts, Registry};
-use std::sync::OnceLock;
-use std::time::Duration;
-use tasks::time;
+src/metrics/system.blood
 
-pub static SYSTEM_CPU_USAGE: OnceLock<Gauge> = OnceLock::new();
-pub static SYSTEM_MEMORY_USAGE: OnceLock<Gauge> = OnceLock::new();
-pub static SYSTEM_MEMORY_USED: OnceLock<Gauge> = OnceLock::new();
-pub static SYSTEM_MEMORY_TOTAL: OnceLock<Gauge> = OnceLock::new();
-pub static SYSTEM_DISK_USAGE: OnceLock<GaugeVec> = OnceLock::new();
-pub static SYSTEM_DISK_USED: OnceLock<GaugeVec> = OnceLock::new();
-pub static SYSTEM_DISK_TOTAL: OnceLock<GaugeVec> = OnceLock::new();
+Gauges:
+  system CPU usage                     (no labels)
+  system memory usage, used, total     (no labels)
+  system disk usage, used, total       (one label: the data directory)
 
-pub struct SystemCollector {
-    data_dir: String,
-    interval: Duration
-}
+SystemCollector(data_dir, interval)
+  start: run a background task that ticks every `interval` (the first tick is
+  immediate) and on each tick collects CPU, then memory, then disk.
 
-impl SystemCollector {
-    pub fn new(data_dir: impl Into<String>, interval: Duration) -> Self {
-        Self { data_dir: data_dir.into(), interval }
-    }
+CPU
+  refresh the CPU figures and set CPU usage to the global usage value.
 
-    pub fn start(self) {
-        tasks::spawn(async move {
-            let mut ticker = time::interval(self.interval);
-            loop {
-                ticker.tick().await;
-                self.collect_cpu().await;
-                self.collect_memory().await;
-                self.collect_disk().await;
-            }
-        });
-    }
+Memory
+  used  = used memory
+  total = total memory
+  usage = (used / total) * 100 when total > 0, else 0
+  set usage, used and total.
 
-    async fn collect_cpu(&self) {
-        use sysinfo::System;
-        let mut sys = System::new();
-        sys.refresh_cpu_all();
-        let usage = sys.global_cpu_usage() as f64;
-        if let Some(cpu) = SYSTEM_CPU_USAGE.get() {
-            cpu.set(usage);
-        }
-    }
+Disk
+  list the disks with fresh values; for each disk whose mount point equals
+  data_dir:
+    total = total space
+    used  = total - available space
+    usage = (used / total) * 100 when total > 0, else 0
+    set usage, used and total with the label data_dir.
 
-    async fn collect_memory(&self) {
-        use sysinfo::System;
-        let mut sys = System::new();
-        sys.refresh_memory();
-        let used = sys.used_memory() as f64;
-        let total = sys.total_memory() as f64;
-        let pct = if total > 0.0 { (used / total) * 100.0 } else { 0.0 };
-        if let Some(m) = SYSTEM_MEMORY_USAGE.get() { m.set(pct); }
-        if let Some(m) = SYSTEM_MEMORY_USED.get() { m.set(used); }
-        if let Some(m) = SYSTEM_MEMORY_TOTAL.get() { m.set(total); }
-    }
-
-    async fn collect_disk(&self) {
-        use sysinfo::Disks;
-        let disks = Disks::new_with_refreshed_list();
-        for disk in &disks {
-            if disk.mount_point().to_str() == Some(&self.data_dir) {
-                let total = disk.total_space() as f64;
-                let used = total - disk.available_space() as f64;
-                let pct = if total > 0.0 { (used / total) * 100.0 } else { 0.0 };
-                if let Some(m) = SYSTEM_DISK_USAGE.get() {
-                    m.with_label_values(&[&self.data_dir]).set(pct);
-                }
-                if let Some(m) = SYSTEM_DISK_USED.get() {
-                    m.with_label_values(&[&self.data_dir]).set(used);
-                }
-                if let Some(m) = SYSTEM_DISK_TOTAL.get() {
-                    m.with_label_values(&[&self.data_dir]).set(total);
-                }
-            }
-        }
-    }
-}
+not supported yet (researched 2026-12): a system CPU, memory and disk
+statistics package; added as Blood supports it.
 ```
 
 ### Metrics Handler
 
-```text
+```blood
 // src/handlers/metrics.blood
-use http::response::{IntoResponse, Response};
-use prometheus::{Encoder, Registry, TextEncoder};
+namespace app.handlers
 
-/// MetricsHandler returns the Prometheus metrics response.
+/// metrics_handler returns the Prometheus metrics response.
 /// Mounted at /server/metrics, /server/metrics/prometheus, and their API/root aliases.
 /// Requires the `prometheus` bearer token (see Access Control) — network/firewall rules
 /// are additional defense in depth, never a substitute for token auth.
-pub async fn metrics_handler(registry: http::extract::Extension<Registry>) -> Response {
-    let encoder = TextEncoder::new();
-    let metric_families = registry.gather();
-    let mut buffer = Vec::new();
-    encoder.encode(&metric_families, &mut buffer).unwrap_or_default();
-    (
-        [(http::http::header::CONTENT_TYPE, encoder.format_type())],
-        buffer,
-    )
-        .into_response()
+pub fn metrics_handler(registry: metrics.Registry) -> http.Response {
+    http.Response.text(200, registry.export_prometheus())
+        .with_content_type(metrics.CONTENT_TYPE_PROMETHEUS)
 }
 ```
 
 ### Uptime Updater
 
 ```text
-// src/metrics/uptime.blood
-use std::time::Instant;
-use tasks::time;
+src/metrics/uptime.blood
 
-pub fn start_uptime_updater() {
-    let start = Instant::now();
-    tasks::spawn(async move {
-        let mut ticker = time::interval(std::time::Duration::from_secs(1));
-        loop {
-            ticker.tick().await;
-            if let Some(uptime) = package::metrics::APP_UPTIME.get() {
-                uptime.set(start.elapsed().as_secs_f64());
-            }
-        }
-    });
-}
+start_uptime_updater
+  1. Remember the start instant (monotonic clock).
+  2. Run a background task that ticks every 1 second (the first tick is
+     immediate).
+  3. On each tick set the app uptime gauge to the seconds elapsed since the
+     start instant (fractional).
 ```
 
 ## Metrics Endpoint Output
@@ -33931,319 +33530,275 @@ A successful manual `--update check` or `update_check` task upserts the singleto
 ### Platform-Specific Binary Replacement
 
 ```text
-// --- update_unix.blood ---
-#[cfg(not(target_os = "windows"))]
+update_unix.blood (every OS except Windows)
 
-mod updater {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use Error::Error;
+replace_binary(current_path, new_binary_path)
+  Replaces the running binary. On Unix a running binary can be replaced: the
+  old one stays in memory until the process exits, then the new one takes over
+  on the next start.
+  1. Read the current binary's metadata (permissions); on failure:
+     "failed to stat current binary: {error}"
+  2. previous_path = current_path + ".previous"
+  3. The caller finalized any previous update before starting this
+     replacement. If previous_path exists, remove it (a failure is returned).
+  4. Rename current_path to previous_path; on failure:
+     "failed to preserve current binary: {error}"
+  5. Rename new_binary_path to current_path (Unix allows renaming over a
+     running executable; its old inode is retained for rollback). On failure,
+     rename previous_path back to current_path (ignore errors), then fail with
+     "failed to replace binary: {error}"
+  6. Set the saved permissions on current_path. On failure, remove
+     current_path and rename previous_path back to it (ignore errors in both),
+     then fail with "failed to restore permissions: {error}"
 
-    // replace_binary replaces the running binary (Unix)
-    // On Unix, we can replace a running binary - the old binary stays in memory
-    // until the process exits, then the new one takes over on next start
-    pub fn replace_binary(current_path: &str, new_binary_path: &str) -> Error::Result<()> {
-        let metadata = fs::metadata(current_path)
-            .map_err(|e| Error!("failed to stat current binary: {}", e))?;
-        let previous_path = format!("{}.previous", current_path);
+restart_self()
+  1. Get the current executable path and the process arguments.
+  2. exec the executable with all arguments after the first; exec replaces the
+     current process.
+  3. If exec returns, fail with "exec failed: {error}"
 
-        // The caller finalized any previous update before starting this replacement.
-        if std::path::Path::new(&previous_path).exists() {
-            fs::remove_file(&previous_path)?;
-        }
-        fs::rename(current_path, &previous_path)
-            .map_err(|e| Error!("failed to preserve current binary: {}", e))?;
-
-        // Unix allows renaming over a running executable; retain its old inode for rollback.
-        if let Err(error) = fs::rename(new_binary_path, current_path) {
-            let _ = fs::rename(&previous_path, current_path);
-            return Err(Error!("failed to replace binary: {}", error));
-        }
-
-        if let Err(error) = fs::set_permissions(current_path, metadata.permissions()) {
-            let _ = fs::remove_file(current_path);
-            let _ = fs::rename(&previous_path, current_path);
-            return Err(Error!("failed to restore permissions: {}", error));
-        }
-
-        Ok(())
-    }
-
-    // restart_self re-executes the current process (Unix)
-    pub fn restart_self() -> Error::Result<()> {
-        use std::os::unix::process::CommandExt;
-        let exe = std::env::current_exe()?;
-        let args: Vec<String> = std::env::args().collect();
-        // exec replaces the current process
-        let err = std::process::Command::new(&exe)
-            .args(&args[1..])
-            .exec();
-        Err(Error!("exec failed: {}", err))
-    }
-}
+not supported yet (researched 2026-12): file rename, permission changes and
+process exec; added as Blood supports them.
 ```
 
 ```text
-// --- update_windows.blood ---
-#[cfg(target_os = "windows")]
+update_windows.blood (Windows only)
 
-mod updater {
-    use std::fs;
-    use std::process::Command;
-    use std::thread;
-    use std::time::Duration;
-    use Error::Error;
+replace_binary(current_path, new_binary_path)
+  Windows cannot overwrite a running executable. Rename it to .previous and
+  keep it until readiness is confirmed.
+  1. old_path = current_path + ".previous"
+  2. The caller finalized any previous update before starting this
+     replacement. If old_path exists, remove it (a failure is returned).
+  3. Rename the running binary to old_path and retain it until readiness is
+     confirmed; on failure: "failed to rename current binary: {error}"
+  4. Move the new binary to current_path. On failure, try to restore the
+     original (rename old_path back to current_path, ignore errors), then fail
+     with "failed to move new binary: {error}"
 
-    // replace_binary replaces the running binary (Windows)
-    // Windows cannot overwrite a running executable. Rename it to .previous and keep it until readiness is confirmed.
-    pub fn replace_binary(current_path: &str, new_binary_path: &str) -> Error::Result<()> {
-        let old_path = format!("{}.previous", current_path);
+restart_self()
+  Windows does not support replacing a process with exec, so start a new one
+  and exit.
+  1. Get the current executable path and the process arguments.
+  2. Start the executable with all arguments after the first, without waiting;
+     on failure: "failed to start new process: {error}"
+  3. Sleep 100 ms to give the new process time to start.
+  4. Exit the current process with status 0.
 
-        // The caller finalized any previous update before starting this replacement.
-        if std::path::Path::new(&old_path).exists() {
-            fs::remove_file(&old_path)?;
-        }
-
-        // Rename running binary to .previous and retain it until readiness is confirmed.
-        fs::rename(current_path, &old_path)
-            .map_err(|e| Error!("failed to rename current binary: {}", e))?;
-
-        // Move new binary to current path
-        if let Err(e) = fs::rename(new_binary_path, current_path) {
-            // Try to restore original
-            let _ = fs::rename(&old_path, current_path);
-            return Err(Error!("failed to move new binary: {}", e));
-        }
-
-        Ok(())
-    }
-
-    // restart_self starts a new instance and exits (Windows)
-    // Windows doesn't support exec() replacement, so we spawn new process and exit
-    pub fn restart_self() -> Error::Result<()> {
-        let exe = std::env::current_exe()?;
-        let args: Vec<String> = std::env::args().collect();
-
-        // Start new process
-        Command::new(&exe)
-            .args(&args[1..])
-            .spawn()
-            .map_err(|e| Error!("failed to start new process: {}", e))?;
-
-        // Give the new process time to start
-        thread::sleep(Duration::from_millis(100));
-
-        // Exit current process
-        std::process::exit(0);
-    }
-}
+not supported yet (researched 2026-12): file rename; added as Blood supports
+it.
 ```
 
 ### Shared Update Logic
 
 **This sample is non-normative for release SELECTION.** It shows the transport only (the GitHub API calls, the asset download, the checksum check). Which release counts as newer is decided by "Release ordering" (strict stable and timestamped beta formats, SemVer and timestamp ranking before publication-time selection, and a devel candidate more than one hour newer than the current release publication time or build epoch); the sample's "first API-ordered match" and "any non-prerelease tag" shortcuts never replace it, and a project implements the ordering rule where the sample selects.
 
-```text
+```blood
 // --- update.blood ---
-use Error::{Error, Result};
-use data::{Deserialize, Serialize};
-
-#[derive(Debug, Deserialize)]
+@derive(std.Json)
 pub struct Release {
-    pub tag_name: String,
-    pub prerelease: bool,
+    pub tag_name: str
+    pub prerelease: bool
     // RFC 3339 timestamp — lexicographic order equals chronological order
-    pub published_at: String,
+    pub published_at: str
     pub assets: Vec<Asset>
 }
 
-#[derive(Debug, Deserialize)]
+@derive(std.Json)
 pub struct Asset {
-    pub name: String,
-    pub browser_download_url: String
+    pub name: str
+    pub browser_download_url: str
 }
 
+@derive(Show)
+pub struct UpdateError { pub message: str }
+
 // check_for_update checks GitHub releases for updates
-pub async fn check_for_update(current_version: &str, branch: &str) -> Result<Option<Release>> {
-    // Determine API endpoint based on branch
-    let url = match branch {
-        "stable" => "https://api.github.com/repos/{project_org}/{project_name}/releases/latest".to_string(),
-        _ => {
-            // For beta/devel, get all releases and filter
-            "https://api.github.com/repos/{project_org}/{project_name}/releases".to_string()
-        }
-    };
-
-    let client = http_client::Client::new();
-    let resp = client
-        .get(&url)
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await?;
-
-    if resp.status().as_u16() == 404 {
-        // No updates available
-        return Ok(None);
+pub fn check_for_update(current_version: str, branch: str) -> Option<Release> needs { http.Client } fails { UpdateError, http.ClientError, http.InvalidHeader } {
+    // Determine API endpoint based on branch; for beta/devel, get all releases and filter
+    let url = if branch == "stable" {
+        "https://api.github.com/repos/{project_org}/{project_name}/releases/latest"
+    } else {
+        "https://api.github.com/repos/{project_org}/{project_name}/releases"
     }
-    if !resp.status().is_success() {
-        return Err(Error!("GitHub API error: {}", resp.status().as_u16()));
+
+    let req = http.ClientRequest.get(url)
+        .with_header("Accept", "application/vnd.github.v3+json")?
+    let resp = http.Client.execute(req)?
+
+    if resp.status == 404 {
+        // No updates available
+        return .None
+    }
+    if !resp.is_ok() {
+        fail UpdateError { message: "GitHub API error: ${resp.status}" }
     }
 
     if branch == "stable" {
-        let release: Release = resp.json().await?;
+        let release = resp.json<Release>()?
         if release.tag_name == current_version {
             // Already up to date
-            return Ok(None);
+            return .None
         }
-        return Ok(Some(release));
+        return .Some(release)
     }
 
     // For beta/devel, filter releases and pick the newest by published_at
     // (channels are cumulative — see Channel Semantics)
-    let releases: Vec<Release> = resp.json().await?;
+    let releases = resp.json<Vec<Release>>()?
 
-    let newest = releases
-        .into_iter()
-        .filter(|r| matches_branch(r, branch))
-        .max_by(|a, b| a.published_at.cmp(&b.published_at));
-
-    match newest {
-        // Rolling tag: tag_name never changes, so a newer nightly is detected by
-        // comparing the release's published_at against this binary's BUILD_EPOCH
-        Some(r) if r.tag_name == "devel" => {
-            if release_published_epoch(&r.published_at) > build_epoch() {
-                Ok(Some(r))
-            } else {
-                Ok(None)
+    let newest: Option<u64> = .None
+    for i in 0..releases.len() {
+        if matches_branch(releases[i], branch) {
+            let later = match newest {
+                .Some(j) => releases[i].published_at >= releases[j].published_at,
+                .None => true
             }
+            if later { newest = .Some(i) }
         }
-        Some(r) if r.tag_name != current_version => Ok(Some(r)),
-        _ => Ok(None)
+    }
+    let .Some(found) = newest else { return .None }
+    let r = releases[found].clone()
+
+    // Rolling tag: tag_name never changes, so a newer nightly is detected by
+    // comparing the release's published_at against this binary's BUILD_EPOCH
+    if r.tag_name == "devel" {
+        if release_published_epoch(r.published_at) > build_epoch() {
+            .Some(r)
+        } else {
+            .None
+        }
+    } else if r.tag_name != current_version {
+        .Some(r)
+    } else {
+        .None
     }
 }
 
 // build_epoch parses the release metadata BUILD_EPOCH when available; 0 when unset or invalid
 fn build_epoch() -> i64 {
-    BUILD_EPOCH.parse().unwrap_or(0)
+    std.num.parse_i64(BUILD_EPOCH) ?? 0
 }
 
 // release_published_epoch parses a GitHub RFC 3339 published_at timestamp; 0 when invalid
-fn release_published_epoch(published_at: &str) -> i64 {
-    published_at
-        .parse::<Blood timestamp type>()
-        .map(|t| t.as_second())
-        .unwrap_or(0)
+fn release_published_epoch(published_at: str) -> i64 {
+    // rfc3339_epoch_seconds is the project's own parser
+    rfc3339_epoch_seconds(published_at) ?? 0
 }
 
-// do_update downloads and installs the update
-pub async fn do_update(release: &Release) -> Result<()> {
+// GET that follows redirects (up to 10) with no timeout; send_following_redirects is the
+// project's own wrapper over http's redirect support, MAX_ASSET_BYTES its own response cap
+fn download(url: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError } {
+    let req = http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout { connect_ms: 0, headers_ms: 0, total_ms: 0, idle_ms: 0 })
+        .with_max_response_bytes(MAX_ASSET_BYTES)
+    send_following_redirects(move req)?
+}
+
+// do_update downloads and installs the update.
+// The temp directory, executable-bit, executable-path and checksum helpers are the project's own.
+pub fn do_update(release: Release) needs { http.Client, std.sys.Env, std.sys.Fs } fails { UpdateError, http.ClientError, std.sys.IoError } {
     // Find the right asset for this platform
-    let asset_name = get_binary_name();
-    let download_url = release
-        .assets
-        .iter()
-        .find(|a| a.name == asset_name)
-        .map(|a| &a.browser_download_url)
-        .ok_or_else(|| Error!("no binary found for current platform"))?;
+    let asset_name = get_binary_name()
+    let download_url = asset_url(release, asset_name) ?? fail UpdateError { message: "no binary found for current platform" }
 
     // Download to temp file
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| Error!("home directory is unavailable for temp files"))?;
-    let base = std::env::var_os("TMPDIR")
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".local").join("tmp"));
-    let run_root = base.join("{project_org}").join("{internal_name}").join("runs");
-    std::fs::create_dir_all(&run_root).context("failed to create project temp run directory")?;
-    let temp_dir = tempfile::Builder::new()
-        .prefix("{internal_name}-")
-        .tempdir_in(&run_root)
-        .context("failed to create project temp run directory")?;
-    let tmp_path = temp_dir.path().join(format!("{project_name}-update"));
+    let home_var = match std.sys.Env.var("HOME") {
+        .Some(v) => .Some(v),
+        .None => std.sys.Env.var("USERPROFILE")
+    }
+    let .Some(home) = home_var else {
+        fail UpdateError { message: "home directory is unavailable for temp files" }
+    }
+    let base = match std.sys.Env.var("TMPDIR") {
+        .Some(v) if !v.is_empty() => v.clone(),
+        _ => std.path.join(std.path.join(home, ".local"), "tmp")
+    }
+    let run_root = std.path.join(std.path.join(std.path.join(base, "{project_org}"), "{internal_name}"), "runs")
+    // Both steps fail with "failed to create project temp run directory"
+    std.sys.Fs.make_dir_all(run_root)?
+    let temp_dir = create_run_temp_dir(run_root, "{internal_name}-")?
+    // The temp directory is removed when this function ends
+    defer remove_run_temp_dir(temp_dir)
+    let tmp_path = std.path.join(temp_dir, "{project_name}-update")
 
-    let client = http_client::Client::new();
-    let resp = client.get(download_url).send().await?;
-    let bytes = resp.bytes().await
-        .map_err(|e| Error!("failed to download: {}", e))?;
-    std::fs::write(&tmp_path, &bytes)
-        .map_err(|e| Error!("failed to write temp file: {}", e))?;
+    // Failure message: "failed to download: {error}"
+    let binary = download(download_url)?
+    // Failure message: "failed to write temp file: {error}"
+    std.sys.Fs.write(tmp_path, binary.bytes().to_vec())?
 
     // Verify SHA256 checksum against the release's sha256.txt manifest (MANDATORY)
     // sha256.txt covers every uploaded binary (server + CLI) in standard
     // `sha256sum` output format: "{hash}  {filename}" — one line per binary
-    let checksum_url = release
-        .assets
-        .iter()
-        .find(|a| a.name == "sha256.txt")
-        .map(|a| &a.browser_download_url)
-        .ok_or_else(|| Error!("no sha256.txt asset found on this release"))?;
-    let checksum_body = client.get(checksum_url).send().await?.text().await
-        .map_err(|e| Error!("failed to download sha256.txt: {}", e))?;
+    let checksum_url = asset_url(release, "sha256.txt") ?? fail UpdateError { message: "no sha256.txt asset found on this release" }
+    // Failure message: "failed to download sha256.txt: {error}"
+    let checksum_body = download(checksum_url)?.text()?
     // Find the line matching the downloaded asset name and take its hash field
-    let expected_hash = checksum_body
-        .lines()
-        .find_map(|line| {
-            let mut parts = line.split_whitespace();
-            let hash = parts.next()?;
-            let name = parts.next()?.trim_start_matches('*');
-            (name == asset_name).then_some(hash)
-        })
-        .ok_or_else(|| Error!("no sha256.txt entry found for {}", asset_name))?;
-    verify_checksum(
-        tmp_path.to_str().expect("invariant: path is valid UTF-8"),
-        expected_hash,
-    )?;
+    let expected_hash = checksum_for(checksum_body, asset_name) ?? fail UpdateError { message: "no sha256.txt entry found for $asset_name" }
+    verify_checksum(tmp_path, expected_hash)?
 
-    // Make executable (Unix)
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| Error!("failed to set permissions: {}", e))?;
-    }
+    // Make executable (Unix only): mode 0o755; failure: "failed to set permissions: {error}"
+    make_executable(tmp_path)?
 
-    // Get current binary path
-    let current_path = std::env::current_exe()
-        .map_err(|e| Error!("failed to get executable path: {}", e))?;
-    let current_path = std::fs::canonicalize(&current_path)
-        .map_err(|e| Error!("failed to resolve symlinks: {}", e))?;
+    // Get current binary path with symlinks resolved; failures:
+    // "failed to get executable path: {error}", "failed to resolve symlinks: {error}"
+    let current_path = resolved_executable_path()?
 
     // Replace binary (platform-specific)
-    replace_binary(
-        current_path.to_str().expect("invariant: path is valid UTF-8"),
-        tmp_path.to_str().expect("invariant: path is valid UTF-8"),
-    )?;
+    replace_binary(current_path, tmp_path)?
+}
 
-    Ok(())
+fn asset_url(release: Release, name: str) -> Option<str> {
+    for a in release.assets {
+        if a.name == name { return .Some(a.browser_download_url.clone()) }
+    }
+    .None
+}
+
+// The first whitespace-separated field (hash) of the first line whose second field, without
+// leading "*", equals name. split_whitespace is the project's own helper.
+fn checksum_for(body: str, name: str) -> Option<str> {
+    for line in body.lines() {
+        let parts = split_whitespace(line)
+        if parts.len() >= 2 {
+            let file = parts[1].clone()
+            while file.starts_with("*") {
+                file = file[1..file.len()].clone()
+            }
+            if file == name { return .Some(parts[0].clone()) }
+        }
+    }
+    .None
 }
 
 // get_binary_name returns the expected binary name for this platform
-fn get_binary_name() -> String {
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let mut name = format!("{project_name}-{}-{}", os, arch);
+fn get_binary_name() -> str {
+    // target_os and target_arch are the project's own build constants
+    let os = target_os()
+    let arch = target_arch()
+    let name = "{project_name}-$os-$arch"
     if os == "windows" {
-        name.push_str(".exe");
+        name.push(".exe")
     }
     name
 }
 
 // matches_branch implements cumulative channels: a less-stable channel
 // also considers every release from the more-stable channels
-fn matches_branch(r: &Release, branch: &str) -> bool {
+fn matches_branch(r: Release, branch: str) -> bool {
     // Stable releases are full (non-prerelease) releases
-    let is_stable = !r.prerelease;
+    let is_stable = !r.prerelease
     // Beta pre-releases carry a -beta suffix
-    let is_beta = r.tag_name.ends_with("-beta");
+    let is_beta = r.tag_name.ends_with("-beta")
     // The devel channel is a single rolling release: tag "devel", rebuilt nightly
-    let is_devel = r.tag_name == "devel";
+    let is_devel = r.tag_name == "devel"
 
-    match branch {
-        "beta" => is_stable || is_beta,
-        "devel" => is_stable || is_beta || is_devel,
-        _ => is_stable
+    if branch == "beta" {
+        is_stable || is_beta
+    } else if branch == "devel" {
+        is_stable || is_beta || is_devel
+    } else {
+        is_stable
     }
 }
 ```
@@ -34260,74 +33815,58 @@ fn matches_branch(r: &Release, branch: &str) -> bool {
 | FreeBSD | rc.d | Replace binary, `service restart` |
 | Windows | SCM | Replace binary, `sc stop && sc start` |
 
-```text
-// restart_service restarts the service after update
-pub fn restart_service() -> Error::Result<()> {
-    match std::env::consts::OS {
-        "linux" => restart_linux_service(),
-        "macos" => restart_darwin_service(),
-        "freebsd" | "openbsd" | "netbsd" => restart_bsd_service(),
-        "windows" => restart_windows_service(),
-        os => Err(Error::Error!("unsupported platform: {}", os))
+```blood
+@derive(Show)
+pub struct ServiceError { pub message: str }
+
+// restart_service restarts the service after update.
+// target_os, command_exists, run_ignoring_exit_status (fails only when the program
+// cannot be started) and sleep_seconds are the project's own helpers.
+pub fn restart_service() needs { std.sys.Process } fails { ServiceError } {
+    let os = target_os()
+    match os {
+        "linux" => restart_linux_service()?,
+        "macos" => restart_darwin_service()?,
+        "freebsd" | "openbsd" | "netbsd" => restart_bsd_service()?,
+        "windows" => restart_windows_service()?,
+        _ => fail ServiceError { message: "unsupported platform: $os" }
     }
 }
 
 // --- service_linux.blood ---
-#[cfg(target_os = "linux")]
-fn restart_linux_service() -> Error::Result<()> {
-    use std::process::Command;
+fn restart_linux_service() needs { std.sys.Process } fails { ServiceError } {
     // Try systemd first
-    if which::which("systemctl").is_ok() {
-        Command::new("systemctl")
-            .args(["restart", "{project_name}"])
-            .status()?;
-        return Ok(());
+    if command_exists("systemctl") {
+        run_ignoring_exit_status("systemctl", ["restart", "{project_name}"])?
+        return
     }
     // Fall back to generic service command
-    Command::new("service")
-        .args(["{project_name}", "restart"])
-        .status()?;
-    Ok(())
+    run_ignoring_exit_status("service", ["{project_name}", "restart"])?
 }
 
 // --- service_darwin.blood ---
-#[cfg(target_os = "macos")]
-fn restart_darwin_service() -> Error::Result<()> {
-    use std::process::Command;
-    let label = "{plist_name}";
+fn restart_darwin_service() needs { std.sys.Process } fails { ServiceError } {
+    let label = "{plist_name}"
     // kickstart -k kills existing and starts fresh
-    Command::new("launchctl")
-        .args(["kickstart", "-k", &format!("system/{}", label)])
-        .status()?;
-    Ok(())
+    run_ignoring_exit_status("launchctl", ["kickstart", "-k", "system/$label"])?
 }
 
 // --- service_windows.blood ---
-#[cfg(target_os = "windows")]
-fn restart_windows_service() -> Error::Result<()> {
-    use std::process::Command;
-    use std::thread;
-    use std::time::Duration;
+fn restart_windows_service() needs { std.sys.Process } fails { ServiceError } {
     // Stop service
     // Ignore error if not running
-    let _ = Command::new("sc").args(["stop", "{project_name}"]).status();
+    run_ignoring_exit_status("sc", ["stop", "{project_name}"]) ?? ()
 
     // Wait for stop
-    thread::sleep(Duration::from_secs(2));
+    sleep_seconds(2)
 
     // Start service
-    Command::new("sc").args(["start", "{project_name}"]).status()?;
-    Ok(())
+    run_ignoring_exit_status("sc", ["start", "{project_name}"])?
 }
 
 // --- service_bsd.blood ---
-#[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
-fn restart_bsd_service() -> Error::Result<()> {
-    use std::process::Command;
-    Command::new("service")
-        .args(["{project_name}", "restart"])
-        .status()?;
-    Ok(())
+fn restart_bsd_service() needs { std.sys.Process } fails { ServiceError } {
+    run_ignoring_exit_status("service", ["{project_name}", "restart"])?
 }
 ```
 
@@ -34335,26 +33874,24 @@ fn restart_bsd_service() -> Error::Result<()> {
 
 **All downloads MUST be verified against checksums from the release:**
 
-```text
+```blood
 // verify_checksum verifies SHA256 checksum
-pub fn verify_checksum(file_path: &str, expected_hash: &str) -> Error::Result<()> {
-    use sha2::{Digest, Sha256};
-    use std::fs;
-
-    let data = fs::read(file_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&data);
-    let actual_hash = format!("{:x}", hasher.finalize());
+pub fn verify_checksum(file_path: str, expected_hash: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ChecksumError } {
+    let data = std.sys.Fs.read(file_path)?
+    let digest = std.crypto.sha256(data)
+    let hex = std.bytes.Writer.new()
+    for byte in digest {
+        hex.push_hex(byte.to_u64(), 2, std.enc.Case.Lower)
+    }
+    let actual_hash = std.text.from_utf8_slice(hex.view_of())?
 
     if actual_hash != expected_hash {
-        return Err(Error::Error!(
-            "checksum mismatch: expected {}, got {}",
-            expected_hash,
-            actual_hash
-        ));
+        fail ChecksumError { message: "checksum mismatch: expected ${expected_hash}, got ${actual_hash}" }
     }
-    Ok(())
 }
+
+@derive(Show)
+pub struct ChecksumError { pub message: str }
 ```
 
 ---
@@ -34727,43 +34264,29 @@ sudo launchctl list | grep {internal_name}
 Use the `windows-service` package for Windows service integration:
 
 ```text
-// #[cfg(target_os = "windows")]
+Windows service integration (Windows only)
 
-use windows_service::{define_windows_service, service_dispatcher};
-use windows_service::service::{ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType};
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+run_as_service
+  Register service_main as the entry point and start the service dispatcher
+  for "{internal_name}"; a dispatcher failure is returned as an error.
 
-define_windows_service!(ffi_service_main, service_main);
+service_main
+  1. Register a service control handler for "{internal_name}":
+       Stop or Shutdown: perform a clean shutdown, answer "no error"
+       any other control: answer "not implemented"
+     Registration succeeding at startup is an invariant (abort otherwise).
+  2. Report the service status:
+       service type:      own process
+       current state:     running
+       accepted controls: stop, shutdown
+       exit code:         Win32 0
+       checkpoint:        0
+       wait hint:         0
+       process id:        none
+     Setting the status right after registration succeeding is an invariant.
 
-pub fn run_as_service() -> Error::Result<()> {
-    service_dispatcher::start("{internal_name}", ffi_service_main)?;
-    Ok(())
-}
-
-fn service_main(_arguments: Vec<std::ffi::OsString>) {
-    let event_handler = move |control_event| -> ServiceControlHandlerResult {
-        match control_event {
-            ServiceControl::Stop | ServiceControl::Shutdown => {
-                // Clean shutdown
-                ServiceControlHandlerResult::NoError
-            }
-            _ => ServiceControlHandlerResult::NotImplemented
-        }
-    };
-
-    let status_handle = service_control_handler::register("{internal_name}", event_handler)
-        .expect("invariant: service control handler registration succeeds at startup");
-
-    status_handle.set_service_status(ServiceStatus {
-        service_type: ServiceType::OWN_PROCESS,
-        current_state: ServiceState::Running,
-        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
-        exit_code: ServiceExitCode::Win32(0),
-        checkpoint: 0,
-        wait_hint: std::time::Duration::default(),
-        process_id: None
-    }).expect("invariant: set_service_status succeeds immediately after registration");
-}
+not supported yet (researched 2026-12): Windows service dispatch and control
+handling; added as Blood supports it.
 ```
 
 ---
@@ -34980,7 +34503,6 @@ Every project uses ONE stable temporary root. Do not create a new project root f
 ```text
 ${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/
 ├── blood/{pkgs,bin,release}/   # Blood package cache and local outputs
-├── rust/{cargo,rustup,sccache,target,bin,release}/ # Rust caches and local outputs
 ├── android/{gradle,build}/ # Gradle user cache and Android build outputs
 └── runs/{run-id}/        # disposable runtime, test, coverage, and build outputs
 ```
@@ -35004,18 +34526,17 @@ trap 'rm -rf "$RUN_DIR"' EXIT INT TERM
 **Blood:**
 ```blood
 // PROJECT_TMP_DIR wins; otherwise ${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}.
-// Create the directory with owner-only permissions and return an error that names the step that failed.
-fn project_temp_root(project_org: &str, internal_name: &str) -> Result<PathBuf, AppError>
+// Create the directory with owner-only permissions and fail with an error that names the step that failed.
+fn project_temp_root(project_org: str, internal_name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { AppError }
 ```
 
-Create run directories only under `project_temp_root(...).join("runs")`; never call `os.TempDir()` or `std::env::temp_dir()` alone for project-owned data.
+Create run directories only under `std.path.join(project_temp_root(...)?, "runs")`; never use the system temp directory alone for project-owned data.
 
 ### Language cache locations
 
 | Language | Canonical project cache paths | Tool settings |
 |----------|-------------------------------|---------------|
 | Blood | `$PROJECT_TMP_DIR/blood/{pkgs,bin,release}` | `BLOOD_CACHE` is `blood/pkgs`: a container mounts it at the same path and sets `BLOOD_PKG_CACHE`; local binaries and release outputs go in `blood/bin` and `blood/release`. |
-| Rust | `$PROJECT_TMP_DIR/rust/{cargo,rustup,sccache,target,bin,release}` | Set `CARGO_HOME`, `RUSTUP_HOME`, `SCCACHE_DIR`, and `CARGO_TARGET_DIR` to their matching paths; local binaries and release outputs go in `rust/bin` and `rust/release`. |
 | Android/Kotlin/Java | `$PROJECT_TMP_DIR/android/gradle` and `$PROJECT_TMP_DIR/android/build` | Set `GRADLE_USER_HOME`; configure every module's Gradle build directory under `android/build`. |
 
 Do not put caches or generated outputs in the source checkout, a container workspace, `$HOME/.cache/blood`, `$HOME/.cache`, `$HOME/.cargo`, `$HOME/.gradle`, or a provider-specific alternate cache path. All CI agents use `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}` for canonical caches, build outputs, coverage, and releases. Where the build starts containers itself (local development and Jenkins), bind-mount the canonical host paths; in a provider job container use the same paths inside the container; either way set the corresponding tool variables inside the container. CI may use its native cache service only to persist these same canonical paths; it must not create a second cache tree. Jenkins `archiveArtifacts` accepts workspace files only, so Jenkins copies only final release files into the `binaries/` staging directory of its disposable job workspace (the name the other providers use for upload-only assets, and one that `.gitignore` lists) immediately before archiving; `cleanWs()` removes it after the build and it is never committed. No directory named `.ci-tmp`, and no staging directory that `.gitignore` does not list, is ever created in the project root. The source checkout is never the build, cache, or release-output root.
@@ -35024,7 +34545,7 @@ Do not put caches or generated outputs in the source checkout, a container works
 
 Persistent local build outputs go in the language-specific `bin`, `release`, or `target` paths listed above. Run-specific test data, coverage files, logs, E2E data, compose files, and runtime volumes go under `$PROJECT_TMP_DIR/runs/{run-id}/`. The repository contains source and intentional project files only. Local runs never create `binaries/`, `releases/`, `target/`, `.gradle/`, `.cache/`, `coverage.out`, or test logs in the checkout. CI may stage in its disposable job workspace under `binaries/` the final upload-only release assets AND the files one job hands to a later job (the image-scan tarball is one), because a provider's artifact mechanism needs workspace-relative paths; CI removes them after upload and never commits them. A provider that uploads artifacts only after the job's last step (GitLab) leaves the removal to the runner's cleanup of the disposable workspace; its jobs write every such file into `binaries/` and never at the checkout root.
 
-Clean the current run directory with its saved exact path when the run ends. At least weekly, inspect `$PROJECT_TMP_DIR/runs/` and remove only run directories older than 7 days after confirming no process or container is using them. At least monthly, inspect the sizes of the project's language caches and outputs. Keep one cache per language; never create `fresh`, test-specific, or build-specific cache copies. Go's build cache is managed by the Go tool; `go clean -cache` clears it, while `go clean -modcache` removes the entire module cache and should be used only when reclaiming space justifies downloading dependencies again. `cargo clean` removes the project's Cargo build artifacts; Cargo manages its global registry cache automatically on supported versions. Gradle manages unused cache entries automatically, and `./gradlew clean` removes project build outputs. Stop active builds before cleanup and follow each tool version's documented cache behavior. Never delete the project root or caches as part of ordinary run cleanup.
+Clean the current run directory with its saved exact path when the run ends. At least weekly, inspect `$PROJECT_TMP_DIR/runs/` and remove only run directories older than 7 days after confirming no process or container is using them. At least monthly, inspect the sizes of the project's language caches and outputs. Keep one cache per language; never create `fresh`, test-specific, or build-specific cache copies. Go's build cache is managed by the Go tool; `go clean -cache` clears it, while `go clean -modcache` removes the entire module cache and should be used only when reclaiming space justifies downloading dependencies again. `blood cache` manages the Blood package cache. Gradle manages unused cache entries automatically, and `./gradlew clean` removes project build outputs. Stop active builds before cleanup and follow each tool version's documented cache behavior. Never delete the project root or caches as part of ordinary run cleanup.
 
 Use mode `0700` for the project root and run directories when they may hold credentials, test secrets, or private runtime data. Keep credentials out of build caches and logs.
 
@@ -35499,15 +35020,19 @@ make test
 ```blood
 // Every branch of validate_input has its own assertion
 test "validate_input rejects empty input" {
-    assert validate_input("") == Result::Err(ValidationError::Empty)
+    let result = try validate_input("")
+    assert result is .Err(ValidationError.Empty)
 }
 
 test "validate_input rejects input over 100 bytes" {
-    assert validate_input("a".repeat(101)) == Result::Err(ValidationError::TooLong)
+    // repeated is the project's own helper
+    let result = try validate_input(repeated("a", 101))
+    assert result is .Err(ValidationError.TooLong)
 }
 
 test "validate_input accepts a good value" {
-    assert validate_input("good-input") == Result::Ok(())
+    let result = try validate_input("good-input")
+    assert result.is_ok()
 }
 ```
 
@@ -35515,9 +35040,9 @@ test "validate_input accepts a good value" {
 ```blood
 // Every error variant maps to its own message
 test "error messages cover every variant" {
-    assert handle_error(AppError::NotFound) == "Not found"
-    assert handle_error(AppError::Forbidden) == "Forbidden"
-    assert handle_error(AppError::Internal) == "Internal error"
+    assert handle_error(AppError.NotFound) == "Not found"
+    assert handle_error(AppError.Forbidden) == "Forbidden"
+    assert handle_error(AppError.Internal) == "Internal error"
 }
 ```
 
@@ -42225,58 +41750,50 @@ GET /dashboard
 
 **Implementation:**
 
-```text
-pub async fn language_middleware(
-    mut req: Request,
-    next: Next,
-) -> Response {
-    let lang;
-
+```blood
+// The wrapping HTTP layer calls this and hands the language to the handler.
+// is_supported, parse_accept_language and default_language are the project's own.
+pub fn request_language(req: http.Request) -> str {
     // 1. Query parameter (highest priority); the cookie is written only with Preferences consent
-    let query_lang = req.uri().query()
-        .and_then(|q| {
-            url::form_urlencoded::parse(q.as_bytes())
-                .find(|(k, _)| k == "lang")
-                .map(|(_, v)| v.to_string())
-        });
-
-    if let Some(q) = query_lang {
-        if is_supported(&q) {
-            lang = q.clone();
+    let query = std.text.from_utf8_lossy(req.query())
+    let pairs = http.parse_query_pairs(query) ?? []
+    for pair in pairs {
+        if pair.0 == "lang" {
             // The response sets the cookie only when the Preferences consent category is accepted (handled below)
-        } else {
-            lang = "en".to_string();
-        }
-    } else {
-        // 2. Cookie
-        let cookie_lang = req.headers()
-            .get(header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|cookies| {
-                cookies.split(';')
-                    .find_map(|c| {
-                        let c = c.trim();
-                        c.strip_prefix("lang=").map(|v| v.to_string())
-                    })
-            });
-
-        if let Some(c) = cookie_lang.filter(|v| is_supported(v)) {
-            lang = c;
-        } else {
-            // 3. Accept-Language header
-            let accept_lang = req.headers()
-                .get(header::ACCEPT_LANGUAGE)
-                .and_then(|v| v.to_str().ok())
-                .map(parse_accept_language)
-                .unwrap_or_default();
-
-            // 4. Configured default (i18n.default_language, a supported code; "en" unless configured)
-            lang = if accept_lang.is_empty() { default_language().to_string() } else { accept_lang };
+            if is_supported(pair.1) {
+                return pair.1.clone()
+            }
+            return "en"
         }
     }
 
-    req.extensions_mut().insert(LangKey(lang));
-    next.run(req).await
+    // 2. Cookie (only the first lang= entry counts)
+    if req.header("cookie") is .Some(cookies) {
+        if cookie_lang(cookies) is .Some(c) {
+            if is_supported(c) {
+                return c.clone()
+            }
+        }
+    }
+
+    // 3. Accept-Language header
+    let accept_lang = match req.header("accept-language") {
+        .Some(v) => parse_accept_language(v),
+        .None => ""
+    }
+
+    // 4. Configured default (i18n.default_language, a supported code; "en" unless configured)
+    if accept_lang.is_empty() { default_language() } else { accept_lang }
+}
+
+fn cookie_lang(cookies: str) -> Option<str> {
+    for part in cookies.split(";") {
+        let c = part.trim()
+        if c.starts_with("lang=") {
+            return .Some(c[5..c.len()].clone())
+        }
+    }
+    .None
 }
 ```
 
@@ -42706,7 +42223,7 @@ The build writes every file of `src/common/i18n/locales/` into the generated mod
   "version": {
     "name_version": "{project_name} {project_version}",
     "built": "Compilado: {build_date}",
-    "rust": "Blood: {blood_version}",
+    "blood": "Blood: {blood_version}",
     "os_arch": "SO/Arq: {target_os}/{target_arch}"
   },
 
@@ -42737,125 +42254,138 @@ The build writes every file of `src/common/i18n/locales/` into the generated mod
 
 | Rule | Description |
 |------|-------------|
-| **No hardcoded strings** | Every user-facing string MUST use `t(key)` or `{{ t(lang, key) }}` |
+| **No hardcoded strings** | Every user-facing string MUST use `t(key)` or `${i18n.t(lang, key)}` |
 | **HTTP errors** | All error responses MUST use `t(r, "errors.*")` — never hardcoded English. The one exception is operator-supplied literal text the operator configured on purpose (`security.blocklists.message`, when non-empty): it is sent as written for every language, like the branding text, and the translated `errors.forbidden` applies only while it is empty |
 | **API responses** | All error/status messages in JSON responses MUST use translation keys |
 | **Config defaults** | Config values shown to users (e.g., `security.blocklists.message`) MUST fall back to translated keys while the value is empty; a non-empty value is operator text and is not translated |
 | **Wireframes** | ASCII wireframes in this spec show English for documentation only — actual UI renders via `t()` |
 | **Key naming** | Use dot-separated lowercase: `health.status.title` |
-| **Interpolation** | Named `{variable}` tokens only: `"Hello, {name}"` — substituted by LITERAL string replacement (`tf`/`translate_format` via `str::replace`), never by `format!` (a translation is not a format string); positional `{0}` and printf-style `%s` placeholders are forbidden in locale files |
+| **Interpolation** | Named `{variable}` tokens only: `"Hello, {name}"` — substituted by LITERAL string replacement (`tf`/`translate_format` via `str.replace`), never by string interpolation (a translation is not a format string); positional `{0}` and printf-style `%s` placeholders are forbidden in locale files |
 | **Plurals** | Nested under key with `zero`, `one`, `two`, `few`, `many`, `other` |
 | **HTML content** | Store plain text in translations, apply HTML in templates |
 | **Context** | Same word with different meanings gets different keys (e.g., `common.close` vs `nav.close`) |
 
 ### Template Usage
 
-**Blood HTML templates (askama/tera):**
+**Blood HTML templates (`html` package):**
 
-```text
+```blood
 // Template functions (for HTML templates)
 pub struct I18nHelper {
-    lang: String
+    lang: str
 }
 
-impl I18nHelper {
-    pub fn t(&self, key: &str) -> String {
-        i18n::translate(&self.lang, key)
-    }
+pub fn I18nHelper.t(h: I18nHelper, key: str) -> str {
+    translate(h.lang, key)
+}
 
-    pub fn tf(&self, key: &str, args: &[(&str, &str)]) -> String {
-        i18n::translate_format(&self.lang, key, args)
-    }
+pub fn I18nHelper.tf(h: I18nHelper, key: str, args: [(str, str)]) -> str {
+    translate_format(h.lang, key, args)
+}
 
-    pub fn tp(&self, key: &str, count: i64) -> String {
-        i18n::translate_plural(&self.lang, key, count)
-    }
+pub fn I18nHelper.tp(h: I18nHelper, key: str, count: i64) -> str {
+    // translate_plural is the project's own (see Plural Rules)
+    translate_plural(h.lang, key, count)
 }
 
 // Request-scoped translation (for Blood handlers / middleware)
-// Extracts language from request extensions (set by language detection middleware)
+// The language comes from the language detection middleware
 // If language is unsupported, silently falls back to "en"
-pub fn t(lang: &str, key: &str) -> String {
-    let lang = if i18n::is_supported(lang) { lang } else { "en" };
-    i18n::translate(lang, key)
+pub fn t(lang: str, key: str) -> str {
+    translate(lang, key)
 }
 
-pub fn tf(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
-    i18n::translate_format(lang, key, args)
+pub fn tf(lang: str, key: str, args: [(str, str)]) -> str {
+    translate_format(lang, key, args)
 }
 
-// lang_from_extensions extracts language preference from request extensions.
-// Falls back to "en" if unsupported. Never returns an invalid language.
+// lang_or_default takes the language preference the middleware chose.
+// Falls back to "en" if there is none. Never returns an invalid language.
 // Priority: ?lang= query param → lang cookie → best supported Accept-Language match → i18n.default_language → "en"
-pub fn lang_from_extensions(extensions: &Extensions) -> String {
-    extensions.get::<LangKey>()
-        .map(|k| k.0.clone())
-        .unwrap_or_else(|| "en".to_string())
+pub fn lang_or_default(chosen: Option<str>) -> str {
+    match chosen {
+        .Some(l) => l.clone(),
+        .None => "en"
+    }
 }
 
 // translate returns the translated string for the given key.
 // If lang is unsupported, uses "en". If key is missing in lang, uses "en" value.
-pub fn translate(lang: &str, key: &str) -> String {
-    let lang = if is_supported(lang) { lang } else { "en" };
-    if let Some(val) = TRANSLATIONS.get(lang).and_then(|m| m.get(key)) {
-        return val.clone();
+// is_supported and translations_lookup (embedded catalogs) are the project's own.
+pub fn translate(lang: str, key: str) -> str {
+    let code = if is_supported(lang) { lang.clone() } else { "en" }
+    if translations_lookup(code, key) is .Some(val) {
+        return val.clone()
     }
     // Fallback to English for missing keys
-    if let Some(val) = TRANSLATIONS.get("en").and_then(|m| m.get(key)) {
-        return val.clone();
+    if translations_lookup("en", key) is .Some(val) {
+        return val.clone()
     }
     // last resort: return the key itself
-    key.to_string()
+    key.clone()
 }
 
 // translate_format replaces named {token} placeholders in the translated
 // string with the supplied values. Interpolation is LITERAL string
-// replacement — the translation is NEVER used as a format!() string
+// replacement — the translation is NEVER used as a format string
 // (no {} captures, no positional {0}), so stray braces in a translation
-// can never panic or corrupt output. Tokens with no supplied value stay
+// can never trap or corrupt output. Tokens with no supplied value stay
 // visible as-is (a visible bug beats a silent one); extra args are ignored.
-pub fn translate_format(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
-    let mut s = translate(lang, key);
-    for (k, v) in args {
-        s = s.replace(&format!("{{{}}}", k), v);
+pub fn translate_format(lang: str, key: str, args: [(str, str)]) -> str {
+    let s = translate(lang, key)
+    for arg in args {
+        s = s.replace("{${arg.0}}", arg.1)
     }
     s
 }
 ```
 
-```html
-<!-- Simple translation (Askama syntax) -->
-<h1>{{ t(lang, "health.status.title") }}</h1>
+```blood
+fn translation_examples(lang: str, days: u64, count: i64) -> html.Html {
+    html"""
+        <!-- Simple translation (`html` package) -->
+        <h1>${i18n.t(lang, "health.status.title")}</h1>
 
-<!-- With interpolation -->
-<p>{{ tf(lang, "health.ssl_expires_in", &[("days", &days.to_string())]) }}</p>
+        <!-- With interpolation -->
+        <p>${i18n.tf(lang, "health.ssl_expires_in", [("days", days.to_string())])}</p>
 
-<!-- Plurals -->
-<span>{{ tp(lang, "plurals.items", count) }}</span>
+        <!-- Plurals -->
+        <span>${i18n.tp(lang, "plurals.items", count)}</span>
 
-<!-- Attributes -->
-<input placeholder="{{ t(lang, "common.search_placeholder") }}">
-<button aria-label="{{ t(lang, "common.close") }}">X</button>
+        <!-- Attributes -->
+        <input placeholder="${i18n.t(lang, "common.search_placeholder")}">
+        <button aria-label="${i18n.t(lang, "common.close")}">X</button>
+        """
+}
 ```
 
 **Strings a script needs (a confirm label, a toast text):** the server renders them onto the element that needs them, as `data-*` attributes; there is no JavaScript locale loader and no `/locales/{lang}.json` route.
 
-```html
-<button class="btn btn-danger" data-confirm="{{t .Lang "common.confirm_delete"}}">{{t .Lang "common.delete"}}</button>
-<div class="toast-host" data-saved="{{t .Lang "a11y.item_saved"}}"></div>
+```blood
+fn script_strings(lang: str) -> html.Html {
+    html"""
+        <button class="btn btn-danger" data-confirm="${i18n.t(lang, "common.confirm_delete")}">${i18n.t(lang, "common.delete")}</button>
+        <div class="toast-host" data-saved="${i18n.t(lang, "a11y.item_saved")}"></div>
+        """
+}
 ```
 
 ### API Response Translation
 
 **API error messages are translated based on the request language:**
 
-```text
-pub async fn handle_error(
-    Extension(lang): Extension<String>,
-    code: &str,
-) -> impl IntoResponse {
-    let msg = i18n::translate(&lang, &format!("errors.{}", code.to_lowercase()));
-    Json(ErrorResponse { code: code.to_string(), message: msg })
+```blood
+@derive(std.Json)
+pub struct ErrorResponse {
+    pub code: str
+    pub message: str
+}
+
+// lang comes from the language middleware
+pub fn handle_error(lang: str, code: str) -> http.Response {
+    // lowercase is the project's own helper
+    let msg = translate(lang, "errors.${lowercase(code)}")
+    http.Response.json(200, ErrorResponse { code: code.clone(), message: msg })
 }
 ```
 
@@ -42872,19 +42402,20 @@ Response to `GET /api/{api_version}/items/999?lang=es`:
 
 **All email templates use translation keys, not hardcoded strings:**
 
-```text
-pub async fn send_operator_alert(recipient: &str, alert_type: &str, lang: &str) -> Error::Result<()> {
-    let subject = i18n::translate_format(lang, "email.subjects.operator_alert", &[
-        ("app_name", &config.app_name),
-        ("alert_type", alert_type),
-    ]);
+```blood
+// render_email_template and send are the project's own; EmailError is its error type
+pub fn send_operator_alert(config: Config, recipient: str, alert_type: str, lang: str) fails { EmailError } {
+    let subject = translate_format(lang, "email.subjects.operator_alert", [
+        ("app_name", config.app_name.clone()),
+        ("alert_type", alert_type.clone())
+    ])
     // Body uses translated section headings and content
-    let body = render_email_template("operator_alert", lang, &[
-        ("heading", &i18n::translate(lang, "email.body.alert_heading")),
-        ("description", &i18n::translate(lang, "email.body.alert_description")),
+    let body = render_email_template("operator_alert", lang, [
+        ("heading", translate(lang, "email.body.alert_heading")),
+        ("description", translate(lang, "email.body.alert_description"))
         // ...
-    ])?;
-    send(recipient, &subject, &body).await
+    ])?
+    send(recipient, subject, body)?
 }
 ```
 
@@ -42899,41 +42430,44 @@ pub async fn send_operator_alert(recipient: &str, alert_type: &str, lang: &str) 
 | 3 | `LC_ALL`, then `LANG` env var (the system locale) | `LANG=es_ES.UTF-8` |
 | 4 | Default | `en` (English) |
 
-```text
-pub fn get_language(flag_lang: &str) -> String {
+```blood
+pub fn get_language(flag_lang: str) -> str needs { std.sys.Env } {
     // 1. Explicit --lang flag
     if !flag_lang.is_empty() {
-        return validate_lang(flag_lang);
+        return validate_lang(flag_lang)
     }
-    // 2. Config file
-    if let Some(cfg) = get_config() {
+    // 2. Config file (get_config is the project's own)
+    if get_config() is .Some(cfg) {
         if !cfg.lang.is_empty() && cfg.lang != "auto" {
-            return validate_lang(&cfg.lang);
+            return validate_lang(cfg.lang)
         }
     }
     // 3. LC_ALL, then LANG env var
-    if let Ok(lang) = std::env::var("LC_ALL") {
-        if !lang.is_empty() {
-            return validate_lang(lang.split('_').next().unwrap_or("en"));
+    if std.sys.Env.var("LC_ALL") is .Some(value) {
+        if !value.is_empty() {
+            let parts = value.split("_")
+            return validate_lang(parts[0])
         }
     }
-    if let Ok(lang) = std::env::var("LANG") {
-        if !lang.is_empty() {
-            return validate_lang(lang.split('_').next().unwrap_or("en"));
+    if std.sys.Env.var("LANG") is .Some(value) {
+        if !value.is_empty() {
+            let parts = value.split("_")
+            return validate_lang(parts[0])
         }
     }
     // 4. Default
-    "en".to_string()
+    "en"
 }
 
 // validate_lang returns the language if supported, otherwise falls back to "en".
-// Never errors or crashes on unsupported language — just silently uses English.
-pub fn validate_lang(lang: &str) -> String {
-    let lang = lang.to_lowercase().trim().to_string();
-    if i18n::is_supported(&lang) {
-        lang
+// Never errors or traps on unsupported language — just silently uses English.
+// lowercase (Unicode case mapping) and is_supported are the project's own.
+pub fn validate_lang(lang: str) -> str {
+    let code = lowercase(lang).trim()
+    if is_supported(code) {
+        code
     } else {
-        "en".to_string()
+        "en"
     }
 }
 ```
@@ -42957,25 +42491,21 @@ CLI (--lang es)
 
 **The CLI sends `Accept-Language` header on all API requests:**
 
-```text
-impl Client {
-    pub fn new_request(&self, method: Method, path: &str, body: Option<Body>) -> Request {
-        let mut req = Request::builder()
-            .method(method)
-            .uri(format!("{}{}", self.base_url, path))
-            .header(header::USER_AGENT, &self.user_agent)
-            // from --lang / config / env
-            .header(header::ACCEPT_LANGUAGE, &self.lang)
-            .body(body.unwrap_or(Body::empty()))
-            .expect("valid request");
-        if !self.token.is_empty() {
-            req.headers_mut().insert(
-                header::AUTHORIZATION,
-                format!("Bearer {}", self.token).parse().expect("invariant: Bearer token is valid ASCII"),
-            );
-        }
-        req
+```blood
+// ApiClient is the project's own client struct (base_url, user_agent, lang, token)
+pub fn ApiClient.new_request(c: ApiClient, method: http.Method, path: str, move body: Option<Vec<u8>>) -> http.ClientRequest fails { http.InvalidHeader } {
+    let req = http.ClientRequest.new(method, "${c.base_url}$path")
+        .with_header("User-Agent", c.user_agent)?
+        // from --lang / config / env
+        .with_header("Accept-Language", c.lang)?
+    match move body {
+        .Some(bytes) => { req = req.with_bytes_body(move bytes) },
+        .None => {}
     }
+    if !c.token.is_empty() {
+        req = req.with_bearer(c.token)?
+    }
+    req
 }
 ```
 
@@ -43051,7 +42581,7 @@ LANG=es_ES.UTF-8 {project_name} --help
 
 No standalone `i18n-validate` binary — an extra `[[bin]]` target adds package.blood
 surface and a build step no generated project actually maintains. Validation
-instead lives in `src/common/i18n/` as ordinary `#[test]` functions, run like
+instead lives in `src/common/i18n/` as ordinary `test` blocks, run like
 every other test inside Docker:
 
 ```bash
@@ -43073,8 +42603,10 @@ no separate Makefile target is needed.
 **Arabic (`ar`) requires RTL layout. The `dir` attribute is set from the translation file's `meta.direction`.**
 
 **HTML Implementation:**
-```html
-<html lang="{{ lang }}" dir="{{ dir }}">
+```blood
+let root = html"""
+    <html lang="${lang}" dir="${dir}">
+    """
 ```
 
 **CSS for RTL:**
@@ -43100,7 +42632,7 @@ no separate Makefile target is needed.
 
 **Date and time layouts.** Each language's locale file provides `format.date`, `format.time` and `format.datetime` layouts (en `%m/%d/%Y`, `%-I:%M %p` and `%B %d, %Y at %H:%M:%S %Z`; de `%d.%m.%Y`, `%H:%M` and `%d.%m.%Y %H:%M:%S %Z`; es, fr and it `%d/%m/%Y`, `%H:%M` and `%d/%m/%Y %H:%M:%S %Z`; ar `%d/%m/%Y`, `%-I:%M %p` and `%d/%m/%Y %-I:%M:%S %p %Z`, written with the Arabic-Indic digits and day-period word of the ar-SA column below); every shipped language (every entry of the locale registry and its embedded locale file) sets all three, and the table below shows examples only. An admin account's `date_format` or `time_format` other than `auto` ("Admin Appearance Settings") replaces the date or time part of the layout for that admin; `auto`, the default, keeps the language's layout.
 
-**Time zone for formatting.** `zone` is a zone argument (a `Blood timezone support::tz::TimeZone`) resolved once per request, before anything is formatted, in this order: (1) the server timezone: this project has no account or preference that carries a timezone (`TZ`, default `America/New_York`). The formatter itself reads no zone from global state, and the zone is never taken from the request's `Accept-Language`. This order is the server's; the client binaries (CLI, TUI and the agent's own output) run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone). A stored zone that is not a valid IANA name is treated as unset. API bodies, logs and audit entries are not affected: they stay RFC 3339 UTC.
+**Time zone for formatting.** `zone` is a zone argument (a time zone value from the `time` package) resolved once per request, before anything is formatted, in this order: (1) the server timezone: this project has no account or preference that carries a timezone (`TZ`, default `America/New_York`). The formatter itself reads no zone from global state, and the zone is never taken from the request's `Accept-Language`. This order is the server's; the client binaries (CLI, TUI and the agent's own output) run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone). A stored zone that is not a valid IANA name is treated as unset. API bodies, logs and audit entries are not affected: they stay RFC 3339 UTC.
 
 | Format Type | Example (en-US) | Example (de-DE) | Example (ar-SA) | Example (it-IT) |
 |-------------|-----------------|-----------------|-----------------|-----------------|
@@ -43112,19 +42644,16 @@ no separate Makefile target is needed.
 
 **Implementation:**
 ```text
-use icu::decimal::input::Decimal;
-use icu::decimal::DecimalFormatter;
-use icu::locale::{locale, Locale};
+format_number(n, lang) -> text
+not supported yet (researched 2026-12): CLDR locale data for number
+formatting; added as Blood supports it.
 
-pub fn format_number(n: i64, lang: &str) -> String {
-    let locale: Locale = lang.parse().unwrap_or_else(|_| locale!("en"));
-    let formatter = DecimalFormatter::try_new(locale.into(), Default::default())
-        .unwrap_or_else(|_| {
-            DecimalFormatter::try_new(locale!("en").into(), Default::default())
-                .expect("invariant: the en data is compiled in")
-        });
-    formatter.format_to_string(&Decimal::from(n))
-}
+1. Parse lang as a locale; if it cannot be parsed, use "en".
+2. Build a decimal formatter for that locale from the CLDR data compiled
+   into the binary; if that fails, use the "en" formatter (the "en" data
+   is always compiled in, so this cannot fail).
+3. Return the integer n formatted by that formatter (locale grouping,
+   decimal separator and digits).
 ```
 
 ### Plural Rules
@@ -43143,30 +42672,28 @@ pub fn format_number(n: i64, lang: &str) -> String {
 | Italian (it) | one, many, other (`many` only for round multiples of 1,000,000) |
 
 **Blood Implementation:**
-```text
-use icu::locale::{locale, Locale};
-use icu::plurals::{PluralCategory, PluralRules};
+```blood
+// CLDR cardinal categories
+@derive(Copy)
+pub enum PluralCategory { Zero, One, Two, Few, Many, Other }
 
-pub fn pluralize(key: &str, count: i64, lang: &str) -> String {
-    let locale: Locale = lang.parse().unwrap_or_else(|_| locale!("en"));
-    let rules = PluralRules::try_new_cardinal(locale.into()).unwrap_or_else(|_| {
-        PluralRules::try_new_cardinal(locale!("en").into())
-            .expect("invariant: the en data is compiled in")
-    });
-    // Select plural form based on count and language rules
-    let category = rules.category_for(count);
-    let form = match category {
-        PluralCategory::Zero => "zero",
-        PluralCategory::One => "one",
-        PluralCategory::Two => "two",
-        PluralCategory::Few => "few",
-        PluralCategory::Many => "many",
-        PluralCategory::Other => "other"
-    };
-    TRANSLATIONS.get(lang)
-        .and_then(|m| m.get(&format!("{}.{}", key, form)))
-        .cloned()
-        .unwrap_or_else(|| key.to_string())
+pub fn pluralize(key: str, count: i64, lang: str) -> str {
+    // Select plural form based on count and language rules.
+    // plural_category is the project's own CLDR cardinal rule table, compiled in;
+    // a language it cannot parse or has no rules for uses the "en" rules.
+    // not supported yet (researched 2026-12): a CLDR plural-rules package; added as Blood supports it
+    let form = match plural_category(lang, count) {
+        .Zero => "zero",
+        .One => "one",
+        .Two => "two",
+        .Few => "few",
+        .Many => "many",
+        .Other => "other"
+    }
+    match translations_lookup(lang, "$key.$form") {
+        .Some(val) => val.clone(),
+        .None => key.clone()
+    }
 }
 ```
 
@@ -43238,21 +42765,25 @@ i18n:
 
 #### Live Regions (Dynamic Content)
 
-```html
-<!-- Status messages -->
-<div role="status" aria-live="polite" aria-atomic="true">
-  {{ status_message }}
-</div>
+```blood
+fn live_regions(status_message: str, error_message: str) -> html.Html {
+    html"""
+        <!-- Status messages -->
+        <div role="status" aria-live="polite" aria-atomic="true">
+          ${status_message}
+        </div>
 
-<!-- Error alerts -->
-<div role="alert" aria-live="assertive">
-  {{ error_message }}
-</div>
+        <!-- Error alerts -->
+        <div role="alert" aria-live="assertive">
+          ${error_message}
+        </div>
 
-<!-- Loading indicator -->
-<div aria-live="polite" aria-busy="true">
-  Loading...
-</div>
+        <!-- Loading indicator -->
+        <div aria-live="polite" aria-busy="true">
+          Loading...
+        </div>
+        """
+}
 ```
 
 #### Modal Dialogs
@@ -43336,7 +42867,7 @@ i18n:
 
 ### Screen Reader Announcements
 
-**Announce dynamic changes without moving focus.** The live region is a static element in the base Askama template (like the toast container) — screen readers only announce changes to live regions that already exist in the DOM, and a static element needs no JS to be created. JS only swaps its text:
+**Announce dynamic changes without moving focus.** The live region is a static element in the base `html` layout template (like the toast container) — screen readers only announce changes to live regions that already exist in the DOM, and a static element needs no JS to be created. JS only swaps its text:
 
 ```html
 <div id="sr-announcer" role="status" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
@@ -43423,18 +42954,14 @@ The `.visually-hidden` utility (see "Utilities"); a focusable element that appea
 | Keyboard only | Manual keyboard navigation test |
 
 **Automated tests MUST include accessibility checks:**
-```text
+```blood
 // In integration tests
-Blood test blocks
-mod tests {
-    #[tasks::test]
-    async fn test_accessibility() {
-        // Verify skip link exists
-        // Verify all images have alt text
-        // Verify form labels are associated
-        // Verify heading hierarchy
-        // Verify landmarks exist
-    }
+test "accessibility" {
+    // Verify skip link exists
+    // Verify all images have alt text
+    // Verify form labels are associated
+    // Verify heading hierarchy
+    // Verify landmarks exist
 }
 ```
 
@@ -43602,69 +43129,53 @@ HYBRID has no application-level Normal User account type (identity is the OS per
 
 **New routes MUST be checked against existing routes:**
 
-```text
-use std::collections::HashSet;
-
+```blood
 // Admin route hierarchy validation
-fn valid_admin_root_paths() -> HashSet<&'static str> {
-    let mut set = HashSet::new();
-    // Dashboard (/server/{admin_path}/)
-    set.insert("");
-    // Server management sections: every one is a fixed first segment, never a user-chosen name
-    set.insert("announcements");
-    set.insert("backup");
-    set.insert("branding");
-    set.insert("email");
-    set.insert("footer");
-    set.insert("info");
-    set.insert("logs");
-    set.insert("maintenance");
-    set.insert("metrics");
-    set.insert("network");
-    set.insert("notifications");
-    set.insert("pages");
-    set.insert("privacy");
-    set.insert("restart");
-    set.insert("scheduler");
-    set.insert("security");
-    set.insert("seo");
-    set.insert("settings");
-    set.insert("setup");
-    set.insert("ssl");
-    set.insert("stats");
-    set.insert("status");
-    set.insert("system-users");
-    set.insert("update");
-    set.insert("updates");
-    set.insert("url");
-    set.insert("web");
+fn valid_admin_root_paths() -> Set<str> {
+    let set = Set.new<str>()
+    // Dashboard (/server/{admin_path}/) is ""; the rest are server management sections:
+    // every one is a fixed first segment, never a user-chosen name
+    let names = [
+        "", "announcements", "backup", "branding", "email", "footer", "info", "logs",
+        "maintenance", "metrics", "network", "notifications", "pages", "privacy",
+        "restart", "scheduler", "security", "seo", "settings", "setup", "ssl", "stats",
+        "status", "system-users", "update", "updates", "url", "web",
+    ]
+    for name in names {
+        let _ = set.insert(name.clone())
+    }
     set
 }
 
-fn validate_admin_route(path: &str, current_admin_username: &str) -> Result<(), String> {
+@derive(Show)
+pub struct InvalidAdminRoute { message: str }
+
+fn validate_admin_route(path: str, current_admin_username: str) fails { InvalidAdminRoute } {
     // Extract first segment after /server/{admin_path}/
-    let trimmed = path.trim_matches('/');
+    let trimmed = path.clone()
+    while trimmed.starts_with("/") { trimmed = trimmed[1..trimmed.len()].clone() }
+    while trimmed.ends_with("/") { trimmed = trimmed[0..trimmed.len() - 1].clone() }
     if trimmed.is_empty() {
         // Root path is OK
-        return Ok(());
+        return
     }
 
-    let first_segment = trimmed.split('/').next().unwrap_or("");
-    let valid = valid_admin_root_paths();
+    let segments = trimmed.split("/")
+    let first_segment = segments[0].clone()
+    let valid = valid_admin_root_paths()
 
     if valid.contains(first_segment) {
-        return Ok(());
+        return
     }
 
     // Otherwise the first segment must be the current admin's username.
     if first_segment == current_admin_username {
-        return Ok(());
+        return
     }
 
-    Err(format!(
-        "invalid admin route: /{}/* - use /server/{{admin_path}}/{{admin_username}}/* for admin self routes or /server/{{admin_path}}/{{section}}/* for server management",
-        first_segment
-    ))
+    fail InvalidAdminRoute {
+        message: "invalid admin route: /${first_segment}/* - use /server/{admin_path}/{admin_username}/* for admin self routes or /server/{admin_path}/{section}/* for server management",
+    }
 }
 ```
 
@@ -43706,13 +43217,15 @@ fn validate_admin_route(path: &str, current_admin_username: &str) -> Result<(), 
 
 ### Route Conflict Detection
 
-```text
-use http::Router;
+```blood
+@derive(Show)
+pub struct AdminPathError { message: str }
 
 // Check if new admin path conflicts with existing routes
-fn validate_admin_path(new_path: &str, registered_routes: &[String]) -> Result<(), String> {
+// normalize_path is the project's own path normalization
+fn validate_admin_path(new_path: str, registered_routes: [str]) fails { AdminPathError } {
     // Normalize first
-    let new_path = normalize_path(new_path);
+    let path = normalize_path(new_path)
 
     // 1. Check reserved paths
     // "administration" is the documented default admin_path and MUST NEVER
@@ -43722,25 +43235,20 @@ fn validate_admin_path(new_path: &str, registered_routes: &[String]) -> Result<(
         "about", "privacy", "contact", "help", "terms", "preferences",
         "docs", "auth", "security",
         "static", "assets",
-    ];
-    for r in &reserved {
-        if new_path == *r {
-            return Err(format!("'{}' is a reserved path", new_path));
+    ]
+    for r in reserved {
+        if path == r {
+            fail AdminPathError { message: "'${path}' is a reserved path" }
         }
     }
 
     // 2. Check existing routes
-    let prefix = format!("/{}", new_path);
+    let prefix = "/${path}"
     for route in registered_routes {
-        if route.starts_with(&prefix) {
-            return Err(format!(
-                "'{}' conflicts with existing route: {}",
-                new_path, route
-            ));
+        if route.starts_with(prefix) {
+            fail AdminPathError { message: "'${path}' conflicts with existing route: ${route}" }
         }
     }
-
-    Ok(())
 }
 ```
 
@@ -43796,47 +43304,43 @@ async function changeAdminPath(newPath) {
 | **Error pages** | Login redirect URLs |
 
 **Implementation:**
-```text
+```blood
 // Global admin path accessor
-pub fn admin_path(cfg: &Config) -> &str {
+pub fn admin_path(cfg: Config) -> str {
     // default: "administration"
-    &cfg.server.admin_path
+    cfg.server.admin_path.clone()
 }
 
 // Global API version accessor
-pub fn api_version(cfg: &Config) -> &str {
+pub fn api_version(cfg: Config) -> str {
     // default: "v1"
-    &cfg.server.api_version
+    cfg.server.api_version.clone()
 }
 
 // API base path helper
-pub fn api_base_path(cfg: &Config) -> String {
+pub fn api_base_path(cfg: Config) -> str {
     // e.g., "/api/{api_version}"
-    format!("/api/{}", api_version(cfg))
+    "/api/${api_version(cfg)}"
 }
 
 // Use in route registration
-pub fn register_admin_routes(cfg: &Config) -> http::Router<Arc<AppState>> {
-    let admin_path = admin_path(cfg).to_string();
-    let api_base = api_base_path(cfg);
+pub fn register_admin_routes(cfg: Config, mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let admin = admin_path(cfg)
+    let api_base = api_base_path(cfg)
 
-    let admin_router = http::Router::new()
-        // ... register admin routes
-        ;
+    b.push_prefix("/${admin}")?
+    // ... register admin routes
+    let _ = b.pop_prefix()
 
-    let api_admin_router = http::Router::new()
-        // ... register API admin routes
-        ;
-
-    http::Router::new()
-        .nest(&format!("/{admin_path}"), admin_router)
-        .nest(&format!("{api_base}/{admin_path}"), api_admin_router)
+    b.push_prefix("${api_base}/${admin}")?
+    // ... register API admin routes
+    let _ = b.pop_prefix()
 }
 
-// Use in Askama templates via template context struct
-// {{ admin_path }}   // Available in all templates
-// {{ api_version }}  // Available in all templates
-// {{ api_base_path }} // e.g., "/api/{api_version}"
+// Use in HTML templates via template context struct
+// ${admin_path}   // Available in all templates
+// ${api_version}  // Available in all templates
+// ${api_base_path} // e.g., "/api/{api_version}"
 ```
 
 ### Restart vs Reload
@@ -44899,27 +44403,27 @@ security:
 
 **Data Model:**
 
-```text
+```blood
 /// BlocklistSource represents a configured blocklist URL
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(Show, std.Json)
 pub struct BlocklistSource {
-    pub id: String,
-    #[data(rename = "type")]
-    pub source_type: String,
-    pub url: String,
+    pub id: str,
+    // serialized under the key "type"
+    pub r#type: str,
+    pub url: str,
     /// Persisted syntax: "auto", "plain", "cidr", or "hosts"; defaults to "auto".
-    pub format: String,
+    pub format: str,
     pub enabled: bool,
     /// Number of IP ranges/CIDRs parsed
     pub rule_count: i64,
-    pub last_updated: Option<DateTime<Utc>>,
-    pub last_error: Option<String>,
+    pub last_updated: Option<std.time.Timestamp>,
+    pub last_error: Option<str>,
     /// Raw download size in bytes
-    pub file_size: i64
+    pub file_size: i64,
 }
 
 /// BlocklistStats provides aggregate statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
+@derive(Show, std.Json)
 pub struct BlocklistStats {
     pub enabled: bool,
     pub total_sources: i64,
@@ -44927,124 +44431,108 @@ pub struct BlocklistStats {
     /// Total IP ranges across all lists
     pub total_rules: i64,
     /// Most recent update timestamp
-    pub last_updated: Option<DateTime<Utc>>,
+    pub last_updated: Option<std.time.Timestamp>,
     /// Requests blocked in last 24h
-    pub blocked_today: i64
+    pub blocked_today: i64,
 }
 ```
 
 **Blocklist Parsing:**
 
-```text
+```blood
 /// Parse a blocklist stream, auto-detecting format when format == "auto".
 ///
-/// If the stream is gzip-compressed, wrap it with a GzDecoder first.
+/// If the stream is gzip-compressed, decompress it with std.compress first.
 /// Format detection from first non-comment line:
 ///   - Contains ":" before IP → P2P format (Description:Start-End)
 ///   - Contains "/" → CIDR format
 ///   - Contains " - " with commas → DAT format
 ///   - Otherwise → plain IP (converted to /32)
 /// All formats are normalized to Vec<IpNet> for uniform lookup.
-pub fn parse_blocklist<R: Read>(reader: R, format: &str) -> Result<Vec<IpNet>, AppError> {
-    // implementation
+/// IpNet is the project's own network-prefix type.
+pub service BlocklistParser {
+    fn parse_blocklist(data: [u8], format: str) -> Vec<IpNet> fails { AppError }
 }
 
 /// BlocklistLookup uses a prefix trie for O(log n) IP matching.
 pub struct BlocklistLookup {
-    /// ip_network trie or similar prefix structure
-    prefixes: Vec<(IpNet, String)>,
-    size: usize
+    /// prefix trie or similar prefix structure
+    prefixes: Vec<(IpNet, str)>,
+    size: u64,
 }
 
-impl BlocklistLookup {
-    pub fn contains(&self, ip: IpAddr) -> bool { todo!() }
-    pub fn load(&mut self, prefixes: Vec<(IpNet, String)>) -> Result<(), AppError> { todo!() }
-    pub fn count(&self) -> usize { self.size }
-    /// Returns the source name that matched, or None
-    pub fn matched_list(&self, ip: IpAddr) -> Option<&str> { todo!() }
-}
+// The project writes these BlocklistLookup methods:
+//   contains(l, ip: str) -> bool
+//   load(mut l, move prefixes: Vec<(IpNet, str)>) fails { AppError }
+//   matched_list(l, ip: str) -> Option<str>   the source name that matched, or .None
+pub fn BlocklistLookup.count(l: BlocklistLookup) -> u64 { l.size }
 ```
 
 **BlocklistConfig:**
 
-```text
-#[derive(Debug, Clone, Serialize, Deserialize)]
+```blood
+@derive(Show, std.Json)
 pub struct BlocklistConfig {
     pub enabled: bool,
     /// Overrides the translated default forbidden message
-    #[data(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    @std.Json(omit_empty)
+    pub message: Option<str>,
 }
 ```
 
 **AllowlistLookup:**
 
-```text
+```blood
 /// AllowlistLookup provides O(log n) IP lookup against allowlisted CIDRs.
 pub struct AllowlistLookup {
     entries: Vec<(IpNet, AllowlistEntry)>,
-    size: usize
+    size: u64,
 }
 
-impl AllowlistLookup {
-    pub fn contains(&self, ip: IpAddr) -> bool { todo!() }
-    pub fn load(&mut self, entries: Vec<AllowlistEntry>) -> Result<(), AppError> { todo!() }
-    pub fn count(&self) -> usize { self.size }
-    /// Returns the matched entry or None
-    pub fn match_ip(&self, ip: IpAddr) -> Option<&AllowlistEntry> { todo!() }
-}
+// The project writes these AllowlistLookup methods:
+//   contains(l, ip: str) -> bool
+//   load(mut l, move entries: Vec<AllowlistEntry>) fails { AppError }
+//   match_ip(l, ip: str) -> Option<AllowlistEntry>   the matched entry or .None
+pub fn AllowlistLookup.count(l: AllowlistLookup) -> u64 { l.size }
 ```
 
 **Middleware Integration:**
 
-```text
-/// BlocklistLayer checks incoming IPs against loaded blocklists.
-/// Applied AFTER allowlist check — allowlisted IPs bypass the blocklist.
-pub fn blocklist_layer(
-    lookup: Arc<RwLock<BlocklistLookup>>,
-    cfg: BlocklistConfig,
-) -> impl http_middleware::Layer<http::routing::Route> + Clone {
-    tower_http::map_request_body::MapRequestBodyLayer::new(move |req: http::http::Request<_>| {
-        // implementation detail — use http middleware::from_fn for full handler access
-        req
-    })
-}
+```blood
+// Blocklist check for incoming IPs against loaded blocklists.
+// Applied AFTER allowlist check — allowlisted IPs bypass the blocklist.
 
-/// http middleware function for blocklist enforcement ("reject" action).
-///
-/// The "drop" action (close connection silently, no response) cannot be
-/// expressed from inside an HTTP handler — it is enforced in the accept
-/// loop, which checks the socket IP against the blocklist and drops the
-/// TcpStream before the HTTP handshake when action == "drop". Behind a
-/// trusted proxy (client IP only known from headers) the middleware aborts
-/// the request without sending any response (the service returns an error,
-/// so hyper resets the stream); it never degrades to a 403.
-pub async fn blocklist_middleware(
-    State(state): State<Arc<AppState>>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    req: http::http::Request<http::body::Body>,
-    next: http::middleware::Next,
-) -> http::response::Response {
+// blocklist enforcement step ("reject" action), run before the handler.
+// .None means the request continues to the next step.
+//
+// The "drop" action (close connection silently, no response) cannot be
+// expressed from inside an HTTP handler — it is enforced in the accept
+// loop, which checks the socket IP against the blocklist and closes the
+// connection before the HTTP handshake when action == "drop". Behind a
+// trusted proxy (client IP only known from headers) the step aborts
+// the request without sending any response (the connection is reset);
+// it never degrades to a 403.
+// extract_client_ip, t and log_warn are the project's own functions
+pub fn blocklist_check(state: AppState, req: http.Request, peer_ip: str) -> Option<http.Response> {
     // respects X-Forwarded-For / X-Real-IP if trusted proxy
-    let ip = extract_client_ip(&req, addr.ip());
+    let ip = extract_client_ip(req, peer_ip)
 
-    let lookup = state.blocklist.read().await;
-    if lookup.contains(ip) {
-        let cfg = &state.config.server.security.blocklists;
-        log::warn!(
-            ip = %ip,
-            path = req.uri().path(),
-            list = lookup.matched_list(ip).unwrap_or("unknown"),
-            "blocked by blocklist"
-        );
-        let msg = match &cfg.message {
-            Some(m) if !m.is_empty() => m.clone(),
-            _ => t(&state, "errors.forbidden")
-        };
-        return (StatusCode::FORBIDDEN, msg).into_response();
+    // state.blocklist is a std.sync.Shared<std.sync.Mutex<BlocklistLookup>>
+    let (blocked, list) = std.sync.Shared.with_mutex(state.blocklist, { l =>
+        (l.contains(ip), l.matched_list(ip) ?? "unknown")
+    })
+    if blocked {
+        let cfg = state.config.server.security.blocklists
+        let path = std.text.from_utf8_slice(req.path()) ?? ""
+        log_warn("blocked by blocklist ip=${ip} path=${path} list=${list}")
+        let msg = match cfg.message {
+            .Some(m) if !m.is_empty() => m.clone(),
+            _ => t(state, "errors.forbidden"),
+        }
+        return .Some(http.Response.text(403, msg))
     }
 
-    next.run(req).await
+    .None
 }
 ```
 

@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612311544
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202612312145
 
 ## Blood Platform Status
 
@@ -23,13 +23,7 @@ these sources against the latest release because Blood is pre-alpha.
 
 ## Blood Example Status
 
-Blood source syntax is distinct from Rust. In this specification, `text` code
-blocks are behavioral examples or pseudocode inherited from the source
-specification; they are not compilable Blood. `package.blood` examples marked
-`blood` use Blood manifest syntax. Translate each behavioral example into Blood
-before implementation and verify it against the selected compiler. Source files
-use `.blood`; test files use `*_tests.blood`. Command examples are executable
-only where their Blood CLI form is documented in the toolchain section.
+Code blocks marked `blood` are Blood source written against the compiler and first-party packages researched 2026-12; they are examples of the required behavior, not a buildable package: a function they call without declaring is the project's own. Blocks marked `text` are contracts in plain words, used where Blood has no package or API for the job yet. Check every example against the latest Blood release before using it. Source files use `.blood`; test files use `*_tests.blood`. Command examples are executable only where their Blood CLI form is documented in the toolchain section.
 
 ## IDEA.md Required Layout
 
@@ -784,7 +778,7 @@ Prefer platform-standard user directories:
 | Anything | `test -e` |
 | Nothing | `! -e` and `! -L`: a broken link fails `-e` but still occupies the name |
 
-In code: `std::fs::metadata` with `is_dir()`, `is_file()` or `file_type()`, which follow links; for "nothing", `std::fs::symlink_metadata` returning `NotFound`.
+In code: a metadata lookup that follows links, reporting directory, regular file or file type; for "nothing", a lookup that does not follow links and reports not-found.
 
 - **Missing:** a directory or file that may be created is created, with its parent directories; anything required that cannot be created is an error naming the path
 - **Wrong type:** an error that names the path, what was expected and what was found. It is never deleted, renamed or replaced to make it fit, with the one exception of "A file where a directory belongs"
@@ -1477,7 +1471,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 
 | Setting | Detection Method | NEVER Do |
 |---------|------------------|----------|
-| OS / architecture | `std::env::consts`, target info | hardcode dev machine values |
+| OS / architecture | runtime OS and architecture detection, target info | hardcode dev machine values |
 | Home/config/data dirs | platform APIs / env vars | hardcode absolute dev paths |
 | Locale | `LANG`, platform locale APIs | assume English-only unless documented |
 | Theme preference | `theme` config key (default `dark`); OS theme APIs only when it is `auto` | assume dark/light universally |
@@ -1623,7 +1617,7 @@ The line format of `app.log` and `error.log` (`text` or `json`, default `text`) 
 | `--shell` | — | `completions` / `init` [SHELL] | Print the completion script or the init command and exit 0 (every binary with a CLI surface; "Shell Completions (Built-in)") |
 
 - `--color auto` and `--color=auto` (space and `=` forms) must both work — `Blood CLI APIs` handles this natively; no extra parsing needed.
-- **No escalation** — `--help` and `--version` must never be gated behind privilege checks; never call `nix::unistd::getuid()` or any capability check before help/version output.
+- **No escalation** — `--help` and `--version` must never be gated behind privilege checks; never query the user id or any capability check before help/version output.
 
 ## Output Rules
 
@@ -1648,7 +1642,7 @@ The line format of `app.log` and `error.log` (`text` or `json`, default `text`) 
 
 | Rule | Detail |
 |------|--------|
-| **Shared helpers** | One implementation: `format::duration()` / `format::size()` / `format::count()` in the shared/common formatting module — never per-surface ad-hoc formatting |
+| **Shared helpers** | One implementation: `format.duration()` / `format.size()` / `format.count()` in the shared/common formatting module — never per-surface ad-hoc formatting |
 | **i18n** | Unit names use plurals.format.seconds with the locale's CLDR categories (Localization and Translation); never flat _one / _other keys or hardcoded English unit strings |
 | **Raw value preserved** | GUI/TUI surfaces MAY carry the machine value in a tooltip or detail view; the visible text is always the human form |
 | **Machine surfaces unchanged** | `--json`/`--plain` output and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only |
@@ -1726,7 +1720,7 @@ pub fn color_enabled(forced: Option<bool>, configured: Option<bool>, stdout_tty:
 
 CLI and TUI output MUST gate on `color_enabled(force_color)`, where
 `force_color` is the parsed `--color=on|off` override or `None` for `auto` —
-never a separate ad hoc `NO_COLOR` check. `Blood TUI package`/`crossterm` do NOT
+never a separate ad hoc `NO_COLOR` check. the `tui`/`terminal` packages do NOT
 auto-detect `NO_COLOR` — check the resolved `color_enabled` result before
 constructing styles and fall back to `Style::default()` (no `fg`/`bg`) when
 it returns `false`. Raw ANSI escapes in the CLI path must use the same
@@ -1885,19 +1879,19 @@ Before building a new TUI view, GUI widget, or CLI output helper, check for an e
 
 **This is a single native binary — there is no Web CSS to reuse.** Styling reuse instead means: never invent a second color palette, a second set of semantic role names, or a second theme-detection mechanism alongside the ones already defined above.
 
-- **TUI/CLI:** always style through the existing `Theme` (true-color) or `TerminalPalette` struct (16-color/CLI) and its semantic fields (`foreground`, `muted`, `subtle`, `disabled`, `on_accent`, `primary`, `success`, `warning`, `error`, `info`, `border`) and the existing `terminal_palette_dark()`/`terminal_palette_light()` functions — never a new hardcoded ANSI index or a second palette struct. New TUI/CLI output reuses `Blood TUI package::style::Color::Indexed()` built from the palette; a genuinely new style still derives from a `TerminalPalette` field, never a literal color value.
+- **TUI/CLI:** always style through the existing `Theme` (true-color) or `TerminalPalette` struct (16-color/CLI) and its semantic fields (`foreground`, `muted`, `subtle`, `disabled`, `on_accent`, `primary`, `success`, `warning`, `error`, `info`, `border`) and the existing `terminal_palette_dark()`/`terminal_palette_light()` functions — never a new hardcoded ANSI index or a second palette struct. New TUI/CLI output reuses `terminal.palette(index)` colors built from the palette; a genuinely new style still derives from a `TerminalPalette` field, never a literal color value.
 - **GUI:** never invent a custom color palette or a literal hex value at a widget call site: read the `Theme` passed down the UI tree (hex values live only in the `Theme` built from the design tokens, see Theme System above). A genuinely new semantic color is added to the token-built `Theme`, not inlined.
 
 ```text
 // CORRECT — new TUI element styled from the existing palette, no new
 // hardcoded ANSI index or duplicate palette struct
-let style = Style::default().fg(Color::Indexed(palette.warning.parse().unwrap()));
+let style = terminal.style_fg(terminal.palette(std.num.parse_u64(palette.warning)?.to_u8()))
 ```
 
 ```text
 // WRONG — hardcodes a new ANSI index instead of reusing the existing
 // TerminalPalette.warning field
-let style = Style::default().fg(Color::Indexed(11));
+let style = terminal.style_fg(terminal.palette(11))
 ```
 
 This rule governs the entire spec — it is not restricted to the Color Palette section, and it is not restricted to whatever the reader might assume is the "main" UI surface (TUI vs. GUI vs. CLI). Every section describing a function, variable, or UI surface inherits this rule automatically; sections do not need to restate it.
