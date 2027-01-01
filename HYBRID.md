@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202701010237
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202701010244
 
 ## Blood Platform Status
 
@@ -13395,7 +13395,7 @@ Core table names and stores are listed in **Full Database Schema Summary** (PART
 
 ### Schema Updates (Idempotent Approach)
 
-**The schema step needs no migration files and no schema version tracking: all schema changes are idempotent and run on every startup.**
+**The schema step needs no migration files and no schema version tracking: all schema changes are idempotent and run on every startup.** The `spec_version` record of "No Migrations" is not schema version tracking: it is the specification version of the install, and it is still written to `server.yml` and `server_state`.
 
 ```blood
 @derive(Show)
