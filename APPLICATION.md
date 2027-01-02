@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202701010237
+# {PROJECT_NAME} BLOOD APPLICATION Specification - 0.0.202701021043
 
 ## Blood Platform Status
 
@@ -1195,7 +1195,7 @@ Every binary MUST have these values:
 | `COMMIT_ID` | `a1b2c3d` | Git short commit hash, `N/A` outside git |
 | `BUILD_DATE` | `2025-12-04T13:05:13Z` | RFC 3339 UTC, derived from `BUILD_EPOCH` |
 | `BUILD_EPOCH` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured time source; used by the updater's devel-channel check |
-| `OFFICIAL_SITE` | user-supplied value, or empty | Public-site metadata, and the CLI and agent default server when it is a website URL ("OfficialSite usage") |
+| `OFFICIAL_SITE` | user-supplied value, or empty | Public-site metadata ("OfficialSite usage") |
 | `AppReset`, `AppResetCutoff`, `AppResetFloor` | from `SPEC.md` | The app reset settings of this specification |
 
 **Blood code requirement:** no flag that injects values at build time was found (researched 2026-12; check again first, and use one when it exists), so `scripts/gen.sh` writes them as source. `scripts/gen.sh` is POSIX `sh`, runs inside the toolchain container before every `blood` command, reads `VERSION`, `COMMIT_ID`, `BUILD_EPOCH` and `OFFICIAL_SITE` from the environment, reads `SPEC.md` for the reset settings, and writes `src/gen/build_info.blood` (and `src/gen/assets.blood`, see "Embedded Assets"). It fails when a required input is missing, escapes every value it writes into a string, and writes a file only when its content changes. `src/gen/` is ignored by git.
@@ -1210,7 +1210,7 @@ pub const OFFICIAL_SITE: str = "";
 
 Only the composition root reads `package::build_info` for startup metadata and passes it on as configuration.
 
-**OfficialSite usage:** public-site metadata, and the DEFAULT server of the CLI client and the agent. Their server is resolved in the order of "Server Address Resolution" (`--server`, the server environment variable, `DOMAIN` with `PORT`, the config's `server.url`, the discovered cluster nodes, then the embedded `OFFICIAL_SITE`); every candidate must pass the `/api/autodiscover` check, and when none does an interactive CLI opens the setup wizard while noninteractive use and the agent stop with ONE error naming `--server`. A server found through the embedded `OFFICIAL_SITE` is used, never written to `cli.yml` by itself (the setup wizard may offer to save it). `--help` shows it as the default when it is set.
+**OfficialSite usage:** public-site metadata only: the website, documentation, support or update page the application shows or opens. It is empty when neither `site.txt` nor `official_site` is set.
 
 ## Makefile
 
