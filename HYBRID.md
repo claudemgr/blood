@@ -1,4 +1,4 @@
-# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202701021059
+# {PROJECT_NAME} BLOOD HYBRID Specification - 0.0.202701021109
 
 ## Blood Platform Status
 
@@ -3341,6 +3341,19 @@ The local socket and Agent Channel use the same method schemas. A TUI/CLI surfac
 | `instance.output` | Notification params: `{ "name": string, "stream_id": string, "sequence": integer, "data": string, "eof": boolean }` | Notification, no JSON-RPC response | Standard base64 raw PTY output, at most 48 KiB decoded per notification; sequence starts at 1 per stream; final notification has `eof: true` and empty data, with `exit_code` when the process exited |
 
 A 48 KiB decoded input keeps the base64 JSON message below the 1 MiB frame limit. Unknown instances use `-32001`, unknown or detached streams use `-32002`, and invalid params use `-32602`. Standard JSON-RPC errors retain their standard codes.
+
+### One Instance, Many Views
+
+**The web UI is an extension of the application, never a second application.** An instance is the one owner of its state. Every surface attached to it, its own GUI or TUI and the web UI alike, is a view of that state and sends its actions to the instance: what is done in the browser shows in the GUI and TUI, and what is done there shows in the browser, as it happens. No surface keeps a private copy it treats as the truth.
+
+| Rule | Detail |
+|---|---|
+| **Reopen by name** | An instance is reached by its socket name, as tmux reaches a server by its socket. IDEA.md may declare a flag for it (for example `--socket {name}`): a live name is attached to, and a name that is not live starts that instance |
+| **Closing a view** | Closing a window, terminal or browser tab detaches it; the instance keeps running and is reopened by name. It ends on `instance.close`, on the application's quit action, or, only when IDEA.md says so, when its last view detaches |
+| **State changes** | Terminal bytes reach every attached stream as `instance.output`. State that is not terminal output is sent to every attached view as the project's own notification under its prefix, and a view that attaches reads the current state first with the project's own method |
+| **Switching** | The server knows every live socket of the signed-in user through `{internal_name}_server.sock`, so the web UI switches to any of them, whichever surface started it |
+| **Browser transport** | The server persona's own HTTP listener serves it. An attached browser uses one WebSocket, `GET /api/{api_version}/server/instances/{name}/ws`, authenticated by the web session with the own-origin `Origin` check. Binary frames carry terminal bytes both ways and text frames carry JSON control messages (`resize` and the project's own); the relay translates them to the `instance.*` and project methods of `{name}.sock`, so the browser never speaks the socket protocol. No second listener or port exists |
+| **JavaScript** | The live attached view requires it ("Instance Switcher (Core)"); listing, creating, switching and closing instances work without it |
 
 ### Web UI and the Per-User Relay
 
